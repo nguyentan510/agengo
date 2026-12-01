@@ -183,7 +183,7 @@ Each attempt has a timeout (`--timeout`, 900 s by default). Failures turn into `
 State is kept in `.git/agent-flow/state.sqlite3`. Temporary worktrees live under `~/.cache/agengo/worktrees` (override with `AGENGO_WORKTREES`) and are removed after delivery or by `agengo clean <run>`.
 
 **Is it a sandbox?**
-No. agengo checks file scope, commit SHAs, the index and branches after every attempt, but agents can run Bash. For untrusted code or agents, run agengo inside a container or VM.
+No. agengo checks file scope, commit SHAs, the index and branches after every attempt, ignores Git hooks in its own commands, and stops the run if an agent changes the repository's hooks or Git configuration. Agents can still run Bash, though. For untrusted code or agents, run agengo inside a container or VM. See [security limits](docs/guide.md#security-limits).
 
 **What does it cost?**
 agengo itself is free. You pay for the agent you use, such as Claude Code. Every task needs at least one build attempt and one review attempt, and on small tasks the review can cost nearly as much as the build. `agengo metrics` reports real tokens and cost per role and per task. Recording them adds about 1 ms per attempt and makes no extra API calls.

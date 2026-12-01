@@ -6,6 +6,7 @@ mod engine;
 mod failure;
 mod handoff;
 mod inbox;
+mod integrity;
 mod metrics;
 mod process;
 mod quality;

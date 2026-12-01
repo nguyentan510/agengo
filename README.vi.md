@@ -127,7 +127,7 @@ Mỗi lượt có timeout (`--timeout`, mặc định 900 giây). Khi agent lỗ
 Trạng thái nằm trong `.git/agent-flow/state.sqlite3` của repo. Worktree tạm nằm trong `~/.cache/agengo/worktrees` (đổi được qua `AGENGO_WORKTREES`) và được dọn sau khi bàn giao, hoặc bằng `agengo clean <run>`.
 
 **Có an toàn để chạy trên mã không tin cậy không?**
-agengo kiểm tra phạm vi file, commit SHA, index và nhánh sau mỗi lượt, nhưng **không phải sandbox**. Agent có quyền Bash. Với mã hoặc agent không tin cậy, hãy chạy trong container hoặc VM. Xem [giới hạn bảo mật](docs/vi/huong-dan.md#giới-hạn-bảo-mật).
+agengo kiểm tra phạm vi file, commit SHA, index và nhánh sau mỗi lượt, bỏ qua Git hook trong các lệnh của chính nó và dừng run nếu agent sửa hook hoặc cấu hình Git của repo, nhưng **không phải sandbox**. Agent có quyền Bash. Với mã hoặc agent không tin cậy, hãy chạy trong container hoặc VM. Xem [giới hạn bảo mật](docs/vi/huong-dan.md#giới-hạn-bảo-mật).
 
 **Có chạy trên Windows không?**
 Chưa. agengo dùng process group và API POSIX nên hiện hỗ trợ Linux và macOS. Trên Windows có thể dùng qua WSL.

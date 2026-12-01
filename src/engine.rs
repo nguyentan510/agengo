@@ -5,6 +5,7 @@ use crate::{
     context,
     contract::{array_or_empty, overlaps, string_or_empty, text},
     handoff, inbox,
+    integrity::Baseline,
     process::{argv, checked, run, Repo, INTERRUPTED},
     store::{code, parse, request_kind, show, Settings, Store, HANDOFFS},
 };
@@ -14,7 +15,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    sync::{atomic::Ordering, mpsc},
+    sync::{atomic::Ordering, mpsc, OnceLock},
     thread,
     time::Instant,
 };
@@ -169,6 +170,8 @@ pub struct Engine<'a> {
     pub id: &'a str,
     mode: String,
     reference: String,
+    /// Hooks, configuration and refs recorded when `execute` starts.
+    integrity: OnceLock<Baseline>,
 }
 
 impl<'a> Engine<'a> {
@@ -190,6 +193,7 @@ impl<'a> Engine<'a> {
             id,
             mode: store.handoff_mode(id)?,
             reference: reference(id),
+            integrity: OnceLock::new(),
         })
     }
 
@@ -212,6 +216,13 @@ impl<'a> Engine<'a> {
     }
     pub fn timeout(&self) -> u64 {
         self.settings.timeout
+    }
+    /// Stop for a person if agents changed Git hooks or configuration.
+    fn guard(&self) -> Result<()> {
+        match self.integrity.get() {
+            Some(baseline) => baseline.check(self.repo),
+            None => Ok(()),
+        }
     }
     fn notice(
         &self,
@@ -515,6 +526,8 @@ impl<'a> Engine<'a> {
                 self.store.record_duration(&key, elapsed)?;
                 self.result(&key, if success { "ok" } else { "failed" }, &report)
             })?;
+            // Checks run code the agents wrote.
+            self.guard()?;
             if !success {
                 let detail = string_or_empty(&report["stderr"]).trim();
                 let detail = if detail.is_empty() {
@@ -1274,6 +1287,9 @@ impl<'a> Engine<'a> {
             Ok(())
         })?;
         inbox::publish(self.store, self.id, &self.plan, false)?;
+        if self.integrity.get().is_none() {
+            let _ = self.integrity.set(Baseline::capture(self.repo)?);
+        }
         let (send, receive) = mpsc::channel();
         let result = thread::scope(|scope| -> Result<bool> {
             let _cancel_workers = CancelAssignments;
@@ -1367,6 +1383,8 @@ impl<'a> Engine<'a> {
                     self.store.record_duration(&key, elapsed)?;
                     self.store.record_usage(&key, usage.as_ref())?;
                     let request = active.remove(&key).context("unknown completed attempt")?;
+                    // Reject the attempt's result if it tampered with Git.
+                    let reply = self.guard().and(reply);
                     self.complete(&request, reply)?;
                 }
             }

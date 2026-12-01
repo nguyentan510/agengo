@@ -4,14 +4,13 @@ use crate::{
     contract::{array_or_empty, criteria, owns, quality, string_or_empty, text},
     engine::{id, verify_reply, Engine},
     failure::DuplicatesFound,
-    process::{run_with_limit, Repo},
+    process::{git_command, run_with_limit, Repo},
 };
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
-    process::Command,
     time::Instant,
 };
 use tree_sitter::{Node, Parser};
@@ -303,7 +302,7 @@ fn duplicates(
         .keys()
         .map(|sha| format!("{sha}\n"))
         .collect::<String>();
-    let mut command = Command::new("git");
+    let mut command = git_command();
     command
         .current_dir(&repo.root)
         .args(["cat-file", "--batch"]);
