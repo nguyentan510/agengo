@@ -1,5 +1,5 @@
 use crate::{
-    agent::{Assignment, Outcome, ResolutionStatus, Role, Status},
+    agent::{Assignment, Outcome, ResolutionStatus, Role, Severity, Status},
     contract::{identifier, owns, string_or_empty, text},
     plan::{Plan, Task},
     process::Repo,
@@ -7,6 +7,7 @@ use crate::{
 };
 use anyhow::{bail, Result};
 use rusqlite::params;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -149,7 +150,8 @@ pub fn packet(store: &Store, run: &str, task: &Task) -> Result<Value> {
         .into_iter()
         .filter(|item| item["state"] == "open")
     {
-        let mut item = json!({"plan_revision":finding["revision"]});
+        let mut item = json!({"plan_revision":finding["revision"],
+            "severity":severity(&finding)});
         for key in [
             "id",
             "acceptance_id",
@@ -164,6 +166,17 @@ pub fn packet(store: &Store, run: &str, task: &Task) -> Result<Value> {
         open_findings.push(item);
     }
     Ok(json!({"acceptance":task.criteria(),"decisions":decisions,"open_findings":open_findings}))
+}
+
+/// Severity of a stored finding. Findings recorded before severities existed
+/// have none and count as `high`, which blocks, as they did then.
+fn severity(finding: &Value) -> Severity {
+    Severity::deserialize(&finding["severity"]).unwrap_or_default()
+}
+
+/// Whether a stored or newly reported finding blocks the review.
+pub fn is_blocking(finding: &Value) -> bool {
+    severity(finding).is_blocking()
 }
 
 pub fn changes(request: &Assignment, result: &Outcome) -> Result<(Vec<Value>, Vec<Value>)> {
@@ -183,7 +196,7 @@ pub fn changes(request: &Assignment, result: &Outcome) -> Result<(Vec<Value>, Ve
         if !acceptance.contains(id.as_str()) {
             bail!("review finding references unknown acceptance id {id}");
         }
-        let detail = json!({"acceptance_id":id,
+        let detail = json!({"acceptance_id":id,"severity":item.severity,
             "location":nonempty(&item.location, "finding location")?,
             "evidence":nonempty(&item.evidence, "finding evidence")?,
             "required_outcome":nonempty(&item.required_outcome, "finding required_outcome")?});
@@ -192,6 +205,7 @@ pub fn changes(request: &Assignment, result: &Outcome) -> Result<(Vec<Value>, Ve
         }
         additions.push(detail);
     }
+    let blocking = additions.iter().any(is_blocking);
     let mut seen = HashSet::new();
     let mut closed = 0;
     let mut resolutions = Vec::new();
@@ -205,13 +219,13 @@ pub fn changes(request: &Assignment, result: &Outcome) -> Result<(Vec<Value>, Ve
         resolutions.push(json!({"id":id,"status":item.status,
             "evidence":nonempty(&item.evidence, "resolution evidence")?}));
     }
-    let remaining_or_added = closed < open.len() || !additions.is_empty();
+    let remaining_or_added = closed < open.len() || blocking;
     if result.status == Status::Pass && remaining_or_added {
-        bail!("review pass requires all open findings to be resolved and no new findings");
+        bail!("review pass requires all open findings to be resolved and no new critical or high findings");
     }
     if result.status == Status::ChangesRequested && result.findings.is_some() && !remaining_or_added
     {
-        bail!("changes_requested requires new or still-open findings");
+        bail!("changes_requested requires new critical or high findings, or still-open findings");
     }
     Ok((additions, resolutions))
 }
@@ -233,11 +247,16 @@ pub fn save(
         for detail in additions {
             number += 1;
             store.0.execute(
-                "INSERT INTO review_findings VALUES (?,?,?,'open',?,?,?,?,NULL)",
+                "INSERT INTO review_findings VALUES (?,?,?,?,?,?,?,?,NULL)",
                 params![
                     run,
                     task,
                     format!("F-{number:02}"),
+                    if is_blocking(&detail) {
+                        "open"
+                    } else {
+                        "advisory"
+                    },
                     detail.to_string(),
                     request.attempt_id,
                     request.head,
@@ -283,4 +302,86 @@ pub fn supersede(store: &Store, id: &str, before: &Task, after: Option<&Task>) -
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contract::validate_plan;
+    use std::path::PathBuf;
+
+    fn request(open: &[&str]) -> Result<Assignment> {
+        let plan = Plan::from_value(validate_plan(json!({
+            "goal": "Ship", "final_verify": [["true"]],
+            "tasks": [{"id": "a", "goal": "Build A", "owns": ["a"], "acceptance": ["Done"], "verify": [["true"]]}]
+        }))?)?;
+        let mut request = Assignment::new(
+            "att-1",
+            1,
+            Role::Review,
+            "run",
+            &plan,
+            plan.task("a")?,
+            "abc",
+            PathBuf::from("/tmp/w"),
+        );
+        request.context = json!({"acceptance":[{"id":"AC-1"}],
+            "open_findings":open.iter().map(|id| json!({"id":id})).collect::<Vec<_>>()});
+        Ok(request)
+    }
+
+    fn finding(severity: Option<&str>) -> Value {
+        let mut item = json!({"acceptance_id":"AC-1","location":"a.rs","evidence":"e",
+            "required_outcome":"r"});
+        if let Some(severity) = severity {
+            item["severity"] = json!(severity);
+        }
+        item
+    }
+
+    fn review(
+        open: &[&str],
+        status: &str,
+        findings: Vec<Value>,
+    ) -> Result<(Vec<Value>, Vec<Value>)> {
+        let request = request(open)?;
+        let reply =
+            json!({"status":status,"summary":"s","findings":findings,"finding_resolutions":[]});
+        changes(&request, &Outcome::parse(&reply, &request)?)
+    }
+
+    #[test]
+    fn pass_may_carry_advisory_findings() -> Result<()> {
+        let (added, _) = review(
+            &[],
+            "pass",
+            vec![finding(Some("medium")), finding(Some("low"))],
+        )?;
+        assert_eq!(added.len(), 2);
+        assert!(added.iter().all(|item| !is_blocking(item)));
+        Ok(())
+    }
+
+    #[test]
+    fn pass_rejects_blocking_findings() {
+        for severity in [Some("critical"), Some("high"), None] {
+            assert!(review(&[], "pass", vec![finding(severity)]).is_err());
+        }
+    }
+
+    #[test]
+    fn changes_requested_needs_a_blocking_reason() -> Result<()> {
+        assert!(review(&[], "changes_requested", vec![finding(Some("low"))]).is_err());
+        let (added, _) = review(&[], "changes_requested", vec![finding(None)])?;
+        assert_eq!(added[0]["severity"], "high");
+        // A still-open finding is reason enough, alongside advisory ones.
+        review(&["F-01"], "changes_requested", vec![finding(Some("low"))])?;
+        Ok(())
+    }
+
+    #[test]
+    fn stored_findings_without_severity_block() {
+        assert!(is_blocking(&json!({"acceptance_id":"AC-1"})));
+        assert!(!is_blocking(&json!({"severity":"medium"})));
+    }
 }

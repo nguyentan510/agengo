@@ -44,7 +44,7 @@ Chạy một agent AI trực tiếp trên repo thì nhanh, nhưng khó kiểm so
 - 🌳 **Cô lập bằng Git worktree:** mỗi lượt build, review, tích hợp có một worktree riêng. Worktree được dọn tự động khi xong.
 - ⚡ **Chạy song song an toàn:** `--jobs N` chạy nhiều việc cùng lúc; các việc có phạm vi file chồng nhau tự được xếp lần lượt. Thứ tự phụ thuộc (`depends`) được tôn trọng.
 - ✅ **Kiểm chứng bắt buộc:** lệnh `verify` của từng việc, `integration_verify` sau mỗi lần gộp, `final_verify` trước khi bàn giao.
-- 🔍 **Review có hồ sơ:** các finding (`F-01`, …) gắn với tiêu chí nghiệm thu và được theo dõi qua các vòng sửa. Có thể bật thêm review toàn nhánh.
+- 🔍 **Review có hồ sơ:** các finding (`F-01`, …) gắn với tiêu chí nghiệm thu, có mức độ nghiêm trọng và được theo dõi qua các vòng sửa. Chỉ finding `critical` và `high` mới chặn; `medium` và `low` được giữ lại làm ghi chú tham khảo cho bạn. Có thể bật thêm review toàn nhánh.
 - 🧑‍⚖️ **Con người giữ quyết định:** duyệt kế hoạch trước khi chạy, chọn hướng A/B, sửa kế hoạch có phiên bản (`amend`), tạm dừng hoặc tiếp tục từng việc.
 - 🧬 **Cổng chất lượng:** phát hiện hàm Python trùng lặp bằng tree-sitter (`off`/`warn`/`block`), cộng với các lệnh lint hoặc test bạn khai báo thêm.
 - 💾 **Bền vững khi có sự cố:** trạng thái giao dịch trong SQLite, khoá chống hai tiến trình cùng chạy một run, timeout và giới hạn output cho agent.

@@ -107,7 +107,7 @@ pending → building → [verifying] → ready_review → reviewing → passed �
    - `worktree` (mặc định với Claude Code): Builder chỉ sửa file. agengo tự ghi lại thay đổi thành commit và ghim nó tại `refs/agengo/builds/...`.
    - `commit` (mặc định với `--agent`): Builder tự commit lên nhánh được giao.
 2. **Kiểm tra bản build.** `setup` và `verify` của việc chạy trên commit ứng viên, trong worktree sạch. Reviewer chỉ nhận commit đã đạt bước này.
-3. **Review.** Reviewer phải trả lời đúng SHA được giao. Nếu yêu cầu sửa, các finding (`F-01`…) được chuyển cho Builder ở lượt sau. Quá `--review-limit` lượt thì run hỏi ý bạn.
+3. **Review.** Reviewer phải trả lời đúng SHA được giao. Nếu yêu cầu sửa, các finding (`F-01`…) được chuyển cho Builder ở lượt sau. Mỗi finding có mức độ nghiêm trọng: `critical` và `high` chặn task, còn `medium` và `low` được ghi với trạng thái `advisory` trong `status --json` và không gửi lại cho Builder. Review vẫn có thể pass khi có finding advisory. Quá `--review-limit` lượt thì run hỏi ý bạn.
 4. **Tích hợp.** agengo chạy `merge --no-ff` vào `af/<run>`, rồi chạy `verify` của việc và `integration_verify`. Lỗi tích hợp được giao lại cho Builder; quá `--gate-limit` lần thì hỏi ý bạn.
 5. **Kiểm tra cuối.** Chạy `setup`, `final_verify`, các lệnh `quality.checks`, cổng trùng lặp và review toàn nhánh (nếu bật). Đạt thì bàn giao và dọn worktree.
 
@@ -166,7 +166,7 @@ Kết quả:
 ```
 
 - Builder, chế độ `commit`: `done` cùng SHA HEAD mới (worktree phải sạch, nhánh không đổi). Chế độ `worktree`: `ready` cùng `head` là commit xuất phát, và không được động vào index.
-- Reviewer: `pass` hoặc `changes_requested`, `head` phải là SHA được giao. Finding mới ghi vào `findings` với `acceptance_id`. Finding cũ trả lời qua `finding_resolutions`.
+- Reviewer: `pass` hoặc `changes_requested`, `head` phải là SHA được giao. Finding mới ghi vào `findings` với `acceptance_id` và `severity` (`critical`, `high`, `medium` hoặc `low`; mặc định `high` nếu bỏ trống). `pass` chỉ cho phép finding mới mức `medium`/`low`, còn `changes_requested` cần ít nhất một finding `critical` hoặc `high`, mới hoặc còn mở. Finding cũ trả lời qua `finding_resolutions`.
 - Mọi vai trò đều có thể trả về `blocked` cùng `blocker` (`action`/`decision`/`information`). agengo sẽ chuyển nó thành yêu cầu `Y-xx`.
 - Thoát với mã khác 0, in ra dữ liệu không phải JSON, hoặc quá `--timeout` đều được coi là sự cố. Việc đó bị chặn và sinh yêu cầu `decision`.
 - agengo kiểm tra kết quả ngay khi nhận: `status`, `blocker.kind`, `blocker.recommended_choice` và `finding_resolutions[].status` phải là một trong các giá trị đã liệt kê, `summary` phải là chuỗi không rỗng, và mọi trường phải đúng kiểu trong schema. Kết quả vi phạm được coi là sự cố, với thông báo nêu rõ trường sai, ví dụ `invalid agent reply: unknown variant "finished"`. Danh sách bị thiếu được coi là rỗng, trường lạ bị bỏ qua nên adapter có thể thêm dữ liệu riêng. Nếu kết quả có lặp lại `attempt_id`, `run_id`, `plan_revision` hoặc `task_id` thì phải khớp với request.

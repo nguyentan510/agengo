@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+- **Review findings have a severity, and only `critical` and `high` findings block.** The Reviewer now rates each finding `critical`, `high`, `medium` or `low`. `medium` and `low` findings are stored as `advisory`, shown in `status --json`, and no longer send the task back to the Builder, so a review can pass with them. Adapters that omit `severity` keep the old behavior: their findings count as `high`. This also applies to the whole-branch review, where reuse findings that only suggest sharing code are now `medium`.
+- **Sharper review instructions.** The Reviewer reads the code around each change, reports only findings it is confident about with evidence, merges repeats of one root cause into one finding, skips style and unchanged code, and checks for silent failures (swallowed errors, fallbacks that hide failures) and security problems. The guidance is adapted from the MIT-licensed [ECC](https://github.com/affaan-m/ECC) reviewer agents.
+
 ### Security
 - **An agent could plant Git hooks or configuration that ran outside its worktree.** Worktrees share `hooks/` and `config` with your repository, so a Builder could install, say, a `post-checkout` hook that agengo's next `git worktree add` (and your own Git commands later) would run. agengo's Git commands now run with `core.hooksPath=/dev/null` and `core.fsmonitor=false`. During a run, agengo also records the repository's `config`, `config.worktree`, `hooks/` and `info/attributes`; if an agent attempt or a check changes them, the result is rejected and the task waits for an `action` request.
 - agengo warns when one of your branches or tags moves while agents are running.

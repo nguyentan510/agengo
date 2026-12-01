@@ -227,7 +227,7 @@ fn review(
                         resolved["status"] == "resolved" && resolved["id"] == item["id"]
                     })
                 })
-                .chain(&findings)
+                .chain(findings.iter().filter(|item| context::is_blocking(item)))
                 .collect::<Vec<_>>();
             if remaining.is_empty() {
                 bail!("integrated review changes_requested requires concrete findings");

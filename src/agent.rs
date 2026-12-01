@@ -215,9 +215,32 @@ impl Blocker {
     }
 }
 
+/// How serious a review finding is. Only `Critical` and `High` block a review;
+/// `Medium` and `Low` are recorded as advisory and never sent back to the
+/// Builder.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Severity {
+    Critical,
+    /// Also assumed when an adapter omits the field, as adapters written
+    /// before severities existed do; their findings blocked, as these do.
+    #[default]
+    High,
+    Medium,
+    Low,
+}
+
+impl Severity {
+    pub fn is_blocking(self) -> bool {
+        matches!(self, Self::Critical | Self::High)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Finding {
     pub acceptance_id: String,
+    #[serde(default)]
+    pub severity: Severity,
     pub location: String,
     pub evidence: String,
     pub required_outcome: String,
@@ -358,6 +381,7 @@ mod tests {
         )?;
         assert_eq!(outcome.status, Status::ChangesRequested);
         assert_eq!(outcome.findings().len(), 1);
+        assert_eq!(outcome.findings()[0].severity, Severity::High);
         assert!(outcome.finding_resolutions.is_empty());
 
         let error = |reply: Value| Outcome::parse(&reply, &request).unwrap_err().to_string();
@@ -367,6 +391,11 @@ mod tests {
         assert!(error(json!({"status":"pass","summary":"  "})).contains("agent summary"));
         assert!(error(json!({"status":"pass","summary":"x","findings":{}}))
             .contains("invalid agent reply"));
+        assert!(error(
+            json!({"status":"pass","summary":"x","findings":[{"acceptance_id":"AC-1",
+            "severity":"blocker","location":"a","evidence":"e","required_outcome":"r"}]})
+        )
+        .contains("unknown variant `blocker`"));
         assert!(
             error(json!({"status":"blocked","summary":"x","blocker":{"kind":"maybe"}}))
                 .contains("unknown variant")

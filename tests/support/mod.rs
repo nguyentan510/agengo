@@ -270,16 +270,23 @@ pub fn adapter() -> Result<()> {
                 .cloned()
                 .unwrap_or_default();
             if open.is_empty() {
+                // The blocking finding omits severity, as adapters written
+                // before severities did, so it defaults to high.
                 json!({"status":"changes_requested", "head":head, "summary":"Needs work",
                     "findings":[{"acceptance_id":"AC-1","location":request["task"]["owns"][0],
-                        "evidence":"First draft","required_outcome":"Revise the file"}],
+                        "evidence":"First draft","required_outcome":"Revise the file"},
+                        {"acceptance_id":"AC-1","severity":"low","location":request["task"]["owns"][0],
+                        "evidence":"Terse wording","required_outcome":"Consider clearer wording"}],
                     "finding_resolutions":[]})
             } else {
                 let resolved: Vec<_> = open
                     .iter()
                     .map(|item| json!({"id":item["id"],"status":"resolved","evidence":"Revised"}))
                     .collect();
-                json!({"status":"pass", "head":head, "summary":"Fixed", "findings":[], "finding_resolutions":resolved})
+                json!({"status":"pass", "head":head, "summary":"Fixed",
+                    "findings":[{"acceptance_id":"AC-1","severity":"medium","location":request["task"]["owns"][0],
+                        "evidence":"No trailing newline","required_outcome":"End the file with a newline"}],
+                    "finding_resolutions":resolved})
             }
         }
         Some("review") => {
