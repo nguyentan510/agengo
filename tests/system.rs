@@ -51,6 +51,10 @@ fn main() -> Result<()> {
         ),
         ("review_findings_round_trip", review_findings_round_trip),
         (
+            "reliability_metrics_count_review_rounds",
+            reliability_metrics_count_review_rounds,
+        ),
+        (
             "refuted_findings_let_the_review_pass",
             refuted_findings_let_the_review_pass,
         ),
@@ -499,6 +503,62 @@ fn review_findings_round_trip() -> Result<()> {
     assert!(repo
         .cli(0, &["metrics", "demo"])?
         .contains("[METRICS] demo"));
+    Ok(())
+}
+
+fn reliability_metrics_count_review_rounds() -> Result<()> {
+    let repo = RepoFixture::new("review-cycle")?;
+    repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 0, "commit", &[])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    let metrics: Value = serde_json::from_str(&repo.cli(0, &["metrics", "demo", "--json"])?)?;
+    for key in [
+        "run_id",
+        "roles",
+        "tasks",
+        "usage_total",
+        "additional_task_attempts",
+    ] {
+        assert!(metrics.get(key).is_some(), "existing key {key} is kept");
+    }
+    let reliability = &metrics["reliability"];
+    assert_eq!(reliability["tasks_reviewed"], 1);
+    let rate = reliability["first_review_pass_rate"]
+        .as_f64()
+        .context("missing first_review_pass_rate")?;
+    assert!(rate < 1.0, "the first review requested changes: {rate}");
+    assert!(reliability["review_rounds"]["max"].as_i64() >= Some(2));
+    assert_eq!(reliability["review_failures"], 1);
+    assert_eq!(reliability["build_attempts_per_integrated_task"], 2.0);
+
+    let findings = status["findings"].as_array().context("missing findings")?;
+    let mut by_state = serde_json::Map::new();
+    let mut by_severity = serde_json::Map::new();
+    for finding in findings {
+        for (counts, key) in [(&mut by_state, "state"), (&mut by_severity, "severity")] {
+            let name = finding[key].as_str().context("finding field")?.to_owned();
+            let count = counts.get(&name).and_then(Value::as_i64).unwrap_or(0);
+            counts.insert(name, json!(count + 1));
+        }
+    }
+    assert_eq!(reliability["findings"]["total"], findings.len());
+    assert_eq!(reliability["findings"]["by_state"], Value::Object(by_state));
+    assert_eq!(
+        reliability["findings"]["by_severity"],
+        Value::Object(by_severity)
+    );
+
+    let model = &reliability["by_model"][0];
+    assert_eq!(model["model"], "fixture-model");
+    assert_eq!(model["attempts"], 2);
+    assert_eq!(model["first_review_pass_rate"], 0.0);
+
+    let text = repo.cli(0, &["metrics", "demo"])?;
+    assert!(text.contains("[RELIABILITY]"), "{text}");
+    assert!(
+        text.contains("- First-review pass · 0/1 tasks (0%)"),
+        "{text}"
+    );
     Ok(())
 }
 
