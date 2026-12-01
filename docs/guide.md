@@ -155,14 +155,14 @@ quality:
 
 ### The `reliability` object
 
-Only task build and review attempts count here: attempts with role `build` or `review` and a task. The first attempt of a task is the earliest one recorded. A review attempt is **finished** when its state is no longer `active`; its state is then the verdict agengo recorded: `pass`, `changes_requested`, or another end state such as `blocked`, `interrupted` or `superseded`. A review whose blocking findings were all refuted by finding verification is recorded as `pass`.
+Only task build and review attempts count here: attempts with role `build` or `review` and a task. The first attempt of a task is the earliest one recorded. A review attempt **has a verdict** when agengo recorded it as `pass` or `changes_requested`. Review attempts without a verdict (still `active`, or ended as `blocked`, `error`, `interrupted` or `superseded`) are not counted, so an interrupted or failed review is neither a failed first review nor a review round. A review whose blocking findings were all refuted by finding verification is recorded as `pass`.
 
 | Key | Meaning |
 |---|---|
-| `tasks_reviewed` | Tasks with at least one finished review attempt |
-| `first_review_pass` | Tasks whose first finished review attempt is `pass`. Any other end state counts as not passed |
+| `tasks_reviewed` | Tasks with at least one review attempt that has a verdict |
+| `first_review_pass` | Tasks whose first review verdict is `pass` |
 | `first_review_pass_rate` | `first_review_pass / tasks_reviewed`, from 0 to 1. **Omitted** when `tasks_reviewed` is 0 |
-| `review_rounds` | `{"mean", "max"}`: finished review attempts per reviewed task, averaged over `tasks_reviewed`, and the largest count. **Omitted** when `tasks_reviewed` is 0 |
+| `review_rounds` | `{"mean", "max"}`: review attempts with a verdict per reviewed task, averaged over `tasks_reviewed`, and the largest count. **Omitted** when `tasks_reviewed` is 0 |
 | `build_attempts` | Build attempts of every task, in any state, including active ones |
 | `integrated_tasks` | Tasks merged into `af/<run-id>` |
 | `build_attempts_per_integrated_task` | `build_attempts / integrated_tasks`. **Omitted** when `integrated_tasks` is 0 |

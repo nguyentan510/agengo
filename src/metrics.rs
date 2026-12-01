@@ -1,11 +1,10 @@
 use crate::{
-    agent::Severity,
+    context,
     contract::{array_or_empty, string_or_empty},
     store::{parse, Store},
     usage,
 };
 use anyhow::Result;
-use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -226,9 +225,7 @@ pub fn show_all(store: &Store, machine: bool) -> Result<()> {
     }
     println!("[METRICS] all runs");
     let line = |label: String, row: &Value| {
-        let cost = row["cost_usd"]
-            .as_f64()
-            .map_or_else(String::new, |cost| format!(" · ${cost:.4}"));
+        let cost = cost_suffix(&row["cost_usd"]);
         println!(
             "- {label} · {} tasks · {} agent attempts · first-review pass {}/{} ({}) · gate failures {}{cost}",
             row["tasks"],
@@ -252,9 +249,7 @@ pub fn show_all(store: &Store, machine: bool) -> Result<()> {
     line(format!("Combined · {} runs", combined["runs"]), &combined);
     for row in &by_model {
         let model = row["model"].as_str().unwrap_or("unknown model");
-        let cost = row["cost_usd"]
-            .as_f64()
-            .map_or_else(String::new, |cost| format!(" · ${cost:.4}"));
+        let cost = cost_suffix(&row["cost_usd"]);
         println!(
             "- Model {model} · {} runs · {} attempts{cost} · first-review pass {}/{} ({})",
             row["runs"],
@@ -296,13 +291,14 @@ fn first_per_task(rows: Vec<Value>, field: &str) -> BTreeMap<String, (Value, usi
 /// The review verdict is the attempt state `engine::complete` passes to
 /// `engine::result`: `pass` or `changes_requested`. It already counts a
 /// review whose blocking findings the verifier refuted as `pass`, which the
-/// agent's raw `result.status` does not. Attempts still active have no
-/// verdict yet and are skipped.
+/// agent's raw `result.status` does not. Attempts without a verdict (still
+/// active, interrupted, superseded, blocked or failed) are skipped, so an
+/// interrupted or broken review is neither a failed first review nor a round.
 pub fn reliability(store: &Store, run: &str) -> Result<Value> {
     let reviews = first_per_task(
         store.rows(
             "SELECT task_id, state FROM attempts WHERE run_id=? AND role='review'
-            AND task_id IS NOT NULL AND state<>'active' ORDER BY rowid",
+            AND task_id IS NOT NULL AND state IN ('pass','changes_requested') ORDER BY rowid",
             &[&run],
         )?,
         "state",
@@ -362,9 +358,7 @@ pub fn reliability(store: &Store, run: &str) -> Result<Value> {
         *by_state
             .entry(string_or_empty(&finding["state"]).to_owned())
             .or_default() += 1;
-        // A finding without a severity counts as high, as `context::severity` reads it.
-        let detail = parse(&finding["detail"])?;
-        let severity = Severity::deserialize(&detail["severity"]).unwrap_or_default();
+        let severity = context::severity(&parse(&finding["detail"])?);
         *by_severity
             .entry(json!(severity).as_str().unwrap_or_default().to_owned())
             .or_default() += 1;
@@ -405,6 +399,13 @@ fn percent(value: &Value) -> String {
     value
         .as_f64()
         .map_or_else(|| "n/a".into(), |rate| format!("{:.0}%", rate * 100.0))
+}
+
+/// ` · $cost` for a reported cost, or nothing.
+fn cost_suffix(value: &Value) -> String {
+    value
+        .as_f64()
+        .map_or_else(String::new, |cost| format!(" · {}", usage::dollars(cost)))
 }
 
 fn counts(value: &Value) -> String {
@@ -457,9 +458,7 @@ fn print_reliability(report: &Value) {
     );
     for row in report["by_model"].as_array().into_iter().flatten() {
         let model = row["model"].as_str().unwrap_or("unknown model");
-        let cost = row["cost_usd"]
-            .as_f64()
-            .map_or_else(String::new, |cost| format!(" · ${cost:.4}"));
+        let cost = cost_suffix(&row["cost_usd"]);
         println!(
             "- Model {model} · {} attempts{cost} · first-review pass {}/{} ({})",
             row["attempts"],
@@ -510,6 +509,36 @@ mod tests {
                 "tasks_reviewed":0,"first_review_pass":0})
         );
         Ok(())
+    }
+
+    #[test]
+    fn reviews_without_a_verdict_are_not_counted() -> Result<()> {
+        let store = store()?;
+        store.0.execute_batch(
+            "INSERT INTO tasks (run_id,id) VALUES ('r','a');
+            INSERT INTO attempts VALUES ('b1','r','a','build','done','{}',NULL);
+            INSERT INTO attempts VALUES ('v1','r','a','review','interrupted','{}',NULL);
+            INSERT INTO attempts VALUES ('v2','r','a','review','superseded','{}',NULL);
+            INSERT INTO attempts VALUES ('v3','r','a','review','blocked','{}',NULL);
+            INSERT INTO attempts VALUES ('v4','r','a','review','error','{}',NULL);
+            INSERT INTO attempts VALUES ('v5','r','a','review','pass','{}',NULL);",
+        )?;
+        let report = reliability(&store, "r")?;
+        assert_eq!(report["tasks_reviewed"], 1);
+        assert_eq!(report["first_review_pass"], 1);
+        assert_eq!(report["first_review_pass_rate"], 1.0);
+        assert_eq!(report["review_rounds"], json!({"mean":1.0,"max":1}));
+        Ok(())
+    }
+
+    #[test]
+    fn cost_suffix_matches_the_usage_format() {
+        assert_eq!(cost_suffix(&json!(0.5)), " · $0.5000");
+        assert_eq!(cost_suffix(&Value::Null), "");
+        assert_eq!(
+            usage::describe(&json!({"cost_usd":0.5})).as_deref(),
+            Some("$0.5000")
+        );
     }
 
     #[test]

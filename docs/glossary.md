@@ -79,7 +79,7 @@ Defined in full in the [user guide](guide.md#metrics).
 
 | Term | Meaning | Tiếng Việt |
 |---|---|---|
-| **first-review pass** | A task whose first finished review attempt ended as `pass` | đạt ngay lượt review đầu |
+| **first-review pass** | A task whose first review verdict (`pass` or `changes_requested`) is `pass` | đạt ngay lượt review đầu |
 | **first-review pass rate** | First-review passes divided by tasks reviewed; omitted when no task was reviewed | tỉ lệ đạt ngay lượt review đầu |
 | **review rounds** | Finished review attempts per reviewed task (mean and max) | số vòng review |
 | **gate failure** | An integration failure counted toward `--gate-limit` | thất bại ở cổng tích hợp |

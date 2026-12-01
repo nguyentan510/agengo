@@ -154,14 +154,14 @@ quality:
 
 ### Object `reliability`
 
-Ở đây chỉ tính các lượt build và review của đầu việc: lượt có vai trò `build` hoặc `review` và gắn với một đầu việc. Lượt đầu tiên của một đầu việc là lượt được ghi sớm nhất. Một lượt review **đã kết thúc** khi trạng thái của nó không còn là `active`; khi đó trạng thái chính là kết luận agengo đã ghi: `pass`, `changes_requested`, hoặc một trạng thái kết thúc khác như `blocked`, `interrupted`, `superseded`. Lượt review có mọi finding chặn đều bị bước kiểm chứng finding bác bỏ được ghi là `pass`.
+Ở đây chỉ tính các lượt build và review của đầu việc: lượt có vai trò `build` hoặc `review` và gắn với một đầu việc. Lượt đầu tiên của một đầu việc là lượt được ghi sớm nhất. Một lượt review **có kết luận** khi agengo ghi nó là `pass` hoặc `changes_requested`. Lượt review không có kết luận (còn `active`, hoặc kết thúc ở `blocked`, `error`, `interrupted`, `superseded`) không được tính, nên một lượt review bị ngắt hay bị lỗi không bị coi là trượt lượt review đầu, cũng không tính là một vòng review. Lượt review có mọi finding chặn đều bị bước kiểm chứng finding bác bỏ được ghi là `pass`.
 
 | Khoá | Ý nghĩa |
 |---|---|
-| `tasks_reviewed` | Số đầu việc có ít nhất một lượt review đã kết thúc |
-| `first_review_pass` | Số đầu việc có lượt review đã kết thúc đầu tiên là `pass`. Mọi trạng thái kết thúc khác đều tính là không đạt |
+| `tasks_reviewed` | Số đầu việc có ít nhất một lượt review có kết luận |
+| `first_review_pass` | Số đầu việc có kết luận review đầu tiên là `pass` |
 | `first_review_pass_rate` | `first_review_pass / tasks_reviewed`, từ 0 đến 1. **Bị lược** khi `tasks_reviewed` bằng 0 |
-| `review_rounds` | `{"mean", "max"}`: số lượt review đã kết thúc của mỗi đầu việc đã review, lấy trung bình trên `tasks_reviewed`, và số lớn nhất. **Bị lược** khi `tasks_reviewed` bằng 0 |
+| `review_rounds` | `{"mean", "max"}`: số lượt review có kết luận của mỗi đầu việc đã review, lấy trung bình trên `tasks_reviewed`, và số lớn nhất. **Bị lược** khi `tasks_reviewed` bằng 0 |
 | `build_attempts` | Số lượt build của mọi đầu việc, ở bất kỳ trạng thái nào, kể cả lượt đang chạy |
 | `integrated_tasks` | Số đầu việc đã gộp vào `af/<run-id>` |
 | `build_attempts_per_integrated_task` | `build_attempts / integrated_tasks`. **Bị lược** khi `integrated_tasks` bằng 0 |
