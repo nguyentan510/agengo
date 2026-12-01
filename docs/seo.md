@@ -17,7 +17,6 @@ Ready-to-use copy for GitHub, crates.io, a website or docs site, and social medi
 
 **Do not claim** (keeps credibility; each of these would be challenged):
 - agengo is **not a sandbox**: agents can still use Bash.
-- Windows is not supported natively; use WSL.
 - agengo does not make the agent "smarter"; it adds guardrails and a process around it.
 - No speed-up or token-saving numbers. Benefits depend on the agent, task size and test time. Quote real `agengo metrics` output instead. In the bundled demo, the review cost about as much as the build.
 
@@ -102,7 +101,7 @@ Sample `<head>` (for the Vietnamese page, change `lang`, `title`, `description` 
     "name": "agengo",
     "softwareVersion": "0.3.0",
     "applicationCategory": "DeveloperApplication",
-    "operatingSystem": "Linux, macOS",
+    "operatingSystem": "Linux, macOS, Windows",
     "description": "Open-source Rust CLI that orchestrates AI coding agents like Claude Code: build, verify, independently review and integrate tasks in isolated Git worktrees.",
     "url": "https://YOUR-DOMAIN/",
     "codeRepository": "https://github.com/nguyentan510/agengo",
@@ -145,12 +144,12 @@ Rule: each page targets one group. The main keyword appears in the H1, the first
 ## 7. Short posts
 
 - **X/Twitter (208 characters):** agengo: run Claude Code (or any coding agent) on many tasks in parallel, each in its own Git worktree, with mandatory tests and an independent reviewer before anything is merged. Open source, written in Rust.
-- **Hacker News / Reddit:** `Show HN: agengo – run coding agents in isolated Git worktrees with verified hand-off`. In the body, state the problem you hit, how agengo addresses it, and its limits (not a sandbox, Linux/macOS only).
+- **Hacker News / Reddit:** `Show HN: agengo – run coding agents in isolated Git worktrees with verified hand-off`. In the body, state the problem you hit, how agengo addresses it, and its limits (not a sandbox).
 
 ## 8. Launch checklist
 
 - [x] English-first README, guide and glossary; Vietnamese translations.
-- [x] CI badge in the README (CI passes on Linux and macOS).
+- [x] CI badge in the README (CI passes on Linux, macOS and Windows).
 - [x] Logo, favicon, workflow diagrams, social preview and demo screenshot in `assets/`.
 - [x] MIT `LICENSE`; `license`, `repository`, `homepage` and `documentation` set in `Cargo.toml`.
 - [x] Release pipeline (cargo-dist): GitHub Release, npm, shell installer, crates.io.

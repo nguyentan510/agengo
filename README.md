@@ -9,7 +9,7 @@
 
 [![Rust 1.90+](https://img.shields.io/badge/rust-1.90%2B-orange?logo=rust)](https://www.rust-lang.org)
 [![CI](https://github.com/nguyentan510/agengo/actions/workflows/ci.yml/badge.svg)](https://github.com/nguyentan510/agengo/actions/workflows/ci.yml)
-[![Platform: Linux · macOS](https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS-blue)](#requirements)
+[![Platform: Linux · macOS · Windows](https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-blue)](#requirements)
 [![Claude Code](https://img.shields.io/badge/agent-Claude%20Code-d97757)](https://claude.com/claude-code)
 [![Version 0.3.0](https://img.shields.io/badge/version-0.3.0-green)](CHANGELOG.md)
 
@@ -68,14 +68,14 @@ Tasks move through `pending → building → ready_review → reviewing → pass
 
 ## Requirements
 
-- Linux or macOS. Windows is not supported natively; use WSL.
+- Linux, macOS or Windows 10/11. On Windows, Claude Code needs [Git for Windows](https://git-scm.com/downloads/win).
 - Node.js 14.18+ for the npm package, or Rust/Cargo 1.90+ and a C compiler to build from source. Prebuilt binaries need neither.
 - Git 2.31+ with `user.name` and `user.email` configured.
 - Either [Claude Code](https://claude.com/claude-code) on `PATH` and logged in, or your own adapter passed with `--agent <executable>`.
 
 ## Installation
 
-Prebuilt binaries are available for Linux and macOS (x64 and arm64).
+Prebuilt binaries are available for Linux and macOS (x64 and arm64) and Windows (x64).
 
 ```bash
 npm install -g agengo          # or try it without installing: npx agengo --help
@@ -83,6 +83,10 @@ npm install -g agengo          # or try it without installing: npx agengo --help
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/nguyentan510/agengo/releases/latest/download/agengo-installer.sh | sh
+```
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/nguyentan510/agengo/releases/latest/download/agengo-installer.ps1 | iex"  # Windows
 ```
 
 ```bash
@@ -191,7 +195,7 @@ Run `agengo init` in the repository. It installs an agengo skill that both agent
 Each attempt has a timeout (`--timeout`, 900 s by default). Failures turn into `Y-xx` requests. Answer with `agengo respond`, then run `agengo resume`.
 
 **Where is data stored?**
-State is kept in `.git/agent-flow/state.sqlite3`. Temporary worktrees live under `~/.cache/agengo/worktrees` (override with `AGENGO_WORKTREES`) and are removed after delivery or by `agengo clean <run>`.
+State is kept in `.git/agent-flow/state.sqlite3`. Temporary worktrees live under `~/.cache/agengo/worktrees` (`%LOCALAPPDATA%\agengo\worktrees` on Windows; override with `AGENGO_WORKTREES`) and are removed after delivery or by `agengo clean <run>`.
 
 **Is it a sandbox?**
 No. agengo checks file scope, commit SHAs, the index and branches after every attempt, ignores Git hooks in its own commands, and stops the run if an agent changes the repository's hooks or Git configuration. Agents can still run Bash, though. For untrusted code or agents, run agengo inside a container or VM. See [security limits](docs/guide.md#security-limits).

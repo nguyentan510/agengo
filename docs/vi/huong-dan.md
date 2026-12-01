@@ -8,18 +8,19 @@ Bản dịch tiếng Việt của [docs/guide.md](../guide.md). Bản tiếng An
 
 ## Yêu cầu
 
-- Linux hoặc macOS. Windows chưa được hỗ trợ vì agengo dùng process group và API POSIX.
+- Linux, macOS hoặc Windows 10/11. Trên Windows, Claude Code cần [Git for Windows](https://git-scm.com/downloads/win). Repo có cây thư mục sâu như `node_modules` nên bật `git config --global core.longpaths true` (agengo chỉ bật cho lệnh Git của chính nó, không cho lệnh của agent).
 - Rust/Cargo 1.90+ và trình biên dịch C (cho SQLite đóng gói sẵn).
 - Git 2.31+ đã cấu hình `user.name` và `user.email`.
 - Một trong hai:
   - [Claude Code](https://claude.com/claude-code) trên `PATH`, đã đăng nhập; hoặc
   - Một adapter riêng, truyền vào bằng `--agent <executable>` (xem [Giao thức adapter](#giao-thức-adapter)).
 
-Cài binary build sẵn (Linux và macOS, x64 và arm64) bằng npm hoặc script shell, hoặc build từ mã nguồn:
+Cài binary build sẵn (Linux và macOS, x64 và arm64; Windows, x64) bằng npm, script shell hoặc script PowerShell, hoặc build từ mã nguồn:
 
 ```bash
 npm install -g agengo            # Node.js 14.18+; hoặc chạy không cần cài: npx agengo --help
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/nguyentan510/agengo/releases/latest/download/agengo-installer.sh | sh
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/nguyentan510/agengo/releases/latest/download/agengo-installer.ps1 | iex"  # Windows
 cargo install agengo --locked    # từ crates.io, build từ mã nguồn
 cargo install --path . --locked  # từ bản checkout local
 agengo --help
@@ -263,7 +264,7 @@ Các số liệu này chỉ so sánh được agent và model trong chừng mự
 | Dữ liệu | Vị trí |
 |---|---|
 | Trạng thái, bằng chứng | `.git/agent-flow/state.sqlite3` (dùng chung giữa các worktree của repo) |
-| Worktree của agent | `~/.cache/agengo/worktrees/<repo>-<id>/<run>/<bước>/<lượt>`. Thứ tự ưu tiên: `$AGENGO_WORKTREES`, rồi `$XDG_CACHE_HOME/agengo/worktrees`. Vị trí được chọn lần đầu sẽ ghi vào `.git/agent-flow/worktree-root` |
+| Worktree của agent | `~/.cache/agengo/worktrees/<repo>-<id>/<run>/<bước>/<lượt>`. Thứ tự ưu tiên: `$AGENGO_WORKTREES`, rồi `$XDG_CACHE_HOME/agengo/worktrees`, rồi trên Windows là `%LOCALAPPDATA%\agengo\worktrees`. Vị trí được chọn lần đầu sẽ ghi vào `.git/agent-flow/worktree-root` |
 | Nhánh kết quả | `refs/heads/af/<run>` |
 | Ref tạm | `refs/heads/af-work/<run>/…`, `refs/agengo/builds/<run>/…` |
 
@@ -271,7 +272,7 @@ Worktree nằm **ngoài `.git`**, vì Claude Code từ chối ghi file dưới t
 
 ## Giao thức adapter
 
-Với `--agent <exe>`, mỗi lượt agengo chạy `<exe>` một lần. Thư mục làm việc là worktree được giao. Yêu cầu là một JSON gửi qua **stdin**, theo [specs/request.schema.json](../../specs/request.schema.json). Adapter in đúng một JSON ra **stdout**, theo [specs/outcome.schema.json](../../specs/outcome.schema.json) (vai trò `plan` theo [specs/planner-output.schema.json](../../specs/planner-output.schema.json), vai trò `specify` theo [specs/specify-output.schema.json](../../specs/specify-output.schema.json)). Biến môi trường được kế thừa từ agengo.
+Với `--agent <exe>`, mỗi lượt agengo chạy `<exe>` một lần. Thư mục làm việc là worktree được giao. Yêu cầu là một JSON gửi qua **stdin**, theo [specs/request.schema.json](../../specs/request.schema.json). Adapter in đúng một JSON ra **stdout**, theo [specs/outcome.schema.json](../../specs/outcome.schema.json) (vai trò `plan` theo [specs/planner-output.schema.json](../../specs/planner-output.schema.json), vai trò `specify` theo [specs/specify-output.schema.json](../../specs/specify-output.schema.json)). Biến môi trường được kế thừa từ agengo. Trên Windows, adapter phải là file `.exe`, `.cmd` hoặc `.bat`; muốn dùng script thì bọc nó trong một file `.cmd` (ví dụ `@python "%~dp0adapter.py" %*`). Tên không kèm đường dẫn được tìm trên `PATH` theo `PATHEXT`, các lệnh trong `verify` và `setup` cũng vậy, nên `["npm", "test"]` sẽ chạy `npm.cmd`.
 
 Yêu cầu `specify` gồm `idea`, `spec` (các phần hiện tại, `null` ở vòng 1), `answers` (`id`, `question`, `answer`), `round` và `finalize`; nó chạy ở thư mục gốc của repo.
 
@@ -356,4 +357,4 @@ cargo test --locked                  # unit test + system test với adapter gi�
 AGENGO_CLAUDE_E2E=1 cargo test --locked --test system   # thêm một run thật với Claude Code (tốn phí API)
 ```
 
-`tests/support/mod.rs` dựng repo Git tạm và một adapter giả lập. Các kịch bản được chọn qua biến `AGENGO_SYSTEM_TEST_SCENARIO`. Lịch sử thay đổi xem trong [CHANGELOG.md](../../CHANGELOG.md).
+`tests/support/mod.rs` dựng repo Git tạm và một adapter giả lập. Các kịch bản được chọn qua biến `AGENGO_SYSTEM_TEST_SCENARIO`. System test chạy song song, mỗi CPU một luồng; đặt `AGENGO_TEST_THREADS=1` để chạy lần lượt từng ca. Lịch sử thay đổi xem trong [CHANGELOG.md](../../CHANGELOG.md).

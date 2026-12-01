@@ -1,20 +1,82 @@
 name: CI
 
 on:
+  # Branches are tested through their pull request; pushing to main tests
+  # what was merged. Running on both for a PR branch doubled every run.
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+  # Weekly full run, macOS included, to catch breakage from new toolchains
+  # and runner images.
+  schedule:
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run. Every commit on main
+# is still tested in full.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+  # Decide which jobs a pull request needs. Pushes to main and manual runs
+  # run everything.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      platform: ${{ steps.filter.outputs.platform }}
     steps:
-      - uses: actions/checkout@v5
+      - id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        with:
+          # A file counts only if it matches every pattern, so the
+          # exclusions remove documentation from "code". Prompts and the
+          # skill under specs/ are compiled into the binary, so they count.
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!assets/**'
+              - '!*.md'
+              - '!LICENSE'
+            platform:
+              - '**'
+              - '!docs/**'
+              - '!assets/**'
+              - '!*.md'
+              - '!LICENSE'
+              - '!specs/**'
+              - '!tests/**'
+
+  test:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS runs on main, weekly and by hand, not on pull requests: its
+        # hosted runners are often unavailable (a fifth of the jobs waited
+        # 15 minutes and were cancelled), and it shares its Unix code with
+        # Linux, which pull requests do test.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+    steps:
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
       - name: Configure Git identity for system tests
         run: |
           git config --global user.name "agengo CI"
@@ -22,3 +84,52 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+
+  # Releases do not ship Windows on ARM yet; this checks that the C code
+  # (bundled SQLite, tree-sitter) cross-compiles before the target is added.
+  # Pull requests run it only when Rust code, dependencies or CI change.
+  build-windows-arm64:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.platform == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked --release --target aarch64-pc-windows-msvc
+
+  # The one check to require in branch protection. It passes when every job
+  # passed or was skipped on purpose, so jobs can be added or renamed
+  # without touching the protection rules.
+  ci-ok:
+    needs: [changes, test, build-windows-arm64]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Fail if a required job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      # `needs` reports one result per matrix job, and a matrix entry that
+      # GitHub cancelled for lack of a runner did not show up in it. Check
+      # every job of this run attempt instead.
+      - name: Check each job of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS"
+          gh api --paginate \
+            "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs" \
+            --jq '.jobs[] | select(.name != "ci-ok") | "\(.conclusion // .status)\t\(.name)"' > jobs.tsv
+          cat jobs.tsv
+          if grep -vE '^(success|skipped)'$'\t' jobs.tsv; then
+            echo "::error::A job above did not pass."
+            exit 1
+          fi
+          echo "Every job passed or was not needed for this change."

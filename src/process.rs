@@ -1,13 +1,16 @@
 use anyhow::{anyhow, bail, Context, Result};
 use std::{
     collections::BTreeSet,
+    ffi::OsStr,
     fs,
     io::{self, Read, Write},
-    os::fd::{AsRawFd, RawFd},
-    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Child, Command, Output, Stdio},
-    sync::atomic::{AtomicBool, Ordering},
+    process::{Command, Output, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError, Sender},
+    },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -32,11 +35,80 @@ pub fn git_command() -> Command {
         "-c",
         "core.fsmonitor=false",
     ]);
+    // Worktrees live below the user's cache directory, so checkouts with deep
+    // trees (node_modules) pass the 260-character Windows path limit.
+    #[cfg(windows)]
+    command.args(["-c", "core.longpaths=true"]);
     command
 }
 
 pub fn run(command: &mut Command, input: Option<&[u8]>, timeout: Option<u64>) -> Result<Output> {
     run_with_limit(command, input, timeout, OUTPUT_LIMIT)
+}
+
+/// Which output pipe a chunk came from.
+#[derive(Clone, Copy)]
+enum Pipe {
+    Stdout,
+    Stderr,
+}
+
+impl Pipe {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Stdout => "stdout",
+            Self::Stderr => "stderr",
+        }
+    }
+}
+
+/// What the pipe threads report to the coordinating loop.
+enum Event {
+    Data(Pipe, Vec<u8>),
+    /// The pipe reached end of file, or failed.
+    Closed(Pipe, Option<io::Error>),
+    /// Writing the input failed for a reason other than the child closing it.
+    InputFailed(io::Error),
+}
+
+/// Copy a pipe to the channel until end of file. Threads (rather than
+/// polling) work the same way on every platform: Windows anonymous pipes
+/// cannot be polled or made non-blocking.
+fn pump(pipe: Pipe, mut reader: impl Read + Send + 'static, events: Sender<Event>) {
+    thread::spawn(move || {
+        let mut chunk = vec![0; 16 * 1024];
+        loop {
+            match reader.read(&mut chunk) {
+                Ok(0) => {
+                    let _ = events.send(Event::Closed(pipe, None));
+                    return;
+                }
+                Ok(count) => {
+                    if events
+                        .send(Event::Data(pipe, chunk[..count].to_vec()))
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => {
+                    let _ = events.send(Event::Closed(pipe, Some(error)));
+                    return;
+                }
+            }
+        }
+    });
+}
+
+fn feed(mut writer: impl Write + Send + 'static, input: Vec<u8>, events: Sender<Event>) {
+    thread::spawn(move || {
+        if let Err(error) = writer.write_all(&input) {
+            if error.kind() != io::ErrorKind::BrokenPipe {
+                let _ = events.send(Event::InputFailed(error));
+            }
+        }
+    });
 }
 
 pub fn run_with_limit(
@@ -52,23 +124,40 @@ pub fn run_with_limit(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0);
+        .stderr(Stdio::piped());
+    group::prepare(command);
     let program = command.get_program().to_owned();
     let mut child = command
         .spawn()
         .with_context(|| format!("cannot launch {program:?}"))?;
-    let mut stdin = child.stdin.take();
-    let mut stdout = child.stdout.take();
-    let mut stderr = child.stderr.take();
+    let group = match group::attach(&child) {
+        Ok(group) => group,
+        Err(error) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(error).with_context(|| format!("cannot start {program:?}"));
+        }
+    };
+
+    let (events, received) = mpsc::channel();
+    if let Some(stdin) = child.stdin.take() {
+        // An empty input closes stdin at once, as before.
+        if let Some(input) = input.filter(|input| !input.is_empty()) {
+            feed(stdin, input.to_vec(), events.clone());
+        }
+    }
+    let mut open = 0;
+    if let Some(stdout) = child.stdout.take() {
+        pump(Pipe::Stdout, stdout, events.clone());
+        open += 1;
+    }
+    if let Some(stderr) = child.stderr.take() {
+        pump(Pipe::Stderr, stderr, events.clone());
+        open += 1;
+    }
+    drop(events);
 
     let result = (|| -> Result<Output> {
-        for fd in [descriptor(&stdin), descriptor(&stdout), descriptor(&stderr)] {
-            if fd >= 0 {
-                nonblocking(fd)?;
-            }
-        }
-        let mut input = input.unwrap_or_default();
         let mut out = Vec::new();
         let mut err = Vec::new();
         let start = Instant::now();
@@ -91,19 +180,11 @@ pub fn run_with_limit(
                     exited = Some(Instant::now());
                 }
             }
-            if status.is_some() {
-                stdin = None;
-            }
-            write_input(&mut stdin, &mut input)?;
-            read_output(&mut stdout, &mut out, limit)
-                .with_context(|| format!("{program:?} stdout"))?;
-            read_output(&mut stderr, &mut err, limit)
-                .with_context(|| format!("{program:?} stderr"))?;
             if let Some(status) = status {
                 // Background processes started by the command can inherit
                 // its pipes and hold them open long after it exits.
                 let lingering = exited.map_or(Duration::ZERO, |time| time.elapsed());
-                if stdout.is_none() && stderr.is_none() || lingering >= EXIT_GRACE * 2 {
+                if open == 0 || lingering >= EXIT_GRACE * 2 {
                     return Ok(Output {
                         status,
                         stdout: out,
@@ -111,113 +192,240 @@ pub fn run_with_limit(
                     });
                 }
                 if lingering >= EXIT_GRACE && !stopped {
-                    kill_group(&child);
+                    group.kill(&mut child);
                     stopped = true;
                 }
             }
-            let mut fds = [
-                libc::pollfd {
-                    fd: descriptor(&stdin),
-                    events: libc::POLLOUT,
-                    revents: 0,
-                },
-                libc::pollfd {
-                    fd: descriptor(&stdout),
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
-                libc::pollfd {
-                    fd: descriptor(&stderr),
-                    events: libc::POLLIN,
-                    revents: 0,
-                },
-            ];
-            let wait_ms = if fds.iter().all(|pipe| pipe.fd < 0) {
-                2
-            } else {
-                10
-            };
-            // The poll array owns valid descriptors until this call returns.
-            if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, wait_ms) } < 0 {
-                let error = io::Error::last_os_error();
-                if error.kind() != io::ErrorKind::Interrupted {
-                    return Err(error.into());
+            match received.recv_timeout(Duration::from_millis(10)) {
+                Ok(Event::Data(pipe, bytes)) => {
+                    let output = match pipe {
+                        Pipe::Stdout => &mut out,
+                        Pipe::Stderr => &mut err,
+                    };
+                    if bytes.len() > limit - output.len() {
+                        return Err(anyhow!("output exceeded the {limit}-byte limit"))
+                            .with_context(|| format!("{program:?} {}", pipe.name()));
+                    }
+                    output.extend_from_slice(&bytes);
                 }
+                Ok(Event::Closed(pipe, error)) => {
+                    open -= 1;
+                    if let Some(error) = error {
+                        return Err(error).with_context(|| format!("{program:?} {}", pipe.name()));
+                    }
+                }
+                Ok(Event::InputFailed(error)) => {
+                    return Err(error).with_context(|| format!("{program:?} stdin"));
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                // Every pipe is closed; only the exit status is outstanding.
+                Err(RecvTimeoutError::Disconnected) => thread::sleep(Duration::from_millis(2)),
             }
         }
     })();
     if result.is_err() {
-        drop((stdin, stdout, stderr));
-        kill_group(&child);
+        group.kill(&mut child);
         let _ = child.wait();
     }
     result
 }
 
-/// Stop every process in the child's process group.
-fn kill_group(child: &Child) {
-    // The child was spawned with process_group(0), so its pid is the group id.
-    unsafe {
-        libc::kill(-(child.id() as i32), libc::SIGKILL);
+/// Stopping a command together with every process it started.
+#[cfg(unix)]
+mod group {
+    use std::{
+        io,
+        os::unix::process::CommandExt,
+        process::{Child, Command},
+    };
+
+    /// The child leads a new process group, so the terminal's Ctrl+C does not
+    /// reach it and agengo can stop the whole group.
+    pub fn prepare(command: &mut Command) {
+        command.process_group(0);
     }
-}
 
-fn descriptor<T: AsRawFd>(pipe: &Option<T>) -> RawFd {
-    pipe.as_ref().map_or(-1, AsRawFd::as_raw_fd)
-}
+    pub struct Group(i32);
 
-fn nonblocking(fd: RawFd) -> io::Result<()> {
-    // The child pipe owns fd. Preserve existing status flags.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
-    if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-        return Err(io::Error::last_os_error());
+    pub fn attach(child: &Child) -> io::Result<Group> {
+        Ok(Group(child.id() as i32))
     }
-    Ok(())
-}
 
-fn write_input(pipe: &mut Option<impl Write>, input: &mut &[u8]) -> io::Result<()> {
-    if input.is_empty() {
-        *pipe = None;
-    } else if let Some(writer) = pipe {
-        match writer.write(input) {
-            Ok(count) => {
-                *input = &input[count..];
-                if input.is_empty() {
-                    *pipe = None;
-                }
+    impl Group {
+        pub fn kill(&self, _child: &mut Child) {
+            // The child was spawned with process_group(0), so its pid is the
+            // group id.
+            unsafe {
+                libc::kill(-self.0, libc::SIGKILL);
             }
-            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => *pipe = None,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) => {}
-            Err(error) => return Err(error),
         }
     }
-    Ok(())
 }
 
-fn read_output(pipe: &mut Option<impl Read>, output: &mut Vec<u8>, limit: usize) -> Result<()> {
-    if let Some(reader) = pipe {
-        let mut chunk = [0; 16 * 1024];
-        match reader.read(&mut chunk) {
-            Ok(0) => *pipe = None,
-            Ok(count) => {
-                if count > limit - output.len() {
-                    bail!("output exceeded the {limit}-byte limit");
+/// Stopping a command together with every process it started: the child
+/// starts suspended, joins a Job Object, and only then runs, so none of its
+/// descendants can start outside the job.
+#[cfg(windows)]
+mod group {
+    use std::{
+        io,
+        os::windows::{io::AsRawHandle, process::CommandExt},
+        process::{Child, Command},
+        ptr,
+    };
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+        System::{
+            Diagnostics::ToolHelp::{
+                CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD,
+                THREADENTRY32,
+            },
+            JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject},
+            Threading::{
+                OpenThread, ResumeThread, CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED,
+                THREAD_SUSPEND_RESUME,
+            },
+        },
+    };
+
+    /// `CREATE_NEW_PROCESS_GROUP` keeps the console's Ctrl+C from reaching
+    /// the child, as a new process group does on Unix.
+    pub fn prepare(command: &mut Command) {
+        command.creation_flags(CREATE_SUSPENDED | CREATE_NEW_PROCESS_GROUP);
+    }
+
+    pub struct Group {
+        /// `None` when the job could not be created; agengo then stops only
+        /// the child itself.
+        job: Option<HANDLE>,
+    }
+
+    // The job handle is only used through thread-safe Win32 calls.
+    unsafe impl Send for Group {}
+
+    pub fn attach(child: &Child) -> io::Result<Group> {
+        let process = child.as_raw_handle() as HANDLE;
+        // Owned by the returned Group, which closes it.
+        let job = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+        let job = if job.is_null() {
+            None
+        } else if unsafe { AssignProcessToJobObject(job, process) } == 0 {
+            unsafe { CloseHandle(job) };
+            None
+        } else {
+            Some(job)
+        };
+        resume(child.id())?;
+        Ok(Group { job })
+    }
+
+    /// Resume the threads of a process created with `CREATE_SUSPENDED`.
+    fn resume(pid: u32) -> io::Result<()> {
+        let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+        if snapshot == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        let mut entry: THREADENTRY32 = unsafe { std::mem::zeroed() };
+        entry.dwSize = std::mem::size_of::<THREADENTRY32>() as u32;
+        let mut resumed = 0;
+        let mut more = unsafe { Thread32First(snapshot, &mut entry) } != 0;
+        while more {
+            if entry.th32OwnerProcessID == pid {
+                let thread = unsafe { OpenThread(THREAD_SUSPEND_RESUME, 0, entry.th32ThreadID) };
+                if !thread.is_null() {
+                    if unsafe { ResumeThread(thread) } != u32::MAX {
+                        resumed += 1;
+                    }
+                    unsafe { CloseHandle(thread) };
                 }
-                output.extend_from_slice(&chunk[..count]);
             }
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
-                ) => {}
-            Err(error) => return Err(error.into()),
+            more = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
+        }
+        unsafe { CloseHandle(snapshot) };
+        if resumed == 0 {
+            return Err(io::Error::other("cannot resume the new process"));
+        }
+        Ok(())
+    }
+
+    impl Group {
+        pub fn kill(&self, child: &mut Child) {
+            match self.job {
+                Some(job) => unsafe {
+                    TerminateJobObject(job, 1);
+                },
+                None => {
+                    let _ = child.kill();
+                }
+            }
         }
     }
-    Ok(())
+
+    impl Drop for Group {
+        fn drop(&mut self) {
+            if let Some(job) = self.job {
+                // Closing the job does not stop its processes.
+                unsafe { CloseHandle(job) };
+            }
+        }
+    }
+}
+
+/// Find an executable the way a shell would: a name with a directory part is
+/// taken relative to `base`, a bare name is looked up on `PATH`. On Windows
+/// the extensions in `PATHEXT` are tried too, because `Command` itself only
+/// adds `.exe` and would not find `claude.cmd` or `npm.cmd`.
+pub fn resolve(program: &OsStr, base: &Path) -> Option<PathBuf> {
+    let path = Path::new(program);
+    if path.components().count() > 1 || path.is_absolute() {
+        return candidates(&base.join(path)).find(|candidate| executable(candidate));
+    }
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .flat_map(|directory| candidates(&base.join(directory).join(path)).collect::<Vec<_>>())
+        .find(|candidate| executable(candidate))
+}
+
+#[cfg(unix)]
+fn candidates(path: &Path) -> impl Iterator<Item = PathBuf> {
+    std::iter::once(path.to_owned())
+}
+
+#[cfg(windows)]
+fn candidates(path: &Path) -> impl Iterator<Item = PathBuf> {
+    let extensions = std::env::var("PATHEXT")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into());
+    let known = path.extension().is_some_and(|extension| {
+        extensions.split(';').any(|known| {
+            known
+                .trim_start_matches('.')
+                .eq_ignore_ascii_case(&extension.to_string_lossy())
+        })
+    });
+    let mut found = Vec::new();
+    if known {
+        found.push(path.to_owned());
+    } else {
+        for extension in extensions.split(';').filter(|value| !value.is_empty()) {
+            let mut name = path.as_os_str().to_owned();
+            name.push(extension.to_ascii_lowercase());
+            found.push(PathBuf::from(name));
+        }
+    }
+    found.into_iter()
+}
+
+#[cfg(unix)]
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(windows)]
+fn executable(path: &Path) -> bool {
+    path.is_file()
 }
 
 pub fn checked(output: Output, label: &str) -> Result<String> {
@@ -291,6 +499,12 @@ fn worktree_base() -> Result<PathBuf> {
     }
     if let Some(cache) = std::env::var_os("XDG_CACHE_HOME").filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(cache).join("agengo").join("worktrees"));
+    }
+    // Windows keeps per-user caches in %LOCALAPPDATA%, and PowerShell and
+    // cmd do not set HOME.
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(local).join("agengo").join("worktrees"));
     }
     let home = std::env::var_os("HOME")
         .filter(|value| !value.is_empty())
@@ -423,18 +637,35 @@ impl Repo {
     }
     /// Remove a worktree created by agengo. Missing worktrees are ignored.
     pub fn remove_worktree(&self, path: &Path) -> Result<()> {
-        if path.exists() {
-            let path = path
-                .to_str()
-                .ok_or_else(|| anyhow!("invalid worktree path"))?;
-            self.git(&["worktree", "remove", "--force", "--force", path])?;
+        if !path.exists() {
+            return Ok(());
+        }
+        let text = path
+            .to_str()
+            .ok_or_else(|| anyhow!("invalid worktree path"))?;
+        if let Err(error) = self.git(&["worktree", "remove", "--force", "--force", text]) {
+            // Git unregisters the worktree before deleting its files. On
+            // Windows a file that another program holds open (an editor, a
+            // dev server, a virus scanner) leaves the directory behind, and
+            // Git no longer treats it as a worktree, so delete it directly.
+            if path.exists() && fs::remove_dir_all(path).is_err() {
+                return Err(error).with_context(|| {
+                    format!(
+                        "cannot delete {}; close programs that use files in it, then run agengo clean again",
+                        path.display()
+                    )
+                });
+            }
+            self.git(&["worktree", "prune"])?;
         }
         Ok(())
     }
     /// Remove every registered worktree below `root`, then the directory itself.
     pub fn remove_worktrees_under(&self, root: &Path) -> Result<usize> {
         let mut removed = 0;
-        // Git may report resolved paths (for example /private/var on macOS).
+        // Git may report another spelling of the same directory: resolved
+        // symlinks (/private/var on macOS), or on Windows the long form of an
+        // 8.3 short name (C:\Users\RUNNER~1). Canonical paths agree on both.
         let resolved = fs::canonicalize(root).ok();
         for field in self
             .git(&["worktree", "list", "--porcelain", "-z"])?
@@ -443,7 +674,10 @@ impl Repo {
             if let Some(path) = field.strip_prefix("worktree ") {
                 let path = Path::new(path);
                 if path.starts_with(root)
-                    || resolved.as_ref().is_some_and(|real| path.starts_with(real))
+                    || resolved.as_ref().is_some_and(|real| {
+                        path.starts_with(real)
+                            || fs::canonicalize(path).is_ok_and(|own| own.starts_with(real))
+                    })
                 {
                     self.remove_worktree(path)?;
                     removed += 1;
@@ -520,9 +754,11 @@ impl Repo {
     /// HEAD of a worktree with no changes besides setup output and
     /// well-known build artifacts (see [`artifact_root`]).
     pub fn clean_head(&self, path: &Path, setup_artifacts: &BTreeSet<String>) -> Result<String> {
-        if !self
-            .git_at(&["status", "--porcelain", "--untracked-files=no"], path)?
-            .is_empty()
+        // Compare contents with `git diff` rather than reading `git status`:
+        // with core.autocrlf=true a file rewritten with other line endings
+        // stays "modified" in status although it has nothing to commit.
+        if self.differs(&["diff", "--quiet", "--cached", "HEAD", "--"], path)?
+            || self.differs(&["diff", "--quiet", "HEAD", "--"], path)?
             || self
                 .untracked(path, true)?
                 .iter()
@@ -531,6 +767,15 @@ impl Repo {
             bail!("worktree has uncommitted changes");
         }
         self.sha_at("HEAD", path)
+    }
+    /// Run a `git diff --quiet` command: exit code 1 means a difference.
+    fn differs(&self, args: &[&str], path: &Path) -> Result<bool> {
+        let output = self.raw(args, path)?;
+        match output.status.code() {
+            Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            _ => checked(output, "git").map(|_| true),
+        }
     }
     pub fn snapshot(&self, path: &Path, head: &str) -> Result<()> {
         if self.sha_at("HEAD", path)? != head {
@@ -551,6 +796,10 @@ pub fn argv(command: &[String], cwd: &Path) -> Result<Command> {
     let (executable, arguments) = command
         .split_first()
         .ok_or_else(|| anyhow!("empty command"))?;
+    // Windows: `npm` is `npm.cmd`, which `Command` does not find by itself.
+    #[cfg(windows)]
+    let executable = resolve(executable.as_ref(), cwd)
+        .map_or_else(|| executable.into(), PathBuf::into_os_string);
     let mut result = Command::new(executable);
     result.current_dir(cwd).args(arguments);
     Ok(result)
@@ -559,7 +808,30 @@ pub fn argv(command: &[String], cwd: &Path) -> Result<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{thread, time::Duration};
+
+    /// A command that runs `script` with the platform's shell.
+    fn shell(unix: &str, windows: &str) -> Command {
+        if cfg!(windows) {
+            let mut command = Command::new("cmd");
+            command.args(["/d", "/c", windows]);
+            command
+        } else {
+            let mut command = Command::new("sh");
+            command.args(["-c", unix]);
+            command
+        }
+    }
+
+    #[test]
+    fn process_passes_input_and_collects_both_pipes() -> Result<()> {
+        let mut command = shell("cat; echo oops >&2", "findstr x & echo oops 1>&2");
+        let output = run(&mut command, Some(b"x1\nx2\n"), Some(30))?;
+        assert!(output.status.success());
+        let stdout = String::from_utf8(output.stdout)?;
+        assert_eq!(stdout.lines().collect::<Vec<_>>(), ["x1", "x2"]);
+        assert_eq!(String::from_utf8(output.stderr)?.trim(), "oops");
+        Ok(())
+    }
 
     #[test]
     fn artifact_root_names_the_artifact_part() {
@@ -588,34 +860,11 @@ mod tests {
     }
 
     #[test]
-    fn output_read_yields_when_a_pipe_still_has_a_writer() -> Result<()> {
-        let (reader, mut writer) = io::pipe()?;
-        nonblocking(reader.as_raw_fd())?;
-        writer.write_all(b"ready")?;
-        let mut pipe = Some(reader);
-        let mut output = Vec::new();
-
-        read_output(&mut pipe, &mut output, 1024)?;
-        read_output(&mut pipe, &mut output, 1024)?;
-        assert_eq!(output, b"ready");
-        assert!(pipe.is_some());
-
-        drop(writer);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while pipe.is_some() && Instant::now() < deadline {
-            read_output(&mut pipe, &mut output, 1024)?;
-            if pipe.is_some() {
-                thread::sleep(Duration::from_millis(2));
-            }
-        }
-        assert!(pipe.is_none());
-        Ok(())
-    }
-
-    #[test]
     fn process_reports_output_limit_instead_of_truncating() -> Result<()> {
-        let mut command = Command::new("sh");
-        command.args(["-c", "printf 'more than eight bytes'"]);
+        let mut command = shell(
+            "printf 'more than eight bytes'",
+            "echo more than eight bytes",
+        );
         let error = run_with_limit(&mut command, None, Some(5), 8)
             .expect_err("output larger than the limit should fail");
         assert!(format!("{error:#}").contains("output exceeded the 8-byte limit"));
@@ -624,20 +873,140 @@ mod tests {
 
     #[test]
     fn background_processes_do_not_turn_success_into_a_timeout() -> Result<()> {
-        let mut command = Command::new("sh");
-        command.args(["-c", "sleep 30 & echo $!"]);
+        let mut command = shell(
+            "sleep 30 & echo $!",
+            "start /b ping -n 30 127.0.0.1 & echo started",
+        );
         let started = Instant::now();
         let output = run(&mut command, None, Some(30))?;
         assert!(output.status.success());
         assert!(started.elapsed() < Duration::from_secs(10));
         // The background process that held the pipe was stopped. It may stay
         // a zombie until whichever process adopted it reaps it.
-        let pid = String::from_utf8(output.stdout)?.trim().parse::<i32>()?;
-        let state = Command::new("ps")
-            .args(["-o", "stat=", "-p", &pid.to_string()])
-            .output()?;
-        let state = String::from_utf8_lossy(&state.stdout);
-        assert!(state.trim().is_empty() || state.trim_start().starts_with('Z'));
+        #[cfg(unix)]
+        {
+            let pid = String::from_utf8(output.stdout)?.trim().parse::<i32>()?;
+            let state = Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()?;
+            let state = String::from_utf8_lossy(&state.stdout);
+            assert!(state.trim().is_empty() || state.trim_start().starts_with('Z'));
+        }
+        Ok(())
+    }
+
+    /// With core.autocrlf=true (the Git for Windows default), a file checked
+    /// out with CRLF and rewritten with LF stays "modified" in `git status`
+    /// although adding it changes nothing. Formatters do this all the time.
+    #[test]
+    fn line_ending_rewrites_do_not_count_as_uncommitted_changes() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().to_owned();
+        let git = |args: &[&str]| -> Result<String> {
+            checked(
+                run(
+                    git_command()
+                        .current_dir(&root)
+                        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                        .args(args),
+                    None,
+                    Some(30),
+                )?,
+                "git",
+            )
+        };
+        git(&["init", "-q", "-b", "main"])?;
+        git(&["config", "core.autocrlf", "true"])?;
+        fs::write(root.join("a.txt"), "one\ntwo\n")?;
+        git(&["add", "a.txt"])?;
+        git(&["commit", "-q", "-m", "base"])?;
+        fs::remove_file(root.join("a.txt"))?;
+        git(&["checkout", "--", "a.txt"])?;
+        assert_eq!(fs::read(root.join("a.txt"))?, b"one\r\ntwo\r\n");
+        let repo = Repo {
+            root: root.clone(),
+            data: root.join(".git/agent-flow"),
+            worktrees: temp.path().join("worktrees"),
+        };
+
+        fs::write(root.join("a.txt"), "one\ntwo\n")?;
+        assert!(!git(&["status", "--porcelain"])?.is_empty(), "Git's quirk");
+        assert_eq!(
+            repo.clean_head(&root, &BTreeSet::new())?,
+            git(&["rev-parse", "HEAD"])?.trim()
+        );
+
+        fs::write(root.join("a.txt"), "one\nthree\n")?;
+        assert!(repo.clean_head(&root, &BTreeSet::new()).is_err());
+        git(&["checkout", "--", "a.txt"])?;
+        fs::write(root.join("b.txt"), "new\n")?;
+        assert!(repo.clean_head(&root, &BTreeSet::new()).is_err());
+        git(&["add", "b.txt"])?;
+        fs::remove_file(root.join("b.txt"))?;
+        assert!(
+            repo.clean_head(&root, &BTreeSet::new()).is_err(),
+            "a staged change counts even when the worktree file is gone"
+        );
+        Ok(())
+    }
+
+    /// Windows refuses to delete a file another process holds open; Git then
+    /// unregisters the worktree but leaves its directory behind.
+    #[cfg(windows)]
+    #[test]
+    fn worktrees_with_open_files_are_removed_once_the_files_close() -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("repo");
+        fs::create_dir(&root)?;
+        let git = |args: &[&str]| -> Result<String> {
+            checked(
+                run(
+                    git_command()
+                        .current_dir(&root)
+                        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                        .args(args),
+                    None,
+                    Some(30),
+                )?,
+                "git",
+            )
+        };
+        git(&["init", "-q", "-b", "main"])?;
+        fs::write(root.join("a.txt"), "a\n")?;
+        git(&["add", "a.txt"])?;
+        git(&["commit", "-q", "-m", "base"])?;
+        let tree = temp.path().join("wt");
+        git(&[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &tree.to_string_lossy(),
+            "HEAD",
+        ])?;
+        let repo = Repo {
+            root: root.clone(),
+            data: root.join(".git/agent-flow"),
+            worktrees: temp.path().join("worktrees"),
+        };
+
+        // Share reading only, as editors and indexers often do.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(tree.join("a.txt"))?;
+        let error = repo
+            .remove_worktree(&tree)
+            .expect_err("an open file blocks the removal");
+        assert!(format!("{error:#}").contains("close programs that use files in it"));
+
+        drop(held);
+        repo.remove_worktree(&tree)?;
+        assert!(!tree.exists());
+        assert!(!git(&["worktree", "list"])?.contains("wt"));
         Ok(())
     }
 
@@ -663,7 +1032,9 @@ mod tests {
         git(&["init", "-q", "-b", "main"])?;
         git(&["commit", "-q", "--allow-empty", "-m", "base"])?;
         let hook = temp.path().join(".git/hooks/post-checkout");
-        fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display()))?;
+        let target = marker.to_string_lossy().replace('\\', "/");
+        fs::write(&hook, format!("#!/bin/sh\ntouch '{target}'\n"))?;
+        #[cfg(unix)]
         fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
         git(&["worktree", "add", "-q", "--detach", "wt", "HEAD"])?;
         assert!(temp.path().join("wt").exists());
@@ -673,9 +1044,68 @@ mod tests {
 
     #[test]
     fn process_reports_timeout() {
-        let mut command = Command::new("sleep");
-        command.arg("10");
+        let mut command = shell("sleep 10", "ping -n 10 127.0.0.1");
+        let started = Instant::now();
         let error = run(&mut command, None, Some(1)).expect_err("the command must time out");
         assert!(format!("{error:#}").contains("exceeded the timeout"));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn timeouts_stop_every_process_the_command_started() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let record = temp.path().join("pid");
+        let target = record.to_string_lossy().into_owned();
+        let mut command = if cfg!(windows) {
+            let mut command = Command::new("powershell");
+            command.args([
+                "-NoProfile",
+                "-Command",
+                &format!(
+                    "$p = Start-Process ping -ArgumentList '-n','60','127.0.0.1' -PassThru -WindowStyle Hidden; \
+                     Set-Content -Path '{target}' -Value $p.Id; Start-Sleep 60"
+                ),
+            ]);
+            command
+        } else {
+            shell(&format!("sleep 60 & echo $! > '{target}'; wait"), "")
+        };
+        let error = run(&mut command, None, Some(8)).expect_err("the command must time out");
+        assert!(format!("{error:#}").contains("exceeded the timeout"));
+        let pid = fs::read_to_string(&record)?.trim().to_owned();
+        thread::sleep(Duration::from_millis(500));
+        let alive = if cfg!(windows) {
+            let list = Command::new("tasklist")
+                .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+                .output()?;
+            String::from_utf8_lossy(&list.stdout).contains(&pid)
+        } else {
+            let state = Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid])
+                .output()?;
+            let state = String::from_utf8_lossy(&state.stdout).trim().to_owned();
+            !state.is_empty() && !state.starts_with('Z')
+        };
+        assert!(!alive, "process {pid} outlived the timed-out command");
+        Ok(())
+    }
+
+    #[test]
+    fn executables_are_found_on_path_with_their_extension() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let name = if cfg!(windows) { "tool.cmd" } else { "tool" };
+        let path = directory.path().join(name);
+        fs::write(&path, "")?;
+        #[cfg(unix)]
+        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let found = resolve(OsStr::new("tool"), directory.path());
+        // A relative name with a directory part resolves against the base.
+        let relative = resolve(OsStr::new("./tool"), directory.path());
+        assert_eq!(found, None, "the directory is not on PATH");
+        assert_eq!(
+            relative.map(|path| path.file_name().map(ToOwned::to_owned)),
+            Some(Some(name.into()))
+        );
+        Ok(())
     }
 }
