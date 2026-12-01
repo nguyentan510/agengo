@@ -64,6 +64,7 @@
         "oneOf": [{"required": ["goal"]}, {"required": ["existing_plan"]}],
         "properties": {
           "context": {"type": ["string", "null"]},
+          "principles": {"type": ["string", "null"], "description": "The project's .agengo/principles.md without its guidance comments, or null when it is missing or empty."},
           "spec": {"type": "object", "description": "With plan --spec: the chosen stories, their requirements, success criteria, out of scope, constraints, assumptions and feasibility."}
         }
       }

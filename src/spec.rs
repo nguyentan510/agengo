@@ -136,6 +136,52 @@ pub struct Command {
     pub roles: Option<PathBuf>,
 }
 
+/// Where a repository keeps the project's own rules for agents.
+pub const PRINCIPLES_PATH: &str = ".agengo/principles.md";
+/// More than this is no longer a short list of rules, and every spec and
+/// plan request would carry it.
+const PRINCIPLES_LIMIT: usize = 32 * 1024;
+
+/// The project's principles for the spec and plan agents, without the
+/// template's guidance comments, or `None` when the file is missing or every
+/// section is still empty.
+pub fn principles(root: &Path) -> Result<Option<String>> {
+    let path = root.join(PRINCIPLES_PATH);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error).with_context(|| format!("cannot read {}", path.display())),
+    };
+    let mut kept = String::new();
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find("<!--") {
+        kept.push_str(&rest[..start]);
+        rest = rest[start..]
+            .find("-->")
+            .map_or("", |end| &rest[start + end + 3..]);
+    }
+    kept.push_str(rest);
+    let kept: String = kept
+        .lines()
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let filled = kept
+        .lines()
+        .any(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'));
+    if !filled {
+        return Ok(None);
+    }
+    if kept.len() > PRINCIPLES_LIMIT {
+        bail!(
+            "{} is longer than {} KiB; keep it to the rules agents need",
+            path.display(),
+            PRINCIPLES_LIMIT / 1024
+        );
+    }
+    Ok(Some(kept.trim().to_owned()))
+}
+
 /// Exit code 2 means questions are waiting for the user, as for `run`.
 pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
     let (mut spec, path, fresh) = match (&command.idea, &command.path) {
@@ -200,7 +246,7 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
             "finalize": finalize,
             "depth": spec["depth"],
             "max_questions": if finalize { 0 } else { max_questions },
-            "principles": null,
+            "principles": principles(&repo.root)?,
         });
         let invocation = adapter::invoke_measured(
             agent.as_deref(),
@@ -1335,6 +1381,27 @@ mod tests {
             "spec": {"path": "spec.yaml", "digest": spec["approved"]["digest"], "stories": ["US-1"]},
             "tasks": [{"id": "a", "goal": "A", "owns": ["a"], "acceptance": acceptance, "verify": [["true"]]}],
         }))?)
+    }
+
+    #[test]
+    fn principles_are_read_only_once_filled_in() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        assert_eq!(principles(root.path())?, None);
+        let path = root.path().join(PRINCIPLES_PATH);
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(&path, include_str!("../specs/principles-template.md"))?;
+        assert_eq!(principles(root.path())?, None, "the template is empty");
+        fs::write(
+            &path,
+            "# Project principles\n<!-- guidance\nover lines -->\n## Stack\n<!-- hint -->\nRust 1.90\n",
+        )?;
+        assert_eq!(
+            principles(root.path())?.as_deref(),
+            Some("# Project principles\n\n## Stack\n\nRust 1.90")
+        );
+        fs::write(&path, format!("## Never\n{}\n", "x".repeat(40 * 1024)))?;
+        assert!(principles(root.path()).is_err());
+        Ok(())
     }
 
     #[test]

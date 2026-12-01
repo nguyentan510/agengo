@@ -216,6 +216,20 @@ fn question(category: &str, impact: &str, text: &str) -> Value {
 /// invalid questions, a revision that asks two more, and a final round that
 /// still proposes a question agengo must ignore.
 fn specify(request: &Value, scenario: &str) -> Result<Value> {
+    if scenario == "principles" {
+        ensure!(
+            request["principles"]
+                .as_str()
+                .is_some_and(|text| text.contains("unittest") && !text.contains("<!--")),
+            "the spec agent must receive the principles without comments: {}",
+            request["principles"]
+        );
+    } else {
+        ensure!(
+            request["principles"].is_null(),
+            "no principles were written"
+        );
+    }
     if scenario == "spec-question" {
         return specify_decision(request);
     }
@@ -343,6 +357,10 @@ fn specify_decision(request: &Value) -> Result<Value> {
 /// The `plan` role for a spec: one task whose acceptance criteria refer to
 /// the P1 requirements, leaving FR-2 unchecked in the `spec-gap` scenario.
 fn plan_draft(request: &Value, scenario: &str) -> Result<Value> {
+    ensure!(
+        (scenario == "principles") == request["principles"].is_string(),
+        "the planner receives the principles only when they are filled in"
+    );
     let requirements: Vec<_> = request["spec"]["requirements"]
         .as_array()
         .context("the planner must receive the spec")?

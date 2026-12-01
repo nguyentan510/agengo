@@ -147,7 +147,7 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 | `metrics ID [--json]` | Thời gian, token và chi phí theo vai trò, theo đầu việc và tổng; số lượt làm lại; số liệu độ tin cậy (xem [Số liệu](#số-liệu)) |
 | `metrics --all [--json]` | Mỗi run trong cơ sở dữ liệu trạng thái một dòng, thêm một dòng tổng hợp và các dòng theo model (xem [Số liệu](#số-liệu)) |
 | `clean ID` | Xoá worktree của run. Với run đã bàn giao thì xoá cả các ref tạm |
-| `init [--no-agents-md]` | Cài skill agengo cho Claude Code (`.claude/skills/agengo/`) và Codex (`.agents/skills/agengo/`), thêm một mục vào `AGENTS.md`, để agent trong repo biết khi nào giao việc cho agengo |
+| `init [--no-agents-md]` | Cài skill agengo cho Claude Code (`.claude/skills/agengo/`) và Codex (`.agents/skills/agengo/`), thêm một mục vào `AGENTS.md`, để agent trong repo biết khi nào giao việc cho agengo, và tạo `.agengo/principles.md` |
 | `roles [--file F]` | Kiểm tra bộ vai trò và prompt tuỳ chỉnh |
 
 `-C <dir>` chọn repo, mặc định là thư mục hiện tại.
@@ -339,6 +339,8 @@ Có thể thay prompt bằng `--roles path/roles.yaml` (xem [specs/roles.yaml](.
 ## Tích hợp agent và xác thực
 
 **`agengo init`** cài skill agengo vào `.claude/skills/agengo/SKILL.md` (Claude Code) và `.agents/skills/agengo/SKILL.md` (Codex và các agent đọc thư mục này), đồng thời thêm một mục nằm giữa `<!-- agengo:begin -->` và `<!-- agengo:end -->` vào `AGENTS.md` (bỏ qua bằng `--no-agents-md`). Chạy lại sau khi nâng cấp agengo để cập nhật. Nên commit các file này. Với ý tưởng còn sơ khởi, skill dặn agent chạy `agengo spec` trước, đưa từng câu hỏi vào khung chọn nhiều đáp án của agent (`AskUserQuestion` trong Claude Code), và để người dùng tự trả lời và tự duyệt spec.
+
+**Nguyên tắc dự án.** `agengo init` còn tạo `.agengo/principles.md`, một mẫu ngắn gồm bốn mục: **Stack**, **Commands**, **Conventions** và **Never**. Điền những gì áp dụng, bằng ngôn ngữ nào cũng được. agengo gửi file này (đã bỏ các chú thích hướng dẫn) cho agent viết spec (`agengo spec`) và agent lập kế hoạch (`agengo plan`), để chúng dùng đúng lệnh test và quy ước của dự án thay vì đoán, và không hỏi lại những gì file đã chốt. Khi mọi mục còn trống, agengo bỏ qua file; file dài quá 32 KiB thì bị từ chối. Chạy lại `init` không bao giờ ghi đè file này. Lần đầu, skill đề nghị điền file từ những gì repo cho thấy và chỉ ghi khi bạn đồng ý.
 
 **`--auth subscription|api`** (cho `run` và `plan`, mặc định `subscription`). Claude Code và Codex ưu tiên API key trong biến môi trường hơn gói subscription đã đăng nhập. Ở chế độ `subscription`, agengo xoá `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY` và `GOOGLE_API_KEY` khỏi môi trường của mọi agent, kể cả adapter riêng, nhưng giữ `CLAUDE_CODE_OAUTH_TOKEN`. Đăng nhập một lần bằng `claude` rồi `/login`, hoặc `codex login`. `--auth api` giữ nguyên môi trường. Chế độ được lưu theo run nên `resume` dùng lại đúng chế độ đó. Khi lỗi xác thực, việc đó dừng ở một yêu cầu `action` hướng dẫn cách đăng nhập; đăng nhập xong thì chạy `agengo resume ID`.
 
