@@ -71,10 +71,40 @@ agengo spec spec.yaml --approve                          # kiểm tra độ sẵ
 - agengo, không phải agent, giữ các giới hạn. Nó bỏ những câu hỏi sai luật (ví dụ câu hỏi về công nghệ, hoặc chỉ có một lựa chọn), giữ tối đa **5** câu đang mở (ở mức mặc định) theo thứ tự quan trọng, và đánh số `Q-n` không bao giờ dùng lại. Vòng **3**, hoặc `--proceed`, là vòng cuối: mọi điểm còn mơ hồ thành giả định.
 - Trả lời bằng key của lựa chọn, `yes` để nhận phương án gợi ý, hoặc bằng lời của bạn (`--answer "Q-3=chỉ ngày thường"`). Câu trả lời được lưu trong `clarifications` kèm vòng và nguồn.
 - `--depth quick|standard|deep` đặt mức hỏi: tối đa 3 câu mỗi vòng trong 2 vòng, 5 câu trong 3 vòng (mặc định), hoặc 8 câu trong 4 vòng. Đây là mức trần; agent hỏi ít hơn khi không cần nhiều. Mức này được lưu trong spec, đổi bằng `agengo spec spec.yaml --depth …`.
+- Phương án gợi ý ưu tiên kết quả có thể kiểm tra tự động ở nơi agent chạy, và `feasibility` ghi rõ phần nào (nếu có) bạn sẽ phải tự kiểm tra bằng tay.
 - `agengo spec spec.yaml` hiện spec mà không gọi agent; `--json` in câu hỏi đang mở và độ sẵn sàng cho script và agent.
 - `--approve` đòi hỏi: không còn câu hỏi impact cao, có ít nhất một story P1, story nào cũng có kịch bản, story P1 nào cũng có yêu cầu, có tiêu chí thành công, `out_of_scope` không rỗng, đã nêu bài toán và người dùng. Lệnh ghi `approved: {digest, at}`; sửa spec sau đó làm digest lệch và spec hiện là chưa duyệt.
 
-Định dạng file: [specs/spec.schema.json](../../specs/spec.schema.json). Việc nối spec với kế hoạch và review đang được lên kế hoạch, xem [docs/design/spec-stage.md](../design/spec-stage.md).
+Định dạng file: [specs/spec.schema.json](../../specs/spec.schema.json). Thiết kế nằm ở [docs/design/spec-stage.md](../design/spec-stage.md).
+
+### Lập kế hoạch từ spec
+
+```sh
+agengo plan --spec spec.yaml --format yaml > plan.yaml     # các story P1
+agengo plan --spec spec.yaml --stories P2 --format yaml    # hoặc US-3,US-4
+```
+
+Planner chỉ thấy các story được chọn và yêu cầu của chúng, cùng tiêu chí thành công, phần không làm, ràng buộc, giả định và ghi chú khả thi. Mỗi tiêu chí nghiệm thu nó viết có `refs` nêu các yêu cầu (`FR-n`) và tiêu chí thành công (`SC-n`) mà nó kiểm tra, và kế hoạch ghi `spec: {path, digest, stories}`. agengo đối chiếu kế hoạch với spec mỗi khi soạn, xác thực (`plan --file`), chạy, sửa (`amend`) hoặc thay kế hoạch:
+
+| Luật | Kiểm tra | Kết quả |
+|---|---|---|
+| C0 | Spec đã duyệt, chưa sửa từ lúc duyệt, đúng phiên bản dùng để soạn kế hoạch; các story có tồn tại | lỗi |
+| C1 | Mọi ref đều trỏ tới yêu cầu hoặc tiêu chí thành công có trong spec | lỗi |
+| C2 | Mọi yêu cầu của các story được chọn đều nằm trong `refs` của ít nhất một tiêu chí nghiệm thu | lỗi |
+| C3 | Một ref trỏ tới yêu cầu của story khác | cảnh báo |
+| C4 | Một tiêu chí nghiệm thu không có `refs` | cảnh báo |
+
+Khi có spec, planner tự quyết các chuyện kỹ thuật và cách kiểm tra. Nếu một phần kết quả không thể kiểm tra ở nơi agent chạy (ví dụ chương trình Windows dựng trên Linux), kế hoạch tự động kiểm tra những gì kiểm được, và mục tiêu của đầu việc ghi rõ bạn phải tự kiểm tra gì bằng tay. Planner chỉ hỏi khi câu trả lời làm đổi thứ bạn nhận được hoặc cách chấm tiêu chí thành công. Nếu bản nháp vẫn còn `questions`, `plan --spec` in bản nháp, liệt kê câu hỏi ra stderr kèm bước tiếp theo, và thoát với mã `2`; `agengo run` không chạy bản nháp như vậy. Hãy ghi câu trả lời vào spec, để spec đã duyệt vẫn là nơi duy nhất lưu các quyết định:
+
+```sh
+agengo spec spec.yaml --decision "Không in hóa đơn"          # sửa spec theo quyết định
+agengo spec spec.yaml --approve                               # duyệt lại spec đã sửa
+agengo plan --spec spec.yaml --format yaml > plan.yaml       # soạn lại kế hoạch
+```
+
+`--decision` chạy thêm một vòng spec với quyết định như một câu trả lời (lưu trong `clarifications` với mã `Q-n` mới) và bỏ trạng thái đã duyệt. Câu trả lời không làm đổi thứ bạn nhận được thì có thể đưa thẳng cho planner bằng `--context "..."`.
+
+Mỗi run giữ một bản sao spec, nên sửa file sau đó không đổi những gì agent của run đọc. Builder và Reviewer nhận `context.spec`: các yêu cầu mà tiêu chí của việc đó trỏ tới (mọi yêu cầu của các story trong run với review toàn nhánh), toàn bộ tiêu chí thành công và phần không làm. `status` hiện spec, digest và các story.
 
 ## Định dạng kế hoạch
 
@@ -86,7 +116,7 @@ Kế hoạch là YAML hoặc JSON, xác thực theo [specs/plan.schema.json](../
 | `tasks[].id` | ✔ | 1–64 ký tự `A-Z a-z 0-9 _ -`, không trùng |
 | `tasks[].goal`, `title` | goal ✔ | Mô tả việc cho agent / tiêu đề ngắn cho người |
 | `tasks[].owns` | ✔ | File hoặc thư mục (tương đối với gốc repo) mà Builder được phép sửa. Sửa ngoài phạm vi này sẽ bị chặn. Các việc có `owns` chồng nhau không chạy song song |
-| `tasks[].acceptance` | ✔ | Tiêu chí nghiệm thu: chuỗi, hoặc `{id, text}`. Chuỗi được đánh mã `AC-1`, `AC-2`… |
+| `tasks[].acceptance` | ✔ | Tiêu chí nghiệm thu: chuỗi, hoặc `{id, text}`. Chuỗi được đánh mã `AC-1`, `AC-2`…. Khi có `spec`, dạng object có thể thêm `refs: [FR-1, SC-2]` |
 | `tasks[].verify` | ✔ | Danh sách lệnh argv, chạy trên bản build trước khi review và khi tích hợp |
 | `tasks[].depends` | | Việc phải tích hợp xong trước |
 | `tasks[].setup` | | Lệnh chuẩn bị worktree cho riêng việc này (cộng với `setup` chung) |
@@ -95,6 +125,7 @@ Kế hoạch là YAML hoặc JSON, xác thực theo [specs/plan.schema.json](../
 | `integration_verify` | | Lệnh chạy sau mỗi lần tích hợp |
 | `final_verify` | ✔ | Lệnh chạy trên nhánh cuối trước khi bàn giao |
 | `quality` | | Xem [Cổng chất lượng](#cổng-chất-lượng) |
+| `spec` | | `{path, digest, stories}`, do `plan --spec` ghi; xem [Lập kế hoạch từ spec](#lập-kế-hoạch-từ-spec) |
 
 Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn dùng cú pháp shell thì viết `["sh", "-c", "..."]`.
 
@@ -102,8 +133,8 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 
 | Lệnh | Mục đích |
 |---|---|
-| `spec --idea I` / `spec FILE` | Biến ý tưởng thành spec bằng cách trả lời câu hỏi (`--answer Q-n=…`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`). Exit `2` khi còn câu hỏi |
-| `plan --file F` / `--goal G` / `--from F` | Xác thực kế hoạch, hoặc nhờ agent soạn (`--brief`, `--format yaml`, `--context`) |
+| `spec --idea I` / `spec FILE` | Biến ý tưởng thành spec bằng cách trả lời câu hỏi (`--answer Q-n=…`, `--decision`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`). Exit `2` khi còn câu hỏi |
+| `plan --file F` / `--goal G` / `--from F` / `--spec S` | Xác thực kế hoạch, hoặc nhờ agent soạn (`--brief`, `--format yaml`, `--context`; `--stories` đi với `--spec`). Exit `2` khi bản nháp từ `--spec` còn câu hỏi |
 | `run PLAN [--id ID] [--jobs N] [--base REV]` | Bắt đầu run. Các tuỳ chọn khác: `--review-limit` (mặc định 3), `--gate-limit` (mặc định 2), `--timeout` giây cho mỗi lượt agent (mặc định 900), `--builder-handoff worktree\|commit`, `--agent`, `--roles`, `--await-approval` |
 | `resume ID` | Tiếp tục hoặc phục hồi run |
 | `resume ID --task T` / `pause ID --task T` | Bỏ tạm dừng / tạm dừng một việc |
@@ -245,7 +276,7 @@ Với `--agent <exe>`, mỗi lượt agengo chạy `<exe>` một lần. Thư m�
 
 Yêu cầu `specify` gồm `idea`, `spec` (các phần hiện tại, `null` ở vòng 1), `answers` (`id`, `question`, `answer`), `round` và `finalize`; nó chạy ở thư mục gốc của repo.
 
-Các trường chính của yêu cầu: `role` (`plan`/`specify`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify…), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (khi có), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`) và `relationships`.
+Các trường chính của yêu cầu: `role` (`plan`/`specify`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify…), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (khi có), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`, và `spec` khi kế hoạch có spec) và `relationships`. Yêu cầu `plan` soạn bằng `--spec` có thêm `spec`, tức phần spec cần lập kế hoạch.
 
 Kết quả:
 

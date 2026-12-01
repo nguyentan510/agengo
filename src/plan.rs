@@ -27,6 +27,19 @@ pub struct Plan {
     pub final_verify: Vec<Argv>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<Quality>,
+    /// The approved spec this plan implements (see `agengo spec`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec: Option<SpecRef>,
+}
+
+/// The spec file a plan was drafted from, the digest it was approved with,
+/// and the user stories the plan covers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpecRef {
+    pub path: String,
+    pub digest: String,
+    pub stories: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,7 +68,14 @@ pub struct Task {
 #[serde(untagged)]
 pub enum Acceptance {
     Text(String),
-    Item { id: String, text: String },
+    Item {
+        id: String,
+        text: String,
+        /// Spec requirements (`FR-n`) and success criteria (`SC-n`) this
+        /// criterion checks.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        refs: Vec<String>,
+    },
 }
 
 /// An acceptance criterion with its resolved id.
@@ -63,6 +83,8 @@ pub enum Acceptance {
 pub struct Criterion {
     pub id: String,
     pub text: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -163,10 +185,12 @@ impl Task {
                 Acceptance::Text(text) => Criterion {
                     id: format!("AC-{}", index + 1),
                     text: text.clone(),
+                    refs: Vec::new(),
                 },
-                Acceptance::Item { id, text } => Criterion {
+                Acceptance::Item { id, text, refs } => Criterion {
                     id: id.clone(),
                     text: text.clone(),
+                    refs: refs.clone(),
                 },
             })
             .collect()
@@ -231,11 +255,13 @@ mod tests {
             vec![
                 Criterion {
                     id: "AC-1".into(),
-                    text: "Works".into()
+                    text: "Works".into(),
+                    refs: Vec::new(),
                 },
                 Criterion {
                     id: "AC-X".into(),
-                    text: "Fast".into()
+                    text: "Fast".into(),
+                    refs: Vec::new(),
                 },
             ]
         );

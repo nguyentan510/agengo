@@ -108,7 +108,7 @@ git log --oneline main..af/demo            # xem kết quả trước khi merge
 
 <img src="assets/demo-terminal.png" alt="Output thật của agengo sau một lần chạy với Claude Code" width="100%">
 
-Chưa có kế hoạch? Nhờ agent soạn nháp: `agengo plan --goal "Thêm API đăng nhập" --format yaml > plan.yaml`. Mới chỉ có ý tưởng? Chốt nó trước bằng `agengo spec --idea "app đặt lịch cho tiệm cắt tóc"` (xem [Làm rõ ý tưởng](docs/vi/huong-dan.md#làm-rõ-ý-tưởng)).
+Chưa có kế hoạch? Nhờ agent soạn nháp: `agengo plan --goal "Thêm API đăng nhập" --format yaml > plan.yaml`. Mới chỉ có ý tưởng? Chốt nó trước bằng `agengo spec --idea "app đặt lịch cho tiệm cắt tóc"`, rồi soạn kế hoạch buộc phải phủ spec đó bằng `agengo plan --spec spec.yaml` (xem [Làm rõ ý tưởng](docs/vi/huong-dan.md#làm-rõ-ý-tưởng)).
 
 👉 Xem đầy đủ trong **[Hướng dẫn sử dụng](docs/vi/huong-dan.md)**: định dạng kế hoạch, mọi lệnh, quy trình, giao thức adapter và bảo mật.
 

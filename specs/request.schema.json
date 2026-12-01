@@ -62,7 +62,10 @@
       "if": {"properties": {"role": {"const": "plan"}}},
       "then": {
         "oneOf": [{"required": ["goal"]}, {"required": ["existing_plan"]}],
-        "properties": {"context": {"type": ["string", "null"]}}
+        "properties": {
+          "context": {"type": ["string", "null"]},
+          "spec": {"type": "object", "description": "With plan --spec: the chosen stories, their requirements, success criteria, out of scope, constraints, assumptions and feasibility."}
+        }
       }
     },
     {
@@ -78,6 +81,7 @@
           "required": ["acceptance", "decisions", "open_findings"],
           "properties": {
             "acceptance": {"type": "array", "items": {"type": "object", "required": ["id", "text"]}},
+            "spec": {"type": "object", "required": ["requirements", "success_criteria", "out_of_scope"], "description": "When the plan has a spec: the requirements the task's acceptance criteria refer to, all success criteria, and what is out of scope."},
             "decisions": {"type": "array", "items": {"type": "object", "required": ["id", "text", "scope"]}},
             "open_findings": {"type": "array", "items": {"type": "object", "required": ["id", "acceptance_id", "reviewed_sha", "source_attempt_id", "evidence", "required_outcome"]}}
           }

@@ -20,6 +20,10 @@ fn main() -> Result<()> {
             delivery_records_dependency_and_review_sha,
         ),
         ("builder_scope_is_enforced", builder_scope_is_enforced),
+        (
+            "build_artifacts_do_not_block_delivery",
+            build_artifacts_do_not_block_delivery,
+        ),
         ("planted_git_hook_blocks_run", planted_git_hook_blocks_run),
         (
             "legacy_build_refs_are_migrated",
@@ -86,6 +90,11 @@ fn main() -> Result<()> {
             spec_interview_reaches_an_approved_spec,
         ),
         ("spec_depth_sets_the_limits", spec_depth_sets_the_limits),
+        ("plan_from_spec_is_traced", plan_from_spec_is_traced),
+        (
+            "plan_questions_go_back_to_the_spec",
+            plan_questions_go_back_to_the_spec,
+        ),
         ("claude_code_end_to_end", claude_code_end_to_end),
     ];
     for (name, verify) in cases {
@@ -193,6 +202,28 @@ fn builder_scope_is_enforced() -> Result<()> {
         .contains("outside owns"));
     assert_eq!(status["build_handoffs"], json!([]));
     assert_eq!(status["branch_tip"], base);
+    Ok(())
+}
+
+fn build_artifacts_do_not_block_delivery() -> Result<()> {
+    // No .gitignore: builders and reviewers both leave __pycache__/x.pyc.
+    let repo = RepoFixture::new("build-artifacts")?;
+    repo.start(
+        &plan(vec![
+            task("a", "out/a.txt", &[]),
+            // Owning an artifact path by name still commits it.
+            task("b", "keep/__pycache__/kept.pyc", &[]),
+        ]),
+        0,
+        &["--jobs", "2"],
+    )?;
+
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done", "{status:#}");
+    assert_eq!(
+        repo.git(&["ls-tree", "-r", "--name-only", "af/demo"])?,
+        "keep/__pycache__/kept.pyc\nout/a.txt"
+    );
     Ok(())
 }
 
@@ -1166,6 +1197,178 @@ fn spec_depth_sets_the_limits() -> Result<()> {
     // Changing the depth of an existing spec is saved without calling the agent.
     let changed = summary(&repo.cli(0, &["spec", "spec.yaml", "--depth", "deep", "--json"])?)?;
     assert_eq!(changed["depth"], "deep");
+    Ok(())
+}
+
+/// An approved spec written by hand: US-1 (P1) has FR-1 and FR-2, US-2 (P2)
+/// has FR-3.
+fn approved_spec(repo: &RepoFixture) -> Result<()> {
+    let spec = json!({
+        "schema_version":1, "idea":"Shop sales app", "problem":"Sales are lost",
+        "actors":["shop owner"],
+        "stories":[
+            {"id":"US-1","priority":"P1","title":"Record a sale","scenarios":["Given stock, When I sell, Then stock drops"]},
+            {"id":"US-2","priority":"P2","title":"Daily report","scenarios":["Given sales, When I open the report, Then I see totals"]}],
+        "requirements":[
+            {"id":"FR-1","story":"US-1","text":"Record a sale"},
+            {"id":"FR-2","story":"US-1","text":"Lower the stock"},
+            {"id":"FR-3","story":"US-2","text":"Show daily totals"}],
+        "success_criteria":[{"id":"SC-1","text":"A sale takes under 30 seconds"}],
+        "out_of_scope":["Online payment"], "constraints":[], "assumptions":[], "feasibility":[],
+        "questions":[], "clarifications":[], "depth":"standard", "rounds":1,
+        "questions_issued":0, "approved":null,
+    });
+    fs::write(
+        repo.path("repo/spec.yaml"),
+        serde_json::to_vec_pretty(&spec)?,
+    )?;
+    repo.cli(0, &["spec", "spec.yaml", "--approve"])?;
+    Ok(())
+}
+
+fn plan_from_spec_is_traced() -> Result<()> {
+    let adapter = env::current_exe()?;
+    let agent = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+
+    // A plan that leaves a P1 requirement unchecked is rejected.
+    let gap = RepoFixture::new("spec-gap")?;
+    approved_spec(&gap)?;
+    let error = gap.cli(1, &["plan", "--spec", "spec.yaml", "--agent", agent])?;
+    assert!(
+        error.contains("C2: no acceptance criterion checks FR-2"),
+        "{error}"
+    );
+
+    let repo = RepoFixture::new("spec")?;
+    approved_spec(&repo)?;
+    let draft: Value =
+        serde_json::from_str(&repo.cli(0, &["plan", "--spec", "spec.yaml", "--agent", agent])?)?;
+    assert_eq!(draft["spec"]["path"], "spec.yaml");
+    assert_eq!(draft["spec"]["stories"], json!(["US-1"]));
+    assert!(draft["spec"]["digest"]
+        .as_str()
+        .is_some_and(|digest| digest.starts_with("sha256:")));
+    let acceptance = &draft["tasks"][0]["acceptance"];
+    assert_eq!(acceptance[1]["refs"], json!(["FR-2"]));
+    // Empty refs are dropped; the criterion keeps its ID.
+    assert_eq!(acceptance[2], json!({"id":"AC-3","text":"File is present"}));
+
+    // A story selection that matches nothing is an error.
+    let error = repo.cli(
+        1,
+        &[
+            "plan",
+            "--spec",
+            "spec.yaml",
+            "--stories",
+            "P3",
+            "--agent",
+            agent,
+        ],
+    )?;
+    assert!(error.contains("no story in the spec matches P3"), "{error}");
+
+    // The run keeps the spec, and the reviewer receives the requirements.
+    repo.start(&draft, 0, &[])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    assert_eq!(status["spec"]["path"], "spec.yaml");
+    let text = repo.cli(0, &["status", "demo"])?;
+    assert!(text.contains("- Spec: spec.yaml (sha256:"), "{text}");
+    assert!(text.contains("stories US-1"), "{text}");
+
+    // Editing the spec after approval invalidates plans drafted from it.
+    let plan_path = repo.write_plan("traced.json", &draft)?;
+    let edited =
+        fs::read_to_string(repo.path("repo/spec.yaml"))?.replace("Lower the stock", "Lower stock");
+    fs::write(repo.path("repo/spec.yaml"), edited)?;
+    let error = repo.cli(1, &["plan", "--file", &plan_path])?;
+    assert!(error.contains("C0:"), "{error}");
+
+    // Refs without a spec are rejected.
+    let mut loose = draft.clone();
+    loose.as_object_mut().context("plan object")?.remove("spec");
+    let loose_path = repo.write_plan("loose.json", &loose)?;
+    let error = repo.cli(1, &["plan", "--file", &loose_path])?;
+    assert!(
+        error.contains("acceptance refs need the plan's spec field"),
+        "{error}"
+    );
+    Ok(())
+}
+
+/// A planner question about a spec is answered in the spec, not in the plan.
+fn plan_questions_go_back_to_the_spec() -> Result<()> {
+    let adapter = env::current_exe()?;
+    let agent = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+    let repo = RepoFixture::new("spec-question")?;
+    approved_spec(&repo)?;
+    let plan = ["plan", "--spec", "spec.yaml", "--agent", agent];
+
+    // The draft still prints, but exit code 2 says it cannot run yet, and
+    // the questions come with the commands that answer them.
+    let draft: Value = serde_json::from_str(&repo.cli(2, &plan)?)?;
+    assert_eq!(
+        draft["questions"],
+        json!(["Must every sale print a receipt?"])
+    );
+    let output = repo.cli_output(&plan)?;
+    assert_eq!(output.status.code(), Some(2));
+    let guidance = String::from_utf8(output.stderr)?;
+    for expected in [
+        "the planner needs 1 answer before this plan can run",
+        "1. Must every sale print a receipt?",
+        "agengo spec spec.yaml --decision",
+        "agengo spec spec.yaml --approve",
+        "agengo plan --spec spec.yaml
+",
+        "--context",
+    ] {
+        assert!(guidance.contains(expected), "{guidance}");
+    }
+    let brief = repo.cli(
+        2,
+        &["plan", "--spec", "spec.yaml", "--agent", agent, "--brief"],
+    )?;
+    assert!(brief.contains("agengo spec --decision"), "{brief}");
+
+    // The decision revises the spec, which needs approving again.
+    let decision = [
+        "spec",
+        "spec.yaml",
+        "--decision",
+        "Receipts are not printed",
+        "--agent",
+        agent,
+    ];
+    repo.cli(0, &decision)?;
+    let spec: Value = serde_yaml_ng::from_str(&fs::read_to_string(repo.path("repo/spec.yaml"))?)?;
+    assert_eq!(spec["approved"], Value::Null);
+    assert_eq!(spec["questions_issued"], 1);
+    assert_eq!(
+        spec["clarifications"],
+        json!([{"round":2, "id":"Q-1", "question":"Decision made after the interview",
+            "answer":"Receipts are not printed", "source":"free"}])
+    );
+    let error = repo.cli(1, &plan)?;
+    assert!(error.contains("is not approved"), "{error}");
+    let error = repo.cli(
+        1,
+        &["spec", "spec.yaml", "--decision", " ", "--agent", agent],
+    )?;
+    assert!(
+        error.contains("decision must be a nonempty string"),
+        "{error}"
+    );
+
+    repo.cli(0, &["spec", "spec.yaml", "--approve"])?;
+    let draft: Value = serde_json::from_str(&repo.cli(0, &plan)?)?;
+    assert!(draft.get("questions").is_none(), "{draft}");
+    assert_eq!(draft["spec"]["stories"], json!(["US-1"]));
     Ok(())
 }
 

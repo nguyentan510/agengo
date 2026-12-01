@@ -8,7 +8,9 @@
 use crate::{
     adapter,
     contract::{self, array_or_empty, string_or_empty, text},
+    plan::{Plan, Task},
     process::Repo,
+    store::Store,
 };
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
@@ -29,6 +31,8 @@ pub const DEFAULT_DEPTH: &str = "standard";
 /// Options per question: the most a chat app's choice prompt shows (Claude
 /// Code's AskUserQuestion takes 2 to 4, plus its own free-text option).
 pub const MAX_OPTIONS: usize = 4;
+/// The question recorded for a decision made after the interview.
+const DECISION: &str = "Decision made after the interview";
 
 /// Question categories, most important first. There is deliberately no
 /// technology category: the agent decides those and records assumptions.
@@ -118,6 +122,9 @@ pub struct Command {
     pub output: Option<PathBuf>,
     pub force: bool,
     pub answers: Vec<String>,
+    /// Decisions made after the interview, such as answers to the planner's
+    /// questions; each revises the spec like an answer.
+    pub decisions: Vec<String>,
     pub proceed: bool,
     pub approve: bool,
     /// One of `DEPTHS`; `None` keeps the spec's depth (standard when new).
@@ -171,7 +178,8 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
         report(&spec, &path, command.json)?;
         return Ok(0);
     }
-    let answers = apply_answers(&mut spec, &command.answers, command.proceed)?;
+    let mut answers = apply_answers(&mut spec, &command.answers, command.proceed)?;
+    answers.extend(apply_decisions(&mut spec, &command.decisions)?);
     if fresh || !answers.is_empty() {
         let round = spec["rounds"].as_u64().unwrap_or(0) + 1;
         let (max_questions, max_rounds) = limits(&spec);
@@ -550,6 +558,30 @@ fn apply_answers(spec: &mut Value, answers: &[String], proceed: bool) -> Result<
     Ok(records)
 }
 
+/// Records each decision as a clarification under a fresh question ID, so
+/// the spec keeps every decision the user made, whoever asked for it.
+fn apply_decisions(spec: &mut Value, decisions: &[String]) -> Result<Vec<Value>> {
+    // A decision belongs to the round that applies it.
+    let round = spec["rounds"].as_u64().unwrap_or(0) + 1;
+    let mut issued = counter(spec, "questions_issued")?;
+    let mut records = Vec::new();
+    for decision in decisions {
+        let decision = json!(decision.trim());
+        let decision = text(&decision, "decision")?;
+        issued += 1;
+        records.push(json!({
+            "round": round, "id": format!("Q-{issued}"), "question": DECISION,
+            "answer": decision, "source": "free",
+        }));
+    }
+    spec["questions_issued"] = json!(issued);
+    spec["clarifications"]
+        .as_array_mut()
+        .context("clarifications must be a list")?
+        .extend(records.iter().cloned());
+    Ok(records)
+}
+
 /// An option key picks that option, `yes` (or no value) the recommendation,
 /// and anything else is the user's own answer.
 fn record(question: &Value, value: Option<&str>, round: u64) -> Value {
@@ -762,6 +794,217 @@ fn write_canonical(value: &Value, out: &mut String) {
         }
         other => out.push_str(&other.to_string()),
     }
+}
+
+/// The stories a plan covers: `selection` lists priorities (`P1`) or story
+/// IDs (`US-2`), comma-separated, and defaults to the P1 stories. The result
+/// keeps the spec's order.
+pub fn select_stories(spec: &Value, selection: Option<&str>) -> Result<Vec<String>> {
+    let stories = array_or_empty(&spec["stories"]);
+    let wanted: Vec<&str> = selection
+        .unwrap_or("P1")
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .collect();
+    if wanted.is_empty() {
+        bail!("--stories needs priorities such as P1 or story IDs such as US-1");
+    }
+    let matches = |story: &Value, item: &str| story["priority"] == item || story["id"] == item;
+    if let Some(item) = wanted
+        .iter()
+        .find(|item| !stories.iter().any(|story| matches(story, item)))
+    {
+        bail!("no story in the spec matches {item}");
+    }
+    Ok(stories
+        .iter()
+        .filter(|story| wanted.iter().any(|item| matches(story, item)))
+        .map(|story| string_or_empty(&story["id"]).to_owned())
+        .collect())
+}
+
+fn chosen<'a>(spec: &'a Value, key: &str, field: &str, ids: &[String]) -> Vec<&'a Value> {
+    array_or_empty(&spec[key])
+        .iter()
+        .filter(|item| ids.iter().any(|id| item[field] == id.as_str()))
+        .collect()
+}
+
+/// What the planner sees: the chosen stories and their requirements, plus
+/// the parts of the spec that bound every story.
+pub fn planning_view(spec: &Value, stories: &[String]) -> Value {
+    json!({
+        "problem": spec["problem"], "actors": spec["actors"],
+        "stories": chosen(spec, "stories", "id", stories),
+        "requirements": chosen(spec, "requirements", "story", stories),
+        "success_criteria": spec["success_criteria"], "out_of_scope": spec["out_of_scope"],
+        "constraints": spec["constraints"], "assumptions": spec["assumptions"],
+        "feasibility": spec["feasibility"],
+    })
+}
+
+/// How a plan names its spec: relative to the repository root when the file
+/// is inside it, so the plan works from any checkout.
+pub fn stored_path(path: &Path, root: &Path) -> Result<String> {
+    let absolute =
+        fs::canonicalize(path).with_context(|| format!("cannot read {}", path.display()))?;
+    let root = fs::canonicalize(root)?;
+    Ok(match absolute.strip_prefix(&root) {
+        Ok(relative) => relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/"),
+        Err(_) => absolute.display().to_string(),
+    })
+}
+
+/// Checks a plan against the spec it names (rules C0–C4) and returns the
+/// spec with the warnings, or `None` for a plan without a spec. C0–C2 are
+/// errors: the spec must be the approved version the plan was drafted from,
+/// every reference must exist, and every requirement of the chosen stories
+/// must be checked by some acceptance criterion.
+pub fn coverage(plan: &Plan, root: &Path) -> Result<Option<(Value, Vec<String>)>> {
+    let Some(reference) = &plan.spec else {
+        return Ok(None);
+    };
+    let path = root.join(&reference.path);
+    let spec = load(&path)?;
+    if !approved(&spec) {
+        bail!(
+            "C0: {} is not approved or changed after approval; approve it with agengo spec {} --approve and draft the plan again",
+            path.display(),
+            path.display()
+        );
+    }
+    if spec["approved"]["digest"] != reference.digest.as_str() {
+        bail!(
+            "C0: the plan was drafted from another version of {}; draft it again with agengo plan --spec",
+            path.display()
+        );
+    }
+    let stories = chosen(&spec, "stories", "id", &reference.stories);
+    if let Some(missing) = reference
+        .stories
+        .iter()
+        .find(|id| !stories.iter().any(|story| story["id"] == id.as_str()))
+    {
+        bail!("C0: story {missing} is not in {}", path.display());
+    }
+    let known: BTreeSet<&str> = array_or_empty(&spec["requirements"])
+        .iter()
+        .chain(array_or_empty(&spec["success_criteria"]))
+        .map(|item| string_or_empty(&item["id"]))
+        .collect();
+    let selected: Vec<&str> = chosen(&spec, "requirements", "story", &reference.stories)
+        .into_iter()
+        .map(|item| string_or_empty(&item["id"]))
+        .collect();
+    let mut covered = BTreeSet::new();
+    let mut outside = BTreeSet::new();
+    let mut unreferenced = Vec::new();
+    for task in &plan.tasks {
+        for criterion in task.criteria() {
+            if criterion.refs.is_empty() {
+                unreferenced.push(format!("{}/{}", task.id, criterion.id));
+            }
+            for id in criterion.refs {
+                if !known.contains(id.as_str()) {
+                    bail!(
+                        "C1: {}/{} refers to {id}, which is not in {}",
+                        task.id,
+                        criterion.id,
+                        path.display()
+                    );
+                }
+                if id.starts_with("FR-") && !selected.contains(&id.as_str()) {
+                    outside.insert(id.clone());
+                }
+                covered.insert(id);
+            }
+        }
+    }
+    let missing: Vec<&str> = selected
+        .iter()
+        .copied()
+        .filter(|id| !covered.contains(*id))
+        .collect();
+    if !missing.is_empty() {
+        bail!(
+            "C2: no acceptance criterion checks {}; give each a criterion whose refs name it",
+            missing.join(", ")
+        );
+    }
+    let mut warnings = Vec::new();
+    if !outside.is_empty() {
+        warnings.push(format!(
+            "C3: acceptance criteria refer to requirements outside stories {}: {}",
+            reference.stories.join(", "),
+            outside.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if !unreferenced.is_empty() {
+        warnings.push(format!(
+            "C4: acceptance criteria without spec refs: {}",
+            unreferenced.join(", ")
+        ));
+    }
+    Ok(Some((spec, warnings)))
+}
+
+/// Keeps the run's copy of the spec in step with its plan, so reviewers read
+/// the version the plan was checked against even if the file changes later.
+pub fn keep_with_run(store: &Store, run: &str, plan: &Plan, spec: Option<&Value>) -> Result<()> {
+    match (&plan.spec, spec) {
+        (Some(reference), Some(body)) => store.0.execute(
+            "INSERT OR REPLACE INTO run_specs (run_id,path,digest,stories,body) VALUES (?,?,?,?,?)",
+            rusqlite::params![
+                run,
+                reference.path,
+                reference.digest,
+                json!(reference.stories).to_string(),
+                body.to_string()
+            ],
+        )?,
+        _ => store
+            .0
+            .execute("DELETE FROM run_specs WHERE run_id=?", [run])?,
+    };
+    Ok(())
+}
+
+/// The spec items an assignment for `task` checks: the requirements its
+/// acceptance criteria refer to (every requirement of the run's stories for
+/// a task without refs, such as the whole-branch review), all success
+/// criteria, and what is out of scope.
+pub fn assignment_view(store: &Store, run: &str, task: &Task) -> Result<Option<Value>> {
+    let Some(row) = store.one(
+        "SELECT stories, body FROM run_specs WHERE run_id=?",
+        &[&run],
+    )?
+    else {
+        return Ok(None);
+    };
+    let stories: Vec<String> = serde_json::from_str(string_or_empty(&row["stories"]))?;
+    let spec: Value = serde_json::from_str(string_or_empty(&row["body"]))?;
+    let refs: BTreeSet<String> = task
+        .criteria()
+        .into_iter()
+        .flat_map(|criterion| criterion.refs)
+        .collect();
+    let requirements: Vec<&Value> = if refs.is_empty() {
+        chosen(&spec, "requirements", "story", &stories)
+    } else {
+        array_or_empty(&spec["requirements"])
+            .iter()
+            .filter(|item| refs.contains(string_or_empty(&item["id"])))
+            .collect()
+    };
+    Ok(Some(json!({
+        "requirements": requirements, "success_criteria": spec["success_criteria"],
+        "out_of_scope": spec["out_of_scope"],
+    })))
 }
 
 /// Whether the spec was approved and has not changed since.
@@ -1054,6 +1297,88 @@ mod tests {
         spec["questions"] = json!([{"id": "Q-1", "impact": "high"}]);
         let failures = readiness(&spec);
         assert!(failures[0].starts_with("R1") && failures[1].starts_with("R6"));
+        Ok(())
+    }
+
+    /// An approved spec with P1 story US-1 (FR-1, FR-2) and P2 story US-2
+    /// (FR-3), written to `directory/spec.yaml`.
+    fn approved_spec(directory: &Path) -> Result<Value> {
+        let mut spec = empty("idea");
+        let mut body = ready_body();
+        body["stories"] = json!([
+            {"id": "US-1", "priority": "P1", "title": "Sell", "scenarios": ["Given, When, Then"]},
+            {"id": "US-2", "priority": "P2", "title": "Report", "scenarios": ["Given, When, Then"]}]);
+        body["requirements"] = json!([
+            {"id": "FR-1", "story": "US-1", "text": "Record"},
+            {"id": "FR-2", "story": "US-1", "text": "Stock"},
+            {"id": "FR-3", "story": "US-2", "text": "Totals"}]);
+        revise(&mut spec, &body, true)?;
+        spec["approved"] = json!({"digest": digest(&spec), "at": "now"});
+        save(&directory.join("spec.yaml"), &spec)?;
+        Ok(spec)
+    }
+
+    fn traced_plan(spec: &Value, refs: &[&[&str]]) -> Result<Plan> {
+        let acceptance: Vec<Value> = refs
+            .iter()
+            .enumerate()
+            .map(|(index, refs)| json!({"id": format!("AC-{}", index + 1), "text": "Check", "refs": refs}))
+            .collect();
+        Plan::from_value(contract::validate_plan(json!({
+            "goal": "g", "final_verify": [["true"]],
+            "spec": {"path": "spec.yaml", "digest": spec["approved"]["digest"], "stories": ["US-1"]},
+            "tasks": [{"id": "a", "goal": "A", "owns": ["a"], "acceptance": acceptance, "verify": [["true"]]}],
+        }))?)
+    }
+
+    #[test]
+    fn stories_are_chosen_by_priority_or_id() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let spec = approved_spec(directory.path())?;
+        assert_eq!(select_stories(&spec, None)?, ["US-1"]);
+        assert_eq!(select_stories(&spec, Some("US-2, P1"))?, ["US-1", "US-2"]);
+        assert!(select_stories(&spec, Some("P3")).is_err());
+        let view = planning_view(&spec, &["US-2".into()]);
+        assert_eq!(view["requirements"].as_array().map(Vec::len), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_rules_c1_to_c4() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let spec = approved_spec(directory.path())?;
+        let root = directory.path();
+
+        let (_, warnings) = coverage(&traced_plan(&spec, &[&["FR-1", "SC-1"], &["FR-2"]])?, root)?
+            .expect("the plan names a spec");
+        assert!(warnings.is_empty(), "{warnings:?}");
+
+        let missing = coverage(&traced_plan(&spec, &[&["FR-1"]])?, root).unwrap_err();
+        assert!(missing
+            .to_string()
+            .starts_with("C2: no acceptance criterion checks FR-2"));
+
+        let unknown =
+            coverage(&traced_plan(&spec, &[&["FR-1", "FR-2", "FR-9"]])?, root).unwrap_err();
+        assert!(unknown.to_string().starts_with("C1: a/AC-1 refers to FR-9"));
+
+        let (_, warnings) = coverage(
+            &traced_plan(&spec, &[&["FR-1", "FR-2", "FR-3"], &[]])?,
+            root,
+        )?
+        .unwrap();
+        assert!(warnings[0].starts_with("C3:") && warnings[0].ends_with("FR-3"));
+        assert_eq!(
+            warnings[1],
+            "C4: acceptance criteria without spec refs: a/AC-2"
+        );
+
+        let mut stale = traced_plan(&spec, &[&["FR-1", "FR-2"]])?;
+        stale.spec.as_mut().unwrap().digest = format!("sha256:{}", "0".repeat(64));
+        assert!(coverage(&stale, root)
+            .unwrap_err()
+            .to_string()
+            .starts_with("C0:"));
         Ok(())
     }
 }

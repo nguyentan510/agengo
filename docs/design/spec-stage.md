@@ -1,6 +1,6 @@
 # Thiết kế: tầng Spec (làm rõ yêu cầu trước khi lập kế hoạch)
 
-Trạng thái: **giai đoạn 1 đã triển khai** (lệnh `agengo spec`, role `specify`); giai đoạn 2 và 3 chưa · 2026-12-01
+Trạng thái: **giai đoạn 1 và 2 đã triển khai** (`agengo spec`, `plan --spec`, cổng C0–C4); giai đoạn 3 xong một phần (skill, AGENTS.md, docs), còn `--interactive`, `principles.md` và ghi ngược câu trả lời · 2026-12-01
 
 ## 1. Vấn đề
 
@@ -223,6 +223,7 @@ Chạy cổng sẵn sàng (8.2). Đạt thì ghi `approved = {digest, at}`. Dige
 - `SEL` là danh sách priority (`P1`, `P1,P2`) hoặc ID story (`US-1,US-3`), mặc định `P1`. Rust phân giải `SEL` thành danh sách ID story.
 - Request gửi planner có thêm `"spec": {stories đã chọn, requirements của chúng, success_criteria, out_of_scope, assumptions, feasibility}`. Prompt [plan.md](../../specs/prompts/plan.md) thêm: mỗi AC phải có `refs` trỏ tới FR/SC, không lập task cho phần `out_of_scope`, và lấy `feasibility` làm task đầu nếu cần.
 - [planner-output.schema.json](../../specs/planner-output.schema.json): `acceptance` đổi thành mảng `{id, text, refs}`, trong đó `refs` được phép rỗng.
+- Với spec, planner tự quyết chuyện kỹ thuật và cách kiểm tra (phần chỉ kiểm tra tay được thì ghi vào goal của task), chỉ hỏi khi câu trả lời đổi phạm vi hoặc nghiệm thu. Bản nháp còn `questions` thì `plan --spec` thoát mã `2` và in bước tiếp theo: ghi câu trả lời vào spec bằng `agengo spec spec.yaml --decision "…"` (thêm một vòng, lưu vào `clarifications` với mã `Q-n` mới, bỏ duyệt), duyệt lại rồi soạn lại; `--context` chỉ dành cho câu trả lời không đổi thứ người dùng nhận được.
 - Rust gắn `spec: {path, digest, stories}` vào plan sau khi agent trả về. Agent không tự ghi trường này.
 
 ### 9.2 Định dạng plan
@@ -255,9 +256,9 @@ Plan không có `spec` thì không chạy các luật này, giữ tương thích
 
 | Giai đoạn | Phạm vi | Xong khi |
 |---|---|---|
-| **1. Spec** | `spec.schema.json`, `specify-output.schema.json`, `prompts/specify.md`, role `specify` (`profile`, `adapter`, `builtin_asset`), module `spec.rs` (mục 7 và 8), lệnh `spec` gồm `--idea/--answer/--proceed/--approve/--json` | Chạy được vòng hỏi đáp bằng một adapter giả, cổng R1–R7 và digest có test |
-| **2. Truy vết** | `plan --spec/--stories`, `refs` trong plan và planner-output, cổng C0–C4, `run_specs`, `context.spec` cho reviewer, dòng spec trong `status` | Plan thiếu FR bị chặn; reviewer nhận FR/SC |
-| **3. Trải nghiệm** | `--interactive`; SKILL.md thêm bước 0 (brief mơ hồ → `agengo spec`, hỏi người dùng từng câu, `--approve`); `.agengo/principles.md`; ghi ngược câu trả lời `information` vào `clarifications` khi run có spec; tài liệu `guide.md` và bản tiếng Việt | Đi trọn đường từ ý tưởng tới branch `af/<run>` qua Claude mà không cần sửa tay |
+| **1. Spec** ✅ | `spec.schema.json`, `specify-output.schema.json`, `prompts/specify.md`, role `specify` (`profile`, `adapter`, `builtin_asset`), module `spec.rs` (mục 7 và 8), lệnh `spec` gồm `--idea/--answer/--proceed/--approve/--json` | Chạy được vòng hỏi đáp bằng một adapter giả, cổng R1–R7 và digest có test |
+| **2. Truy vết** ✅ | `plan --spec/--stories`, `refs` trong plan và planner-output, cổng C0–C4, `run_specs`, `context.spec` cho reviewer, dòng spec trong `status` | Plan thiếu FR bị chặn; reviewer nhận FR/SC |
+| **3. Trải nghiệm** 🟨 | `--interactive`; SKILL.md thêm bước 0 (brief mơ hồ → `agengo spec`, hỏi người dùng từng câu, `--approve`); `.agengo/principles.md`; ghi ngược câu trả lời `information` vào `clarifications` khi run có spec; tài liệu `guide.md` và bản tiếng Việt | Đi trọn đường từ ý tưởng tới branch `af/<run>` qua Claude mà không cần sửa tay |
 
 ## 11. Kiểm thử
 
