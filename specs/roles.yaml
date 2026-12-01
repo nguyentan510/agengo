@@ -19,3 +19,8 @@ roles:
     purpose: Review the assigned commit.
     file_access: read_only
     integrated_prompt: prompts/review-integrated.md
+  verify:
+    instructions: prompts/verify.md
+    output_schema: verification.schema.json
+    purpose: Try to refute the Reviewer's blocking findings.
+    file_access: read_only

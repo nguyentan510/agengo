@@ -134,7 +134,10 @@ quality:
   ignore_paths: [vendor]    # bỏ qua khi tìm trùng lặp
   checks: [["ruff", "check", "."]]   # lệnh bổ sung ở bước kiểm tra cuối
   review: false             # true: thêm một lượt review toàn nhánh
+  verify_findings: false    # true: thử bác bỏ các finding chặn trước khi trả về Builder
 ```
+
+**Kiểm chứng finding** (`verify_findings: true`). Khi Reviewer yêu cầu sửa, một agent kiểm chứng (vai trò `verify`) mở đúng commit đó và cố chứng minh từng finding `critical` hoặc `high` mới là sai. Finding chỉ được gỡ khi bị bác bỏ với độ tin cậy từ 0.8 trở lên; khi đó nó được lưu ở trạng thái `advisory` kèm đối tượng `refuted` (`confidence`, `reasoning`). Kết luận không chắc chắn, thiếu kết luận, hoặc agent kiểm chứng gặp lỗi thì finding vẫn chặn. Nếu mọi finding chặn đều bị bác bỏ và không còn finding cũ nào mở, lượt review được tính là pass: task không quay lại Builder và không tốn một lượt `--review-limit`. Review toàn nhánh cũng áp dụng như vậy. Token và chi phí của agent kiểm chứng được cộng vào lượt review, còn các kết luận nằm trong `result.verification` của lượt đó.
 
 **Trùng lặp Python** so sánh dấu vân tay cú pháp (tree-sitter) của các hàm. Tên tham số và biến cục bộ được chuẩn hoá, nên chép một hàm rồi đổi tên biến vẫn bị phát hiện. Các hàm chỉ gán giá trị vào thuộc tính (kiểu boilerplate `self.x = x` trong `__init__`) được bỏ qua. Chỉ trùng lặp mới, hoặc làm tăng số bản sao so với `base`, mới bị tính.
 - `warn`: ghi kết quả vào lượt `quality_duplicates` và vẫn bàn giao, kèm câu cảnh báo.
@@ -156,7 +159,7 @@ Worktree nằm **ngoài `.git`**, vì Claude Code từ chối ghi file dưới t
 
 Với `--agent <exe>`, mỗi lượt agengo chạy `<exe>` một lần. Thư mục làm việc là worktree được giao. Yêu cầu là một JSON gửi qua **stdin**, theo [specs/request.schema.json](../../specs/request.schema.json). Adapter in đúng một JSON ra **stdout**, theo [specs/outcome.schema.json](../../specs/outcome.schema.json) (vai trò `plan` theo [specs/planner-output.schema.json](../../specs/planner-output.schema.json)). Biến môi trường được kế thừa từ agengo.
 
-Các trường chính của yêu cầu: `role` (`plan`/`build`/`review`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify…), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (khi có), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`) và `relationships`.
+Các trường chính của yêu cầu: `role` (`plan`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify…), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (khi có), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`) và `relationships`.
 
 Kết quả:
 
@@ -167,7 +170,8 @@ Kết quả:
 
 - Builder, chế độ `commit`: `done` cùng SHA HEAD mới (worktree phải sạch, nhánh không đổi). Chế độ `worktree`: `ready` cùng `head` là commit xuất phát, và không được động vào index.
 - Reviewer: `pass` hoặc `changes_requested`, `head` phải là SHA được giao. Finding mới ghi vào `findings` với `acceptance_id` và `severity` (`critical`, `high`, `medium` hoặc `low`; mặc định `high` nếu bỏ trống). `pass` chỉ cho phép finding mới mức `medium`/`low`, còn `changes_requested` cần ít nhất một finding `critical` hoặc `high`, mới hoặc còn mở. Finding cũ trả lời qua `finding_resolutions`.
-- Mọi vai trò đều có thể trả về `blocked` cùng `blocker` (`action`/`decision`/`information`). agengo sẽ chuyển nó thành yêu cầu `Y-xx`.
+- Agent kiểm chứng (chỉ khi `quality.verify_findings: true`): yêu cầu là yêu cầu review với `role` là `verify` và thêm danh sách `findings` chứa các finding chặn của Reviewer, mỗi finding có `finding` là vị trí của nó trong kết quả của Reviewer. Adapter trả về `{"verdicts": [{"finding": 0, "refuted": true, "confidence": 0.9, "reasoning": "…"}]}` theo [specs/verification.schema.json](../../specs/verification.schema.json), có thể kèm `usage`, và không được sửa worktree.
+- Mọi vai trò trừ agent kiểm chứng đều có thể trả về `blocked` cùng `blocker` (`action`/`decision`/`information`). agengo sẽ chuyển nó thành yêu cầu `Y-xx`.
 - Thoát với mã khác 0, in ra dữ liệu không phải JSON, hoặc quá `--timeout` đều được coi là sự cố. Việc đó bị chặn và sinh yêu cầu `decision`.
 - agengo kiểm tra kết quả ngay khi nhận: `status`, `blocker.kind`, `blocker.recommended_choice` và `finding_resolutions[].status` phải là một trong các giá trị đã liệt kê, `summary` phải là chuỗi không rỗng, và mọi trường phải đúng kiểu trong schema. Kết quả vi phạm được coi là sự cố, với thông báo nêu rõ trường sai, ví dụ `invalid agent reply: unknown variant "finished"`. Danh sách bị thiếu được coi là rỗng, trường lạ bị bỏ qua nên adapter có thể thêm dữ liệu riêng. Nếu kết quả có lặp lại `attempt_id`, `run_id`, `plan_revision` hoặc `task_id` thì phải khớp với request.
 

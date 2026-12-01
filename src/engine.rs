@@ -4,12 +4,13 @@ use crate::{
     adapter::{invoke_measured, Action},
     agent::{Assignment, Blocker, BlockerKind, Choice, Handoff, Outcome, Role, Status},
     context,
-    contract::{array_or_empty, overlaps, string_or_empty},
+    contract::{array_or_empty, count, overlaps, string_or_empty},
     handoff, inbox,
     integrity::Baseline,
     plan::{Argv, DuplicateMode, Plan, Task},
     process::{argv, checked, run, Repo, INTERRUPTED},
     store::{code, parse, request_kind, show, Settings, Store, HANDOFFS},
+    verification,
 };
 use anyhow::{bail, Context, Result};
 use rusqlite::params;
@@ -28,6 +29,8 @@ struct CancelAssignments;
 struct AssignmentOutput {
     response: Value,
     setup_artifacts: BTreeSet<String>,
+    /// Verifier report on the review's blocking findings, when one ran.
+    verification: Option<Value>,
 }
 
 impl Drop for CancelAssignments {
@@ -156,10 +159,14 @@ impl<'a> Engine<'a> {
         let run = store.run(id)?;
         let plan = store.plan(&run)?;
         let saved = store.one("SELECT body FROM run_role_profiles WHERE run_id=?", &[&id])?;
-        let profile = match saved {
+        let mut profile = match saved {
             Some(row) => parse(&row["body"])?,
             None => crate::contract::profile(None)?,
         };
+        // Runs started before the verifier existed saved profiles without it.
+        if profile["roles"]["verify"].is_null() {
+            profile["roles"]["verify"] = crate::contract::profile(None)?["roles"]["verify"].take();
+        }
         Ok(Self {
             repo,
             store,
@@ -754,14 +761,16 @@ impl<'a> Engine<'a> {
         let mut findings = (Vec::new(), Vec::new());
         let mut blocker = None;
         let mut captured = None;
+        let mut overturned = false;
         let response = reply.and_then(
             |AssignmentOutput {
-                 response: output,
+                 response: mut output,
                  setup_artifacts,
+                 verification: report,
              }| {
                 let outcome = Outcome::parse(&output, request)?;
                 let status = outcome.status;
-                let message = outcome.summary.clone();
+                let mut message = outcome.summary.clone();
                 if status == Status::Blocked {
                     blocker = outcome.blocker;
                     return Ok(("blocked", message, output));
@@ -787,7 +796,19 @@ impl<'a> Engine<'a> {
                         bail!("review must target the dispatched SHA and return a review verdict");
                     }
                     findings = context::changes(request, &outcome)?;
-                    if status == Status::Pass {
+                    if let Some(report) = report {
+                        let cleared = verification::apply(&mut findings.0, &report);
+                        output["verification"] = report;
+                        if cleared > 0 {
+                            message = format!(
+                                "{message} The verifier refuted {}.",
+                                count(cleared, "blocking finding")
+                            );
+                            overturned = status == Status::ChangesRequested
+                                && !context::blocks(request, &findings.0, &findings.1);
+                        }
+                    }
+                    if status == Status::Pass || overturned {
                         "passed"
                     } else {
                         "pending"
@@ -823,7 +844,7 @@ impl<'a> Engine<'a> {
                     "ready_review"
                 };
                 if let Some(action) = &action {
-                    if matches!(status, Status::Pass | Status::Done) {
+                    if matches!(status, Status::Pass | Status::Done) || overturned {
                         let proof = parse(&action["checkpoint"])?;
                         if role == Role::Review && !proof["head"].is_null() && proof["head"] != head
                         {
@@ -885,7 +906,12 @@ impl<'a> Engine<'a> {
                 ("blocked", format!("{error:#}"), output)
             }
         };
-        let status = output["status"].as_str().unwrap_or("error");
+        // A review whose blocking findings were all refuted counts as a pass.
+        let status = if overturned {
+            "pass"
+        } else {
+            output["status"].as_str().unwrap_or("error")
+        };
         let mut failures = row["review_failures"].as_i64().unwrap_or(0);
         if role == Role::Review && status == "changes_requested" {
             failures += 1;
@@ -1409,6 +1435,22 @@ fn prepare_and_invoke(
     );
     *usage = invocation.usage;
     let output = invocation.reply?;
+    let verification = (request.role == Role::Review && plan.quality().verify_findings)
+        .then(|| {
+            verification::verify(
+                request,
+                &output,
+                path,
+                settings.agent.as_deref(),
+                timeout,
+                profile,
+            )
+        })
+        .flatten()
+        .map(|(spent, report)| {
+            *usage = crate::usage::combine(usage.take(), spent);
+            report
+        });
     if let Some(index) = index {
         if matches!(string_or_empty(&output["status"]), "ready" | "done")
             && repo.git_at(&["ls-files", "--stage", "-z"], path)? != index
@@ -1419,5 +1461,6 @@ fn prepare_and_invoke(
     Ok(AssignmentOutput {
         response: output,
         setup_artifacts,
+        verification,
     })
 }

@@ -264,7 +264,12 @@ pub fn adapter() -> Result<()> {
                 json!({"status":"ready", "head":head, "summary":"Worktree updated", "usage":usage})
             }
         }
-        Some("review") if scenario == "review-cycle" => {
+        Some("review")
+            if matches!(
+                scenario.as_str(),
+                "review-cycle" | "verify-refutes" | "verify-unsure"
+            ) =>
+        {
             let open = request["context"]["open_findings"]
                 .as_array()
                 .cloned()
@@ -288,6 +293,26 @@ pub fn adapter() -> Result<()> {
                         "evidence":"No trailing newline","required_outcome":"End the file with a newline"}],
                     "finding_resolutions":resolved})
             }
+        }
+        Some("verify") => {
+            let findings = request["findings"].as_array().cloned().unwrap_or_default();
+            ensure!(
+                !findings.is_empty() && findings.iter().all(|item| item["severity"] != "low"),
+                "the verifier must receive only blocking findings"
+            );
+            let confidence = if scenario == "verify-refutes" {
+                0.9
+            } else {
+                0.5
+            };
+            let verdicts: Vec<_> = findings
+                .iter()
+                .map(|item| {
+                    json!({"finding":item["finding"], "refuted":true,
+                    "confidence":confidence, "reasoning":"Fixture verdict"})
+                })
+                .collect();
+            json!({"verdicts":verdicts, "usage":{"input_tokens":7, "cost_usd":0.5}})
         }
         Some("review") => {
             let reviewed = if scenario == "wrong-review-sha" {

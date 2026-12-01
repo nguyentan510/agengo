@@ -39,6 +39,8 @@ pub fn builtin_asset(name: &str) -> Result<String> {
         "prompts/plan.md" => include_str!("../specs/prompts/plan.md"),
         "prompts/build.md" => include_str!("../specs/prompts/build.md"),
         "prompts/review.md" => include_str!("../specs/prompts/review.md"),
+        "verification.schema.json" => include_str!("../specs/verification.schema.json"),
+        "prompts/verify.md" => include_str!("../specs/prompts/verify.md"),
         "prompts/build-worktree.md" => {
             include_str!("../specs/prompts/build-worktree.md")
         }
@@ -57,14 +59,14 @@ pub fn profile(path: Option<&Path>) -> Result<Value> {
         None => ROLES.into(),
     };
     let catalog: Catalog = serde_yaml_ng::from_str(&source).context("invalid roles YAML")?;
+    let names = catalog.roles.keys().map(String::as_str);
+    // `verify` is optional so roles files written before it existed still load;
+    // they get the built-in verifier.
     if catalog.schema_version != 1
-        || catalog
-            .roles
-            .keys()
-            .map(String::as_str)
-            .ne(["build", "plan", "review"])
+        || (names.clone().ne(["build", "plan", "review"])
+            && names.ne(["build", "plan", "review", "verify"]))
     {
-        bail!("roles YAML needs schema_version 1 and build, plan and review");
+        bail!("roles YAML needs schema_version 1 and build, plan and review (verify is optional)");
     }
     let asset = |name: &str| -> Result<String> {
         scope_path(name)?;
@@ -85,10 +87,10 @@ pub fn profile(path: Option<&Path>) -> Result<Value> {
             bail!("invalid access or purpose for role {name}");
         }
         // Wire validation keeps the built-in contract even when prompts are edited.
-        let expected_schema = if name == "plan" {
-            "planner-output.schema.json"
-        } else {
-            "outcome.schema.json"
+        let expected_schema = match name.as_str() {
+            "plan" => "planner-output.schema.json",
+            "verify" => "verification.schema.json",
+            _ => "outcome.schema.json",
         };
         if role.output_schema != expected_schema
             && !(name == "plan" && role.output_schema == "plan.schema.json")
@@ -115,6 +117,19 @@ pub fn profile(path: Option<&Path>) -> Result<Value> {
             "handoff_prompts": handoff, "integrated_prompt": integrated,
             "purpose": role.purpose, "file_access": role.file_access,
         }));
+    }
+    if !result.contains_key("verify") {
+        let builtin: Catalog = serde_yaml_ng::from_str(ROLES)?;
+        let role = &builtin.roles["verify"];
+        result.insert(
+            "verify".into(),
+            json!({
+                "instructions": builtin_asset(&role.instructions)?,
+                "schema": builtin_asset(&role.output_schema)?,
+                "handoff_prompts": {}, "integrated_prompt": null,
+                "purpose": role.purpose, "file_access": role.file_access,
+            }),
+        );
     }
     Ok(json!({"schema_version": 1, "roles": result}))
 }
@@ -246,8 +261,8 @@ fn optional_list<'a>(object: &'a Value, key: &str, empty: &'a Value) -> &'a Valu
 }
 
 pub fn quality(plan: &Value) -> Result<Value> {
-    let mut output =
-        json!({"python_duplicates": "warn", "ignore_paths": [], "checks": [], "review": false});
+    let mut output = json!({"python_duplicates": "warn", "ignore_paths": [], "checks": [], "review": false,
+            "verify_findings": false});
     if let Some(policy) = plan.get("quality") {
         let fields = policy
             .as_object()
@@ -263,7 +278,7 @@ pub fn quality(plan: &Value) -> Result<Value> {
                     }
                     _ => bail!("quality.python_duplicates must be off, warn or block"),
                 },
-                "review" if value.is_boolean() => value.clone(),
+                "review" | "verify_findings" if value.is_boolean() => value.clone(),
                 "ignore_paths" => {
                     let paths = strings(value, key, false)?;
                     for path in array_or_empty(&paths) {
