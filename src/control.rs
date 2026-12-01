@@ -79,28 +79,28 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
             .rev()
             .find(|notice| notice["kind"] == "delivery");
         let fallback = json!({"kind":"delivery","run_id":id,"title":plan["goal"],"detail":json!({
-            "situation":format!("Nhánh af/{id}, commit {}. Kiểm tra cuối đạt.",string_or_empty(&run["tip"])),
-            "response":"Xem kết quả và quyết định merge."}).to_string()});
+            "situation":format!("Branch af/{id}, commit {}. Final checks passed.",string_or_empty(&run["tip"])),
+            "response":"Review the result and decide whether to merge."}).to_string()});
         show(persisted.unwrap_or(&fallback))?;
     } else {
         let situation = if run["state"] == "awaiting_approval" {
-            "Đang chờ duyệt trước khi giao việc.".into()
+            "Waiting for plan approval before dispatching work.".into()
         } else {
             progress(&plan, &tasks, &held)
         };
         show(
             &json!({"kind":"progress","run_id":id,"title":plan["goal"],"detail":json!({
-            "situation":format!("Kế hoạch v{}. {situation}",run["revision"])}).to_string()}),
+            "situation":format!("Plan v{}. {situation}",run["revision"])}).to_string()}),
         )?;
     }
     if run["ref_initialized"] == 1 && branch.as_deref() != run["tip"].as_str() {
         println!(
-            "- Nhánh thực tế khác commit đã ghi ({}).",
-            branch.as_deref().unwrap_or("thiếu nhánh")
+            "- The branch differs from the recorded commit ({}).",
+            branch.as_deref().unwrap_or("branch missing")
         );
     }
     if run["state"] == "approval_rejected" {
-        println!("- Kế hoạch bị từ chối. Dùng amend để duyệt bản sửa đổi.");
+        println!("- The plan was rejected. Use amend to approve a revised plan.");
     }
     let pending: Vec<_> = notices
         .iter()
@@ -147,9 +147,9 @@ pub fn pause(store: &Store, id: &str, task: &str, pause: bool) -> Result<Value> 
             string_or_empty(&row["state"]),
             "building" | "verifying" | "reviewing" | "passed"
         ) {
-            "Đã tạm dừng lượt kế tiếp. Lượt đã bắt đầu có thể hoàn tất."
+            "Paused before the next step. An attempt that already started may finish."
         } else {
-            "Đã tạm dừng đầu việc."
+            "Task paused."
         };
         detail = json!({"situation":situation});
     } else {
@@ -157,8 +157,8 @@ pub fn pause(store: &Store, id: &str, task: &str, pause: bool) -> Result<Value> 
             "DELETE FROM task_holds WHERE run_id=? AND task_id=?",
             params![id, task],
         )?;
-        detail = json!({"situation":"Đã bỏ tạm dừng. Đầu việc sẽ tiếp tục khi đủ điều kiện."});
-        detail["response"] = json!("Dùng resume nếu run đang dừng.");
+        detail = json!({"situation":"Task unpaused. It continues once it is eligible."});
+        detail["response"] = json!("Run resume if the run is stopped.");
     }
     store.notice(
         id,
@@ -300,7 +300,7 @@ pub fn amend(
             &request,
             "superseded",
             None,
-            Some(&format!("Kế hoạch chuyển sang v{revision}.")),
+            Some(&format!("The plan moved to v{revision}.")),
         )?;
         if let Some(task) = request["task_id"].as_str() {
             if request["id"].as_i64() != answered
@@ -324,8 +324,15 @@ pub fn amend(
             }
         }
     }
-    store.notice(id,None,"progress",string_or_empty(&replacement["goal"]),json!({
-        "situation":format!("Đã duyệt kế hoạch v{revision}."),"response":"Dùng resume để tiếp tục."}),None)
+    store.notice(
+        id,
+        None,
+        "progress",
+        string_or_empty(&replacement["goal"]),
+        json!({
+        "situation":format!("Plan v{revision} approved."),"response":"Run resume to continue."}),
+        None,
+    )
 }
 
 pub fn respond(
@@ -373,9 +380,9 @@ pub fn respond(
     }
     let note = if kind == "approval" && note.is_none() {
         if choice == Some("APPROVE") {
-            "Duyệt kế hoạch."
+            "Plan approved."
         } else {
-            "Từ chối kế hoạch."
+            "Plan rejected."
         }
     } else {
         note.filter(|note| !note.trim().is_empty())
@@ -419,9 +426,9 @@ pub fn respond(
         )?;
         store.decision(id, None, note, Some(number), revision)?;
         let outcome = if accepted {
-            format!("Đã duyệt kế hoạch v{revision}.")
+            format!("Plan v{revision} approved.")
         } else {
-            "Đã ghi nhận từ chối kế hoạch.".into()
+            "Plan rejection recorded.".into()
         };
         store.transition(&request, "resolved", Some(&reply), Some(&outcome))?;
         return response_notice(store, &request, &outcome, true);
@@ -463,7 +470,7 @@ pub fn respond(
         store.decision(id, None, note, Some(number), revision)?;
     }
     if replacement.is_some() {
-        let outcome = format!("Đã áp dụng lựa chọn vào kế hoạch v{}.", revision + 1);
+        let outcome = format!("Choice applied as plan v{}.", revision + 1);
         store.transition(&request, "resolved", Some(&reply), Some(&outcome))?;
         return response_notice(store, &request, &outcome, true);
     }
@@ -472,16 +479,16 @@ pub fn respond(
         store,
         &request,
         if kind == "action" {
-            "Đã nhận phản hồi. Đang chờ kiểm tra lại điều kiện."
+            "Response received. Waiting for the condition to be re-checked."
         } else {
-            "Đã nhận phản hồi. Đang chờ áp dụng vào lượt chạy."
+            "Response received. Waiting to apply it to the next attempt."
         },
         true,
     )
 }
 
 fn response_notice(store: &Store, request: &Value, outcome: &str, persist: bool) -> Result<Value> {
-    let detail = json!({"situation":format!("{} · {outcome}",code(request).unwrap_or_default()),"response":"Dùng resume nếu run đang dừng."});
+    let detail = json!({"situation":format!("{} · {outcome}",code(request).unwrap_or_default()),"response":"Run resume if the run is stopped."});
     if persist {
         return store.notice(
             string_or_empty(&request["run_id"]),
@@ -520,8 +527,8 @@ pub fn resolve_command(store: &Store, run: &Value, task: &str, note: &str) -> Re
         id,
         Some(task),
         "control",
-        "Phục hồi đầu việc",
-        json!({"situation":"Đã ghi hướng xử lý. Dùng resume để tiếp tục."}),
+        "Task recovery",
+        json!({"situation":"Guidance recorded. Run resume to continue."}),
         None,
     )
 }

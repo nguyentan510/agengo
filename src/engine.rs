@@ -65,7 +65,7 @@ pub fn cleanup(repo: &Repo, id: &str, refs: bool) -> Result<String> {
         0
     };
     Ok(format!(
-        "Đã xoá {worktrees} worktree và {deleted} ref tạm của run {id}."
+        "Removed {worktrees} worktree(s) and {deleted} temporary ref(s) of run {id}."
     ))
 }
 
@@ -93,7 +93,7 @@ pub fn progress(plan: &Value, rows: &BTreeMap<String, Value>, held: &BTreeSet<St
         .values()
         .filter(|row| row["state"] == "integrated")
         .count();
-    let mut result = format!("Đã tích hợp {integrated}/{} việc.", rows.len());
+    let mut result = format!("Integrated {integrated}/{} tasks.", rows.len());
     let mut active = Vec::new();
     let mut blocked = Vec::new();
     let mut waiting = Vec::new();
@@ -118,17 +118,14 @@ pub fn progress(plan: &Value, rows: &BTreeMap<String, Value>, held: &BTreeSet<St
         }
     }
     for (label, ids) in [
-        ("Đang xử lý", active),
-        ("Đang vướng", blocked),
-        ("Chờ phụ thuộc", waiting),
-        ("Sẵn sàng", ready),
-        (
-            "Tạm dừng theo yêu cầu",
-            held.iter().map(String::as_str).collect(),
-        ),
+        ("Active", active),
+        ("Blocked", blocked),
+        ("Waiting on dependencies", waiting),
+        ("Ready", ready),
+        ("Paused", held.iter().map(String::as_str).collect()),
     ] {
         if !ids.is_empty() {
-            result.push_str(&format!(" {label} {}.", ids.join(", ")));
+            result.push_str(&format!(" {label}: {}.", ids.join(", ")));
         }
     }
     result
@@ -153,9 +150,9 @@ pub fn verify_reply(request: &Value, reply: &Value) -> Result<()> {
 /// an agent crash, a timeout, or a reply that breaks the contract.
 fn incident_blocker(role: &str) -> Value {
     json!({"kind":"decision",
-        "recommendation":format!("Thử lại lượt {role}; ghi hướng xử lý trong --note nếu cần."),
-        "alternative":"Duyệt kế hoạch sửa đổi nếu sự cố đến từ phạm vi, lệnh kiểm tra hoặc môi trường.",
-        "reason":"Lượt trước gặp sự cố kỹ thuật (agent lỗi, quá thời gian hoặc trả lời sai hợp đồng). Xem chi tiết bằng status --json."})
+        "recommendation":format!("Retry the {role} attempt; add guidance with --note if needed."),
+        "alternative":"Approve a revised plan if the problem comes from the scope, the checks or the environment.",
+        "reason":"The previous attempt failed for a technical reason (agent error, timeout or a reply that breaks the contract). See status --json for details."})
 }
 
 pub fn action_blocker(error: &anyhow::Error) -> Option<Value> {
@@ -274,12 +271,12 @@ impl<'a> Engine<'a> {
         let kind = match string_or_empty(&blocker["kind"]) {
             "action" => {
                 detail["recommendation"] =
-                    json!(recommendation.unwrap_or("Xử lý điều kiện đang chặn lượt chạy."));
+                    json!(recommendation.unwrap_or("Resolve the condition that blocks the run."));
                 detail["reason"] = json!(
-                    reason.unwrap_or("Đầu việc cần điều kiện này trước khi có thể chạy lại.")
+                    reason.unwrap_or("The task needs this condition before it can run again.")
                 );
                 detail["response"] =
-                    json!("Xác nhận đã thực hiện và ghi ngắn gọn điều đã thay đổi.");
+                    json!("Confirm when it is done and briefly note what changed.");
                 "action"
             }
             "decision" => {
@@ -296,29 +293,29 @@ impl<'a> Engine<'a> {
                 } else {
                     alternative
                 }
-                .unwrap_or("Thử lại theo hướng dẫn của bạn trong kế hoạch hiện tại.");
+                .unwrap_or("Retry with your guidance under the current plan.");
                 let b = if choice == "B" {
                     recommendation
                 } else {
                     alternative
                 }
-                .unwrap_or("Duyệt một bản kế hoạch sửa đổi.");
+                .unwrap_or("Approve a revised plan.");
                 detail["recommendation"] =
                     json!(format!("{choice} · {}", if choice == "A" { a } else { b }));
                 detail["recommended_choice"] = json!(choice);
                 detail["reason"] = json!(reason.unwrap_or(if choice == "A" {
-                    "Giữ nguyên cam kết đã duyệt và bổ sung hướng xử lý cho agent."
+                    "Keeps the approved commitments and gives the agent guidance."
                 } else {
-                    "Việc thay đổi cam kết cần được ghi vào kế hoạch."
+                    "Changing commitments must be recorded in the plan."
                 }));
                 detail["options"] = json!([{"id":"A","label":a},{"id":"B","label":b}]);
-                detail["response"] =
-                    json!("Chọn A và ghi hướng xử lý, hoặc chọn B và cung cấp kế hoạch mới.");
+                detail["response"] = json!("Choose A with guidance, or B with a new plan.");
                 "decision"
             }
             _ => {
-                detail["response"] = json!(recommendation
-                    .unwrap_or("Bổ sung thông tin hoặc ràng buộc để đầu việc có thể tiếp tục."));
+                detail["response"] = json!(recommendation.unwrap_or(
+                    "Provide the information or constraint the task needs to continue."
+                ));
                 "information"
             }
         };
@@ -326,7 +323,7 @@ impl<'a> Engine<'a> {
         detail["impact"] = json!(if let Some(id) = task_id {
             self.impact(id)?
         } else {
-            "Các việc đã tích hợp được giữ lại. Run đang chờ kiểm tra cuối.".into()
+            "Integrated tasks are kept. The run is waiting for final checks.".into()
         });
         let checkpoint = json!({"phase":phase,"head":head});
         if let Some(previous) = self.store.pending(self.id, task_id)? {
@@ -335,8 +332,12 @@ impl<'a> Engine<'a> {
                 && parse(&previous["checkpoint"])? == checkpoint
                 && parse(&previous["detail"])?["situation"] == message
             {
-                self.store
-                    .transition(&previous, "open", None, Some("Điều kiện vẫn chưa đạt."))?;
+                self.store.transition(
+                    &previous,
+                    "open",
+                    None,
+                    Some("The condition is still not met."),
+                )?;
                 self.store.0.execute(
                     "UPDATE notices SET detail=? WHERE id=?",
                     params![detail.to_string(), previous["id"].as_i64()],
@@ -350,7 +351,7 @@ impl<'a> Engine<'a> {
                 &previous,
                 "superseded",
                 None,
-                Some("Lượt chạy có yêu cầu mới."),
+                Some("The run raised a newer request."),
             )?;
         }
         self.notice(task, kind, detail, Some(checkpoint))
@@ -370,10 +371,10 @@ impl<'a> Engine<'a> {
         let consequence = if waits.is_empty() {
             String::new()
         } else {
-            format!(". Việc phụ thuộc đang chờ gồm {}", waits.join(", "))
+            format!(". Waiting dependents: {}", waits.join(", "))
         };
         Ok(format!(
-            "{task} tạm dừng{consequence}. Các việc độc lập đủ điều kiện vẫn tiếp tục."
+            "{task} is on hold{consequence}. Independent tasks continue."
         ))
     }
 
@@ -422,7 +423,7 @@ impl<'a> Engine<'a> {
                         self.acknowledge(
                             &action,
                             Some(find_task(&self.plan, task)),
-                            &format!("Đã gỡ chặn {task}. Kiểm tra tích hợp đạt."),
+                            &format!("Unblocked {task}. Integration checks passed."),
                         )
                     })
                     .transpose()
@@ -537,10 +538,10 @@ impl<'a> Engine<'a> {
                         return Err(Action {
                             message,
                             recommendation: format!(
-                                "Kiểm tra việc cài đặt và quyền chạy {}.",
+                                "Check that {} is installed and executable.",
                                 string_or_empty(&command[0])
                             ),
-                            reason: "Lệnh kiểm tra chưa khởi chạy được.".into(),
+                            reason: "The check command could not start.".into(),
                         }
                         .into());
                     }
@@ -606,7 +607,7 @@ impl<'a> Engine<'a> {
             if let Some(pending) = self.store.pending(self.id,Some(task_id))?.filter(|row| row["state"] == "received") {
                 request["human_request_id"] = pending["id"].clone();
                 if matches!(string_or_empty(&pending["kind"]),"decision"|"information") {
-                    applied = Some(self.acknowledge(&pending,Some(task),&format!("Đã đưa phản hồi vào lượt {role} của {task_id}."))?);
+                    applied = Some(self.acknowledge(&pending,Some(task),&format!("Applied your response to the {role} attempt of {task_id}."))?);
                 }
             }
             self.attempt(&attempt,Some(task_id),role,&request)?;
@@ -652,7 +653,7 @@ impl<'a> Engine<'a> {
                 error
             } else {
                 VerifyFailed(format!(
-                    "Bản build chưa qua kiểm tra của đầu việc. {error:#}"
+                    "The build did not pass the task's checks. {error:#}"
                 ))
                 .into()
             }
@@ -716,8 +717,8 @@ impl<'a> Engine<'a> {
             }
             let action = action_blocker(&error);
             let waiting = action.is_some();
-            let message = format!("Không thể xác minh bản bàn giao của {task_id}. {error}");
-            let blocker = action.unwrap_or_else(|| json!({"kind":"decision","recommendation":"Giao Builder sửa theo kết quả kiểm tra."}));
+            let message = format!("Could not verify the handoff of {task_id}. {error}");
+            let blocker = action.unwrap_or_else(|| json!({"kind":"decision","recommendation":"Ask the Builder to fix the failing checks."}));
             output["verification_error"] = json!(error.to_string());
             let notice = self.store.atomic(|| {
                 self.store.0.execute("UPDATE build_handoffs SET state=? WHERE attempt_id=?",params![if waiting {"waiting"} else {"failed"},key])?;
@@ -735,7 +736,7 @@ impl<'a> Engine<'a> {
             self.store.0.execute("UPDATE tasks SET state='ready_review',head=?,review_base=?,message=?,attempt=NULL,retry_state=NULL WHERE run_id=? AND id=?",
                 params![string_or_empty(&candidate),string_or_empty(&record["review_base"]),string_or_empty(&output["summary"]),self.id,task_id])?;
             let action = self.action(Some(task_id),"build_verify")?.or(self.action(Some(task_id),"build")?);
-            action.map(|action| self.acknowledge(&action,Some(task),&format!("Đã gỡ chặn {task_id}. Kiểm tra đạt trên {}.",string_or_empty(&candidate)))).transpose()
+            action.map(|action| self.acknowledge(&action,Some(task),&format!("Unblocked {task_id}. Checks passed on {}.",string_or_empty(&candidate)))).transpose()
         })?;
         if let Some(applied) = applied {
             show(&applied)?;
@@ -894,8 +895,8 @@ impl<'a> Engine<'a> {
                 findings = (Vec::new(), Vec::new());
                 blocker = action_blocker(&error).or_else(|| {
                     error.downcast_ref::<VerifyFailed>().map(|_| {
-                        json!({"kind":"decision","recommendation":"Giao Builder sửa theo kết quả kiểm tra.",
-                            "alternative":"Duyệt kế hoạch sửa đổi nếu lệnh verify chưa đúng."})
+                        json!({"kind":"decision","recommendation":"Ask the Builder to fix the failing checks.",
+                            "alternative":"Approve a revised plan if the verify commands are wrong."})
                     })
                 });
                 let mut output = json!({"error":format!("{error:#}")});
@@ -914,7 +915,7 @@ impl<'a> Engine<'a> {
                 retry = "pending";
                 message = format!("review limit reached: {message}");
                 blocker = Some(
-                    json!({"kind":"decision","recommendation":"Cho Builder thêm một lượt sửa theo kết quả review."}),
+                    json!({"kind":"decision","recommendation":"Give the Builder one more attempt to address the review."}),
                 );
             }
         }
@@ -935,13 +936,13 @@ impl<'a> Engine<'a> {
             }
             if status == "changes_requested" {
                 if let Some(action) = &action {
-                    self.store.transition(action,"superseded",None,Some("Reviewer yêu cầu sửa code."))?;
+                    self.store.transition(action,"superseded",None,Some("The Reviewer requested changes."))?;
                 }
-                self.notice(Some(task),"event",json!({"situation":format!("Reviewer yêu cầu sửa. Builder sẽ xử lý trong phạm vi đã duyệt. {message}")}),None)?;
+                self.notice(Some(task),"event",json!({"situation":format!("The Reviewer requested changes. The Builder will address them within the approved scope. {message}")}),None)?;
                 return Ok(None);
             }
             action.as_ref().map(|action| self.acknowledge(action,Some(task),
-                &format!("Đã gỡ chặn {task_id}. Kiểm tra đạt trên {}.",string_or_empty(&head)))).transpose()
+                &format!("Unblocked {task_id}. Checks passed on {}.",string_or_empty(&head)))).transpose()
         })?;
         // Keep a blocked builder's worktree for inspection; `clean` or the
         // delivery removes it later.
@@ -1029,14 +1030,14 @@ impl<'a> Engine<'a> {
                         params![if blocked {"blocked"} else {"pending"},failures,message,
                             blocked.then_some(if prerequisite {"passed"} else {"pending"}),self.id,task_id])?;
                     if blocked {
-                        let blocker = blocker.unwrap_or_else(|| json!({"kind":"decision","recommendation":"Cho Builder thêm một lượt sửa lỗi tích hợp."}));
+                        let blocker = blocker.unwrap_or_else(|| json!({"kind":"decision","recommendation":"Give the Builder one more attempt to fix the integration failure."}));
                         return Ok(Some(self.request(Some(task),if prerequisite {"integration"} else {"build"},
                             if prerequisite {&row["head"]} else {&Value::Null},&message,Some(&blocker))?));
                     }
                     if let Some(action) = &action {
-                        self.store.transition(action,"superseded",None,Some("Điều kiện kiểm tra đã thay đổi."))?;
+                        self.store.transition(action,"superseded",None,Some("The check conditions changed."))?;
                     }
-                    self.notice(Some(task),"event",json!({"situation":format!("Builder sẽ sửa lỗi tích hợp. {message}")}),None)?;
+                    self.notice(Some(task),"event",json!({"situation":format!("The Builder will fix the integration failure. {message}")}),None)?;
                     Ok(None)
                 })?;
                 if let Some(notice) = notice {
@@ -1085,7 +1086,7 @@ impl<'a> Engine<'a> {
         )?;
         if retries > 0 {
             situation.push_str(&format!(
-                " Đã ghi {retries} lượt xử lý lại theo review hoặc kiểm tra tích hợp."
+                " {retries} rework round(s) recorded after review or integration checks."
             ));
         }
         Ok(situation)
@@ -1100,7 +1101,7 @@ impl<'a> Engine<'a> {
             &[&self.id])?.map(|row| parse(&row["request"])).transpose()?.unwrap_or(Value::Null);
         let quality_note =
             if quality["head"] == commit && quality["plan_revision"] == self.settings.revision {
-                " Review toàn nhánh đạt."
+                " Whole-branch review passed."
             } else {
                 ""
             };
@@ -1111,10 +1112,10 @@ impl<'a> Engine<'a> {
                 let result = parse(&row["result"])?;
                 let groups = array_or_empty(&result["duplicates"]).len();
                 if groups > 0 {
-                    format!(" Cảnh báo: {groups} nhóm hàm Python trùng (xem status --json, vai trò quality_duplicates).")
+                    format!(" Warning: {groups} group(s) of duplicated Python functions (see status --json, role quality_duplicates).")
                 } else {
                     format!(
-                        " Cảnh báo: chưa kiểm tra được trùng lặp Python ({}).",
+                        " Warning: the Python duplicate check could not run ({}).",
                         string_or_empty(&result["error"])
                     )
                 }
@@ -1122,10 +1123,12 @@ impl<'a> Engine<'a> {
             _ => String::new(),
         };
         let situation = self.report_retries(format!(
-            "Đã tích hợp {}/{} việc ({}). Nhánh af/{}, commit {commit}. Kiểm tra cuối đạt ({} lệnh).{quality_note}{duplicate_note}",
-            tasks.len(), tasks.len(), tasks.join(", "), self.id, array_or_empty(&self.plan["final_verify"]).len(),
+            "Integrated {}/{} tasks ({}). Branch af/{}, commit {commit}. Final checks passed ({}).{quality_note}{duplicate_note}",
+            tasks.len(), tasks.len(), tasks.join(", "), self.id, crate::contract::count(array_or_empty(&self.plan["final_verify"]).len(), "command"),
         ))?;
-        Ok(json!({"situation":situation,"response":"Xem kết quả và quyết định merge."}))
+        Ok(
+            json!({"situation":situation,"response":"Review the result and decide whether to merge."}),
+        )
     }
 
     fn final_steps(&self) -> Result<bool> {
@@ -1165,16 +1168,16 @@ impl<'a> Engine<'a> {
                 } else {
                     let blocker = if error.is::<DuplicatesFound>() {
                         json!({"kind":"decision","recommended_choice":"B",
-                            "recommendation":"Duyệt kế hoạch sửa đổi: thêm đầu việc gộp các hàm trùng, thêm ignore_paths, hoặc đặt quality.python_duplicates: warn.",
-                            "alternative":"Chạy lại kiểm tra cuối không đổi kế hoạch.",
-                            "reason":"Cổng trùng lặp Python chặn bàn giao; chạy lại sẽ cho cùng kết quả."})
+                            "recommendation":"Approve a revised plan: add a task that merges the duplicates, add ignore_paths, or set quality.python_duplicates: warn.",
+                            "alternative":"Re-run the final checks without changing the plan.",
+                            "reason":"The Python duplicate gate blocks delivery; a re-run gives the same result."})
                     } else {
                         json!({"kind":"decision",
-                            "recommendation":"Chạy lại kiểm tra cuối sau khi sửa môi trường hoặc công cụ.",
-                            "alternative":"Duyệt kế hoạch sửa đổi, ví dụ thêm đầu việc sửa lỗi hoặc chỉnh final_verify, setup hay quality.",
-                            "reason":"Các việc đã tích hợp được giữ lại; chỉ bước kiểm tra cuối chưa đạt."})
+                            "recommendation":"Re-run the final checks after fixing the environment or tools.",
+                            "alternative":"Approve a revised plan, for example with a fix-up task or changed final_verify, setup or quality settings.",
+                            "reason":"Integrated tasks are kept; only the final checks failed."})
                     };
-                    self.request(None,"final",&json!(commit),&format!("Kiểm tra cuối trên {commit} thất bại. {error}"),Some(&blocker))
+                    self.request(None,"final",&json!(commit),&format!("Final checks failed on {commit}. {error}"),Some(&blocker))
                 }
             })?;
             self.notify(&notice)?;
@@ -1191,7 +1194,7 @@ impl<'a> Engine<'a> {
                     self.acknowledge(
                         action,
                         None,
-                        &format!("Đã gỡ chặn kiểm tra cuối trên {commit}."),
+                        &format!("Final checks unblocked on {commit}."),
                     )
                 })
                 .transpose()?;
@@ -1205,7 +1208,7 @@ impl<'a> Engine<'a> {
         }
         show(&notice)?;
         match cleanup(self.repo, self.id, true) {
-            Ok(summary) => println!("- Dọn dẹp — {summary}"),
+            Ok(summary) => println!("- Cleanup — {summary}"),
             Err(error) => eprintln!("agengo: cleanup after delivery failed: {error:#}"),
         }
         Ok(true)
@@ -1237,7 +1240,7 @@ impl<'a> Engine<'a> {
                             &pending,
                             "superseded",
                             None,
-                            Some("Đã yêu cầu chạy lại kiểm tra cuối."),
+                            Some("Final checks re-run requested."),
                         )?;
                     }
                 }
@@ -1266,7 +1269,7 @@ impl<'a> Engine<'a> {
                 let phase = if row["retry_state"] == "ready_review" {"review"} else {"build"};
                 self.request(Some(find_task(&self.plan,&task)),phase,
                     if phase == "review" {&row["head"]} else {&Value::Null},
-                    row["message"].as_str().unwrap_or("Đầu việc bị chặn."),None)?;
+                    row["message"].as_str().unwrap_or("Task blocked."),None)?;
             }
             Ok(())
         })?;
@@ -1327,9 +1330,9 @@ impl<'a> Engine<'a> {
                                         params![state,error.to_string(),self.id,task_id])?;
                                     self.request(Some(task),role,if role == "review" {&current[task_id]["head"]} else {&Value::Null},
                                         &error.to_string(),Some(&json!({"kind":"decision","recommended_choice":"B",
-                                        "recommendation":"Duyệt kế hoạch sửa đổi để phụ thuộc khớp với các việc đã tích hợp.",
-                                        "alternative":format!("Thử lại sau khi kiểm tra nhánh af/{}.",self.id),
-                                        "reason":"Commit bắt đầu của đầu việc không chứa phụ thuộc đã tích hợp."})))
+                                        "recommendation":"Approve a revised plan whose dependencies match the integrated tasks.",
+                                        "alternative":format!("Retry after checking branch af/{}.",self.id),
+                                        "reason":"The task's starting commit lacks an integrated dependency."})))
                                 })?;
                                 self.notify(&notice)?;
                                 continue;

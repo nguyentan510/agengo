@@ -1,20 +1,24 @@
-# Tài liệu agengo
+# agengo documentation
 
-| Tài liệu | Dành cho | Nội dung |
+English is the canonical language of the project. Translations follow the English text and point back to it.
+
+| Document | For | Contents |
 |---|---|---|
-| [README](../README.md) · [English](../README.en.md) | Người mới | Giới thiệu, tính năng, cách hoạt động, bắt đầu nhanh, câu hỏi thường gặp |
-| [Hướng dẫn sử dụng](huong-dan.md) | Người dùng | Yêu cầu hệ thống, định dạng kế hoạch, mọi lệnh CLI, quy trình và trạng thái, trả lời yêu cầu `Y-xx`, cổng chất lượng, lưu trữ và dọn dẹp, giao thức adapter, quyền của Claude Code, giới hạn bảo mật, kiểm thử |
-| [CHANGELOG](../CHANGELOG.md) | Người nâng cấp | Thay đổi theo phiên bản và lưu ý khi nâng cấp |
-| [Bộ SEO và giới thiệu](seo.md) | Người duy trì dự án | Thông điệp, GitHub About và Topics, metadata crates.io, thẻ meta cho website, từ khoá, checklist công bố |
+| [README](../README.md) · [Tiếng Việt](../README.vi.md) | Newcomers | Overview, features, how it works, quick start, FAQ |
+| [User guide](guide.md) · [Tiếng Việt](vi/huong-dan.md) | Users | Requirements, plan format, every CLI command, workflow and states, answering `Y-xx` requests, quality gates, storage and cleanup, adapter protocol, Claude Code permissions, security limits, testing |
+| [Glossary](glossary.md) | Everyone | Canonical terms, CLI output labels, Vietnamese equivalents |
+| [CHANGELOG](../CHANGELOG.md) | Upgraders | Changes per release and upgrade notes |
+| [SEO and launch kit](seo.md) | Maintainers | Messaging, GitHub About and topics, crates.io metadata, website meta tags, keywords, launch checklist |
+| [Brand assets](../assets/src/README.md) | Maintainers | Logo, colors, fonts, and how to regenerate the images |
 
-## Đặc tả máy đọc được
+## Machine-readable specs
 
-| File | Mô tả |
+| File | Description |
 |---|---|
-| [specs/plan.schema.json](../specs/plan.schema.json) | JSON Schema của kế hoạch |
-| [specs/request.schema.json](../specs/request.schema.json) | Yêu cầu agengo gửi cho adapter (stdin) |
-| [specs/outcome.schema.json](../specs/outcome.schema.json) | Kết quả Builder và Reviewer trả về (stdout) |
-| [specs/usage.schema.json](../specs/usage.schema.json) | Số liệu token và chi phí (tuỳ chọn) adapter báo kèm kết quả |
-| [specs/planner-output.schema.json](../specs/planner-output.schema.json) | Kế hoạch nháp do vai trò `plan` trả về |
-| [specs/roles.yaml](../specs/roles.yaml), [specs/prompts/](../specs/prompts) | Vai trò và prompt mặc định; thay bằng `--roles` |
-| [specs/state.sql](../specs/state.sql) | Lược đồ SQLite lưu trạng thái run |
+| [specs/plan.schema.json](../specs/plan.schema.json) | JSON Schema for plans |
+| [specs/request.schema.json](../specs/request.schema.json) | Request agengo sends to an adapter (stdin) |
+| [specs/outcome.schema.json](../specs/outcome.schema.json) | Result a Builder or Reviewer returns (stdout) |
+| [specs/usage.schema.json](../specs/usage.schema.json) | Optional token and cost usage an adapter reports with its result |
+| [specs/planner-output.schema.json](../specs/planner-output.schema.json) | Draft plan returned by the `plan` role |
+| [specs/roles.yaml](../specs/roles.yaml), [specs/prompts/](../specs/prompts) | Default roles and prompts; override with `--roles` |
+| [specs/state.sql](../specs/state.sql) | SQLite schema for run state |

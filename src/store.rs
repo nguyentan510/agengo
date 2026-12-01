@@ -282,12 +282,12 @@ pub fn respond_hint(row: &Value) -> Option<String> {
     let code = code(row)?;
     let run = string_or_empty(&row["run_id"]);
     Some(match string_or_empty(&row["kind"]) {
-        "approval" => format!("agengo respond {run} {code} --choice approve (hoặc reject)"),
+        "approval" => format!("agengo respond {run} {code} --choice approve (or reject)"),
         "decision" => format!(
-            "agengo respond {run} {code} --choice A --note \"<hướng xử lý>\" | --choice B --note \"<lý do>\" --plan <kế-hoạch-mới>"
+            "agengo respond {run} {code} --choice A --note \"<guidance>\" | --choice B --note \"<reason>\" --plan <new-plan>"
         ),
-        "action" => format!("agengo respond {run} {code} --note \"<đã làm gì>\""),
-        _ => format!("agengo respond {run} {code} --note \"<câu trả lời>\""),
+        "action" => format!("agengo respond {run} {code} --note \"<what you did>\""),
+        _ => format!("agengo respond {run} {code} --note \"<answer>\""),
     })
 }
 
@@ -307,15 +307,15 @@ pub fn notice_json(mut row: Value) -> Result<Value> {
 
 pub fn show(row: &Value) -> Result<()> {
     let kind = match string_or_empty(&row["kind"]) {
-        "progress" => "TIẾN ĐỘ",
-        "approval" => "CẦN DUYỆT",
-        "decision" => "CẦN CHỌN",
-        "information" => "CẦN THÔNG TIN",
-        "action" => "CẦN THAO TÁC",
-        "control" => "ĐIỀU KHIỂN",
-        "delivery" => "BÀN GIAO",
-        "incident" => "SỰ CỐ",
-        _ => "BÁO CÁO",
+        "progress" => "PROGRESS",
+        "approval" => "APPROVAL",
+        "decision" => "DECISION",
+        "information" => "QUESTION",
+        "action" => "ACTION",
+        "control" => "CONTROL",
+        "delivery" => "DELIVERED",
+        "incident" => "INCIDENT",
+        _ => "EVENT",
     };
     let subject = row["task_id"]
         .as_str()
@@ -328,17 +328,17 @@ pub fn show(row: &Value) -> Result<()> {
     let detail = parse(&row["detail"])?;
     if row["state"] == "received" {
         let next = if row["kind"] == "action" {
-            "kiểm tra lại điều kiện"
+            "the condition to be re-checked"
         } else {
-            "áp dụng vào lượt chạy"
+            "it to be applied to the next attempt"
         };
-        println!("- Tình hình — Đã nhận phản hồi. Đang chờ {next}.");
+        println!("- Situation — Response received. Waiting for {next}.");
         return Ok(());
     }
     for (key, label) in [
-        ("situation", "Tình hình"),
-        ("recommendation", "Đề xuất"),
-        ("reason", "Vì sao"),
+        ("situation", "Situation"),
+        ("recommendation", "Recommendation"),
+        ("reason", "Reason"),
     ] {
         if let Some(value) = detail[key].as_str() {
             println!("- {label} — {}", line(value));
@@ -353,14 +353,14 @@ pub fn show(row: &Value) -> Result<()> {
             );
         }
     }
-    for (key, label) in [("response", "Phản hồi"), ("impact", "Ảnh hưởng")] {
+    for (key, label) in [("response", "Response"), ("impact", "Impact")] {
         if let Some(value) = detail[key].as_str() {
             println!("- {label} — {}", line(value));
         }
     }
     if row["state"] == "open" {
         if let Some(hint) = respond_hint(row) {
-            println!("- Lệnh — {hint}");
+            println!("- Command — {hint}");
         }
     }
     Ok(())

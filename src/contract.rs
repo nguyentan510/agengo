@@ -118,6 +118,11 @@ pub fn profile(path: Option<&Path>) -> Result<Value> {
     Ok(json!({"schema_version": 1, "roles": result}))
 }
 
+/// "1 task", "2 tasks": English count with a regular plural.
+pub fn count(n: usize, noun: &str) -> String {
+    format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
+}
+
 pub fn string_or_empty(value: &Value) -> &str {
     value.as_str().unwrap_or("")
 }

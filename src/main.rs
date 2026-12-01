@@ -14,7 +14,7 @@ mod usage;
 
 use anyhow::{bail, Result};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
-use contract::{array_or_empty, identifier, string_or_empty, text};
+use contract::{array_or_empty, count, identifier, string_or_empty, text};
 use process::{Repo, INTERRUPTED};
 use rusqlite::params;
 use serde_json::{json, Value};
@@ -212,7 +212,7 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
             &profile,
         );
         if let Some(summary) = invocation.usage.as_ref().and_then(usage::describe) {
-            eprintln!("agengo: lượt soạn kế hoạch dùng {summary}");
+            eprintln!("agengo: plan drafting used {summary}");
         }
         let draft = invocation.reply?;
         contract::validate_version(&draft)?;
@@ -241,24 +241,24 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
                     .as_ref()
                     .map(|source| source.display().to_string())
             })
-            .unwrap_or_else(|| "Kế hoạch".into());
+            .unwrap_or_else(|| "Plan".into());
         let (kind, detail) = if questions.is_empty() {
             (
                 "approval",
-                json!({"situation":format!("{} đầu việc có phạm vi và kiểm tra nghiệm thu.",array_or_empty(&plan["tasks"]).len()),
-                "recommendation":"Duyệt nếu kế hoạch phù hợp với mục tiêu và phạm vi.",
-                "reason":"Lệnh run sẽ thực thi các đầu việc và lệnh kiểm tra trong kế hoạch.",
-                "response":"Duyệt bằng lệnh run với tệp kế hoạch YAML hoặc JSON, hoặc chỉnh kế hoạch trước."}),
+                json!({"situation":format!("{} with scopes and acceptance checks.",count(array_or_empty(&plan["tasks"]).len(),"task")),
+                "recommendation":"Approve if the plan matches the goal and scope.",
+                "reason":"agengo run executes the plan's tasks and check commands.",
+                "response":"Approve by passing the YAML or JSON plan to agengo run, or edit the plan first."}),
             )
         } else {
             (
                 "information",
-                json!({"situation":format!("Cần làm rõ {}",questions.iter().map(string_or_empty).collect::<Vec<_>>().join(" ")),
-                "response":"Trả lời các câu hỏi và tạo lại kế hoạch với --context."}),
+                json!({"situation":format!("Needs clarification: {}",questions.iter().map(string_or_empty).collect::<Vec<_>>().join(" ")),
+                "response":"Answer the questions and draft the plan again with --context."}),
             )
         };
         let message =
-            json!({"kind":kind,"run_id":"KẾ HOẠCH","title":title,"detail":detail.to_string()});
+            json!({"kind":kind,"run_id":"PLAN","title":title,"detail":detail.to_string()});
         // This draft has no persisted request code.
         show(&message)?;
         for task in array_or_empty(&plan["tasks"])
@@ -317,18 +317,18 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
         for task in array_or_empty(&plan["tasks"]) {
             store.0.execute("INSERT INTO tasks (run_id,id) VALUES (?,?)",params![id,string_or_empty(&task["id"])])?;
         }
-        let count = array_or_empty(&plan["tasks"]).len();
+        let tasks = array_or_empty(&plan["tasks"]).len();
         if args.await_approval {
             store.notice(&id,None,"approval",string_or_empty(&plan["goal"]),json!({
-                "situation":format!("Kế hoạch v1 gồm {count} đầu việc, từ commit {base}."),
-                "recommendation":"Duyệt sau khi xác nhận phạm vi và tiêu chí nghiệm thu.",
-                "reason":"Lượt chạy sẽ thực thi các đầu việc và lệnh kiểm tra trong bản này.",
-                "response":"Duyệt hoặc từ chối bản kế hoạch.","impact":"Run chờ duyệt trước khi giao lượt đầu tiên."
+                "situation":format!("Plan v1 has {}, starting from commit {base}.",count(tasks,"task")),
+                "recommendation":"Approve after confirming the scopes and acceptance criteria.",
+                "reason":"The run executes the tasks and check commands in this version.",
+                "response":"Approve or reject the plan.","impact":"The run waits for approval before the first dispatch."
             }),Some(json!({"phase":"plan","head":base})))?;
             Ok(None)
         } else {
             Ok(Some(store.notice(&id,None,"progress",string_or_empty(&plan["goal"]),json!({
-                "situation":format!("Bắt đầu kế hoạch v1 với {count} đầu việc, từ commit {base}.")}),None)?))
+                "situation":format!("Starting plan v1 with {} from commit {base}.",count(tasks,"task"))}),None)?))
         }
     })?;
     if let Some(notice) = notice {
@@ -442,10 +442,10 @@ fn execution(cli: Cli) -> Result<i32> {
         Command::Clean { .. } => {
             let _lock = store::lock(&repo.data, id)?;
             let delivered = store.run(id)?["state"] == "done";
-            println!("[DỌN DẸP] {id}");
+            println!("[CLEANUP] {id}");
             println!("- {}", engine::cleanup(&repo, id, delivered)?);
             if !delivered {
-                println!("- Run chưa bàn giao nên giữ lại nhánh af-work/{id}/* và ref ứng viên; resume sẽ tạo worktree mới khi cần.");
+                println!("- The run is not delivered, so its af-work/{id}/* branches and candidate refs are kept; resume creates new worktrees as needed.");
             }
         }
         Command::Amend {

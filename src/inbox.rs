@@ -69,17 +69,17 @@ impl Entry {
         let task_id = row["task_id"].as_str();
         let blocking_tasks = task_id.map_or(Vec::new(), |id| waiting_dependents(plan, tasks, id));
         let mut respond_by = match string_or_empty(&checkpoint["phase"]) {
-            "plan" => "Trước khi giao việc",
-            "final" => "Trước khi kiểm tra lại để bàn giao",
-            "integration" => "Trước khi thử tích hợp lại",
-            "build_verify" => "Trước khi xác minh lại bản bàn giao",
-            "review" => "Trước lượt review tiếp theo",
-            "build" => "Trước lượt build tiếp theo",
-            _ => "Trước khi tiếp tục bước đang chờ",
+            "plan" => "Before dispatch",
+            "final" => "Before final checks run again",
+            "integration" => "Before the next integration attempt",
+            "build_verify" => "Before the handoff is verified again",
+            "review" => "Before the next review",
+            "build" => "Before the next build",
+            _ => "Before the pending step continues",
         }
         .to_owned();
         if !blocking_tasks.is_empty() {
-            respond_by.push_str(&format!(" (đang chặn {})", blocking_tasks.join(", ")));
+            respond_by.push_str(&format!(" (blocking {})", blocking_tasks.join(", ")));
         }
         let recommendation = detail["recommendation"]
             .as_str()
@@ -87,9 +87,9 @@ impl Entry {
         let reason = detail["reason"].as_str().map(str::to_owned).or_else(|| {
             recommendation.map(|_| {
                 if row["kind"] == "information" {
-                    "Lượt đang chờ thông tin để có thể tiếp tục.".into()
+                    "The attempt needs this information to continue.".into()
                 } else {
-                    "Bước tiếp theo cần phản hồi của bạn.".into()
+                    "The next step needs your response.".into()
                 }
             })
         });
@@ -125,14 +125,14 @@ impl Entry {
         let subject = self.task_id.as_deref().unwrap_or(run);
         print!("- {} · {subject} — {}", self.code, line(&self.question));
         if self.state == "received" {
-            println!(" · Đã nhận phản hồi, chờ áp dụng hoặc kiểm tra lại");
+            println!(" · Response received; waiting to apply or re-check");
             return;
         }
         if let Some(recommendation) = &self.recommendation {
-            print!(" · Đề xuất {}", line(recommendation));
+            print!(" · Recommended: {}", line(recommendation));
         }
         if let Some(reason) = &self.reason {
-            print!(" · Vì sao {}", line(reason));
+            print!(" · Why: {}", line(reason));
         }
         for option in &self.alternatives {
             print!(
@@ -143,7 +143,7 @@ impl Entry {
         }
         println!(" · {}", self.respond_by);
         if let Some(command) = &self.command {
-            println!("  Lệnh: {command}");
+            println!("  Command: {command}");
         }
     }
 }
@@ -178,17 +178,17 @@ pub fn view(store: &Store, run: &str, machine: bool) -> Result<()> {
             )?
         );
     } else if immediate.is_empty() && milestone.is_empty() && received.is_empty() {
-        println!("[HỘP QUYẾT ĐỊNH] {run} · Không có yêu cầu đang chờ.");
+        println!("[INBOX] {run} · No pending requests.");
     } else {
         for (heading, entries) in [
-            ("Cần xử lý trước", immediate),
-            ("Có thể gom theo mốc", milestone),
-            ("Đã nhận phản hồi", received),
+            ("Needs attention now", immediate),
+            ("Can wait for a milestone", milestone),
+            ("Response received", received),
         ] {
             if entries.is_empty() {
                 continue;
             }
-            println!("[HỘP QUYẾT ĐỊNH] {run} · {heading}");
+            println!("[INBOX] {run} · {heading}");
             for entry in entries {
                 entry.print(run);
             }
@@ -214,14 +214,14 @@ pub fn publish(store: &Store, run: &str, plan: &Value, milestone: bool) -> Resul
         let entry = Entry::new(&request, plan, &tasks)?;
         if entry.immediate() {
             show(&request)?;
-            println!("- Mốc phản hồi — {}", entry.respond_by);
+            println!("- Respond by — {}", entry.respond_by);
             mark_presented(store, &request)?;
         } else if milestone {
             deferred.push((request, entry));
         }
     }
     if !deferred.is_empty() {
-        println!("[HỘP QUYẾT ĐỊNH] {run} · Yêu cầu mới tại mốc");
+        println!("[INBOX] {run} · New requests at this milestone");
         for (request, entry) in deferred {
             entry.print(run);
             mark_presented(store, &request)?;

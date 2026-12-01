@@ -41,7 +41,7 @@ pub fn describe(groups: &[Value]) -> String {
         .collect::<Vec<_>>()
         .join(". ");
     format!(
-        "Phát hiện {} nhóm hàm Python trùng mới hoặc tăng bản sao. {examples}",
+        "Found {} new or growing group(s) of duplicated Python functions. {examples}",
         groups.len()
     )
 }
@@ -185,7 +185,7 @@ fn review(
                 }
                 .into());
             }
-            bail!("Review toàn nhánh bị chặn. {summary}");
+            bail!("The whole-branch review is blocked. {summary}");
         }
         if !matches!(status, "pass" | "changes_requested") {
             bail!("invalid integrated review verdict");
@@ -217,7 +217,7 @@ fn review(
                 .collect::<Vec<_>>()
                 .join(". ");
             let error = format!(
-                "Review toàn nhánh yêu cầu sửa {} finding. {examples}",
+                "The whole-branch review requested changes for {} finding(s). {examples}",
                 remaining.len()
             );
             report["findings"] = json!(findings);

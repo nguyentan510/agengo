@@ -71,21 +71,20 @@ pub fn show(store: &Store, run: &str, machine: bool) -> Result<()> {
         );
         return Ok(());
     }
-    println!("[SỐ LIỆU] {run}");
+    println!("[METRICS] {run}");
     for row in &roles {
-        let elapsed = row["total_duration_ms"].as_i64().map_or_else(
-            || "chưa đo thời gian".into(),
-            |ms| format!("{ms} ms cộng dồn"),
-        );
+        let elapsed = row["total_duration_ms"]
+            .as_i64()
+            .map_or_else(|| "not timed".into(), |ms| format!("{ms} ms total"));
         let mut line = format!(
-            "- {} · {}/{} lượt có số đo · {elapsed}",
+            "- {} · {}/{} attempts timed · {elapsed}",
             string_or_empty(&row["role"]),
             row["timed_count"],
             row["attempt_count"]
         );
         if let Some(summary) = usage::describe(row) {
             line.push_str(&format!(
-                " · {summary} ({}/{} lượt có số liệu token)",
+                " · {summary} ({}/{} attempts with usage)",
                 row["metered_count"], row["attempt_count"]
             ));
         }
@@ -94,16 +93,16 @@ pub fn show(store: &Store, run: &str, machine: bool) -> Result<()> {
     for row in &tasks {
         if let Some(summary) = usage::describe(row) {
             println!(
-                "- Đầu việc {} · {} lượt agent · {summary}",
+                "- Task {} · {} agent attempts · {summary}",
                 string_or_empty(&row["task_id"]),
                 row["agent_attempts"]
             );
         }
     }
     match usage::describe(&total) {
-        Some(summary) => println!("- Tổng · {summary}"),
-        None => println!("- Token · agent chưa báo số liệu sử dụng"),
+        Some(summary) => println!("- Total · {summary}"),
+        None => println!("- Usage · no agent reported token usage"),
     }
-    println!("- Lượt build/review bổ sung theo đầu việc · {repeated}");
+    println!("- Extra build/review attempts across tasks · {repeated}");
     Ok(())
 }
