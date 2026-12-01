@@ -191,6 +191,7 @@ fn review(
         Ok(())
     })();
     let elapsed = started.elapsed();
+    engine.discard(&path);
     if let Err(error) = &outcome {
         report["error"] = json!(error.to_string());
     }

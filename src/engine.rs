@@ -7,6 +7,7 @@ use crate::{
     process::{argv, checked, run, Repo, INTERRUPTED},
     store::{code, parse, request_kind, show, Store, HANDOFFS},
 };
+use crate::failure::{DependencyMissing, DuplicatesFound, VerifyFailed};
 use anyhow::{bail, Context, Result};
 use rusqlite::params;
 use serde_json::{json, Value};
@@ -46,6 +47,28 @@ pub fn rows(store: &Store, id: &str) -> Result<BTreeMap<String, Value>> {
         .map(|value| (string_or_empty(&value["id"]).to_owned(), value))
         .collect())
 }
+/// Remove a run's worktrees. With `refs`, also delete its temporary build
+/// branches and pinned candidate refs; only safe once the run is delivered,
+/// because unfinished tasks still point at those commits.
+pub fn cleanup(repo: &Repo, id: &str, refs: bool) -> Result<String> {
+    let mut worktrees = 0;
+    for root in repo.run_worktree_roots(id) {
+        worktrees += repo.remove_worktrees_under(&root)?;
+    }
+    let deleted = if refs {
+        repo.delete_refs(&[
+            &format!("refs/heads/af-work/{id}/"),
+            &format!("refs/agent-flow/builds/{id}/"),
+        ])?
+        .len()
+    } else {
+        0
+    };
+    Ok(format!(
+        "Đã xoá {worktrees} worktree và {deleted} ref tạm của run {id}."
+    ))
+}
+
 pub fn holds(store: &Store, id: &str) -> Result<BTreeSet<String>> {
     Ok(store
         .rows("SELECT task_id FROM task_holds WHERE run_id=?", &[&id])?
@@ -126,6 +149,15 @@ pub fn verify_reply(request: &Value, reply: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Decision offered when an assignment fails for a technical reason such as
+/// an agent crash, a timeout, or a reply that breaks the contract.
+fn incident_blocker(role: &str) -> Value {
+    json!({"kind":"decision",
+        "recommendation":format!("Thử lại lượt {role}; ghi hướng xử lý trong --note nếu cần."),
+        "alternative":"Duyệt kế hoạch sửa đổi nếu sự cố đến từ phạm vi, lệnh kiểm tra hoặc môi trường.",
+        "reason":"Lượt trước gặp sự cố kỹ thuật (agent lỗi, quá thời gian hoặc trả lời sai hợp đồng). Xem chi tiết bằng status --json."})
+}
+
 pub fn action_blocker(error: &anyhow::Error) -> Option<Value> {
     error.downcast_ref::<Action>().map(|action| json!({"kind":"action","recommendation":action.recommendation,"reason":action.reason}))
 }
@@ -160,6 +192,17 @@ impl<'a> Engine<'a> {
             mode: store.handoff_mode(id)?,
             reference: reference(id),
         })
+    }
+
+    /// Remove a worktree that agengo no longer needs. Failure only warns,
+    /// because the run's result does not depend on it.
+    pub fn discard(&self, path: &Path) {
+        if let Err(error) = self.repo.remove_worktree(path) {
+            eprintln!(
+                "agengo: could not remove worktree {}: {error:#}",
+                path.display()
+            );
+        }
     }
 
     pub fn tip(&self) -> Result<String> {
@@ -409,8 +452,10 @@ impl<'a> Engine<'a> {
         };
         if current.as_deref() != Some(self.tip()?.as_str()) {
             bail!(
-                "{} differs from the recorded integration commit",
-                self.reference
+                "{} differs from the recorded integration commit {tip}; restore it with `git update-ref {} {tip}` before resuming",
+                self.reference,
+                self.reference,
+                tip = self.tip()?
             );
         }
         Ok(())
@@ -580,6 +625,39 @@ impl<'a> Engine<'a> {
         Ok(Some(request))
     }
 
+    /// Run setup and the task's verify commands on a builder commit in a
+    /// throwaway worktree.
+    fn verify_candidate(&self, task: &Value, sha: &str) -> Result<()> {
+        let task_id = string_or_empty(&task["id"]);
+        let path = self.workspace("build-verification", &id());
+        let result = (|| -> Result<()> {
+            self.repo.worktree(&path, sha, None)?;
+            self.checks(
+                array_or_empty(&self.plan["setup"])
+                    .iter()
+                    .chain(array_or_empty(&task["setup"])),
+                &path,
+                "build_verify_setup",
+                Some(task_id),
+            )?;
+            self.checks(
+                array_or_empty(&task["verify"]),
+                &path,
+                "build_verify",
+                Some(task_id),
+            )?;
+            self.repo.snapshot(&path, sha)
+        })();
+        self.discard(&path);
+        result.map_err(|error| {
+            if error.is::<Action>() || INTERRUPTED.load(Ordering::Relaxed) {
+                error
+            } else {
+                VerifyFailed(format!("Bản build chưa qua kiểm tra của đầu việc. {error:#}")).into()
+            }
+        })
+    }
+
     fn finish_handoff(&self, record: &Value) -> Result<()> {
         let task_id = string_or_empty(&record["task_id"]);
         if holds(self.store, self.id)?.contains(task_id) {
@@ -593,6 +671,7 @@ impl<'a> Engine<'a> {
         let task = find_task(&self.plan, task_id);
         let mut output = parse(&record["result"])?;
         let mut candidate = record["candidate"].clone();
+        let path = self.workspace("build-verification", &id());
         let verified = (|| -> Result<()> {
             let sha = handoff::pin(self.repo, &request, record)?;
             candidate = json!(sha);
@@ -603,7 +682,6 @@ impl<'a> Engine<'a> {
                 "UPDATE build_handoffs SET state='pinned',candidate=? WHERE attempt_id=?",
                 params![sha, key],
             )?;
-            let path = self.workspace("build-verification", &id());
             self.repo.worktree(&path, &sha, None)?;
             self.checks(
                 array_or_empty(&self.plan["setup"])
@@ -629,6 +707,7 @@ impl<'a> Engine<'a> {
             )?;
             Ok(())
         })();
+        self.discard(&path);
         output["candidate_sha"] = candidate.clone();
         if let Err(error) = verified {
             if INTERRUPTED.load(Ordering::Relaxed) {
@@ -669,7 +748,9 @@ impl<'a> Engine<'a> {
         let role = string_or_empty(&request["role"]);
         let key = string_or_empty(&request["attempt_id"]);
         let row = &rows(self.store, self.id)?[task_id];
+        let worktree = PathBuf::from(string_or_empty(&request["worktree"]));
         if row["attempt"] != key {
+            self.discard(&worktree);
             return Ok(());
         }
         let mut retry = if role == "build" {
@@ -749,6 +830,9 @@ impl<'a> Engine<'a> {
                     if let Some(path) = paths.iter().find(|path| setup_artifacts.contains(*path)) {
                         bail!("builder committed setup artifact {path:?}");
                     }
+                    // Same gate as the worktree handoff: the reviewer only sees
+                    // commits that pass the task's own verification.
+                    self.verify_candidate(task, &actual)?;
                     head = json!(actual);
                     base = json!(merge_base.trim());
                     "ready_review"
@@ -794,6 +878,8 @@ impl<'a> Engine<'a> {
                 .store
                 .one(&format!("{HANDOFFS} AND h.attempt_id=?"), &[&self.id, &key])?
                 .context("missing handoff")?;
+            // The tree is captured, so the builder's worktree is no longer needed.
+            self.discard(&worktree);
             return self.finish_handoff(&record);
         }
         let (mut state, mut message, output) = match response {
@@ -805,7 +891,12 @@ impl<'a> Engine<'a> {
                 head = row["head"].clone();
                 base = row["review_base"].clone();
                 findings = (Vec::new(), Vec::new());
-                blocker = action_blocker(&error);
+                blocker = action_blocker(&error).or_else(|| {
+                    error.downcast_ref::<VerifyFailed>().map(|_| {
+                        json!({"kind":"decision","recommendation":"Giao Builder sửa theo kết quả kiểm tra.",
+                            "alternative":"Duyệt kế hoạch sửa đổi nếu lệnh verify chưa đúng."})
+                    })
+                });
                 let mut output = json!({"error":format!("{error:#}")});
                 if let Some(blocker) = &blocker {
                     output["blocker"] = blocker.clone();
@@ -836,11 +927,8 @@ impl<'a> Engine<'a> {
                     let phase = if retry == "ready_review" { "review" } else { "build" };
                     self.request(Some(task),phase,if phase=="review" {&row["head"]} else {&Value::Null},&message,blocker.as_ref())?
                 } else {
-                    if let Some(action) = &action {
-                        self.store.transition(action,"superseded",None,Some("Lượt kiểm tra lại gặp sự cố khác."))?;
-                    }
-                    self.notice(Some(task),"incident",json!({"situation":message,"impact":self.impact(task_id)?,
-                        "response":"Xem bằng chứng bằng status --json trước khi quyết định cách phục hồi."}),None)?
+                    let phase = if retry == "ready_review" { "review" } else { "build" };
+                    self.request(Some(task),phase,if phase=="review" {&row["head"]} else {&Value::Null},&message,Some(&incident_blocker(role)))?
                 };
                 return Ok(Some(notice));
             }
@@ -854,6 +942,11 @@ impl<'a> Engine<'a> {
             action.as_ref().map(|action| self.acknowledge(action,Some(task),
                 &format!("Đã gỡ chặn {task_id}. Kiểm tra đạt trên {}.",string_or_empty(&head)))).transpose()
         })?;
+        // Keep a blocked builder's worktree for inspection; `clean` or the
+        // delivery removes it later.
+        if role == "review" || state != "blocked" {
+            self.discard(&worktree);
+        }
         if let Some(notice) = notice {
             self.notify(&notice)?;
         }
@@ -903,6 +996,7 @@ impl<'a> Engine<'a> {
             self.repo.snapshot(&path, &candidate)?;
             Ok(candidate)
         })();
+        self.discard(&path);
         let candidate = match candidate {
             Ok(candidate) => candidate,
             Err(error) => {
@@ -1028,6 +1122,7 @@ impl<'a> Engine<'a> {
             }
             Ok(())
         })();
+        self.discard(&path);
         if let Err(error) = verified {
             if INTERRUPTED.load(Ordering::Relaxed) {
                 return Err(error);
@@ -1037,12 +1132,18 @@ impl<'a> Engine<'a> {
                 if let Some(blocker) = action_blocker(&error) {
                     self.request(None,"final",&json!(commit),&error.to_string(),Some(&blocker))
                 } else {
-                    if let Some(action) = &action {
-                        self.store.transition(action,"superseded",None,Some("Lần kiểm tra lại gặp sự cố khác."))?;
-                    }
-                    self.notice(None,"incident",json!({"situation":format!("Kiểm tra cuối trên {commit} thất bại. {error}"),
-                        "response":"Xem kết quả lệnh trong status --json để xác định bước phục hồi.",
-                        "impact":"Các việc đã tích hợp được giữ lại. Nhánh đang chờ kiểm tra cuối."}),None)
+                    let blocker = if error.is::<DuplicatesFound>() {
+                        json!({"kind":"decision","recommended_choice":"B",
+                            "recommendation":"Duyệt kế hoạch sửa đổi: thêm đầu việc gộp các hàm trùng, thêm ignore_paths, hoặc đặt quality.python_duplicates: warn.",
+                            "alternative":"Chạy lại kiểm tra cuối không đổi kế hoạch.",
+                            "reason":"Cổng trùng lặp Python chặn bàn giao; chạy lại sẽ cho cùng kết quả."})
+                    } else {
+                        json!({"kind":"decision",
+                            "recommendation":"Chạy lại kiểm tra cuối sau khi sửa môi trường hoặc công cụ.",
+                            "alternative":"Duyệt kế hoạch sửa đổi, ví dụ thêm đầu việc sửa lỗi hoặc chỉnh final_verify, setup hay quality.",
+                            "reason":"Các việc đã tích hợp được giữ lại; chỉ bước kiểm tra cuối chưa đạt."})
+                    };
+                    self.request(None,"final",&json!(commit),&format!("Kiểm tra cuối trên {commit} thất bại. {error}"),Some(&blocker))
                 }
             })?;
             self.notify(&notice)?;
@@ -1072,6 +1173,10 @@ impl<'a> Engine<'a> {
             show(&applied)?;
         }
         show(&notice)?;
+        match cleanup(self.repo, self.id, true) {
+            Ok(summary) => println!("- Dọn dẹp — {summary}"),
+            Err(error) => eprintln!("agengo: cleanup after delivery failed: {error:#}"),
+        }
         Ok(true)
     }
 
@@ -1185,21 +1290,17 @@ impl<'a> Engine<'a> {
                         let request = match self.dispatch(task, &current, role) {
                             Ok(Some(request)) => request,
                             Ok(None) => continue,
-                            Err(error)
-                                if error
-                                    .to_string()
-                                    .contains("does not contain integrated dependency") =>
-                            {
+                            Err(error) if error.is::<DependencyMissing>() => {
                                 let notice = self.store.atomic(|| {
                                     self.store.0.execute("UPDATE tasks SET state='blocked',retry_state=?,message=? WHERE run_id=? AND id=?",
                                         params![state,error.to_string(),self.id,task_id])?;
-                                    if let Some(request) = self.store.pending(self.id,Some(task_id))?.filter(|row| row["state"] == "received") {
-                                        self.store.transition(&request,"superseded",None,Some(&error.to_string()))?;
-                                    }
-                                    self.notice(Some(task),"incident",json!({"situation":error.to_string(),
-                                        "response":"Kiểm tra commit và kế hoạch phụ thuộc trước khi phục hồi.","impact":self.impact(task_id)?}),None)
+                                    self.request(Some(task),role,if role == "review" {&current[task_id]["head"]} else {&Value::Null},
+                                        &error.to_string(),Some(&json!({"kind":"decision","recommended_choice":"B",
+                                        "recommendation":"Duyệt kế hoạch sửa đổi để phụ thuộc khớp với các việc đã tích hợp.",
+                                        "alternative":format!("Thử lại sau khi kiểm tra nhánh af/{}.",self.id),
+                                        "reason":"Commit bắt đầu của đầu việc không chứa phụ thuộc đã tích hợp."})))
                                 })?;
-                                show(&notice)?;
+                                self.notify(&notice)?;
                                 continue;
                             }
                             Err(error) => return Err(error),

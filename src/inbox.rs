@@ -1,7 +1,7 @@
 use crate::{
     contract::{array_or_empty, string_or_empty},
     engine::rows,
-    store::{code, line, parse, request_kind, show, Store, NOTICES},
+    store::{code, line, parse, request_kind, respond_hint, show, Store, NOTICES},
 };
 use anyhow::{Context, Result};
 use rusqlite::params;
@@ -59,6 +59,7 @@ struct Entry {
     alternatives: Vec<Value>,
     respond_by: String,
     blocking_tasks: Vec<String>,
+    command: Option<String>,
 }
 
 impl Entry {
@@ -112,6 +113,7 @@ impl Entry {
                 .collect(),
             respond_by,
             blocking_tasks: blocking_tasks.into_iter().map(str::to_owned).collect(),
+            command: respond_hint(row).filter(|_| row["state"] == "open"),
         })
     }
 
@@ -140,6 +142,9 @@ impl Entry {
             );
         }
         println!(" · {}", self.respond_by);
+        if let Some(command) = &self.command {
+            println!("  Lệnh: {command}");
+        }
     }
 }
 

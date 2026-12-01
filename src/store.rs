@@ -224,8 +224,23 @@ pub fn code(row: &Value) -> Option<String> {
         .map(|id| format!("Y-{id:02}"))
 }
 
+/// The exact command that answers an open request.
+pub fn respond_hint(row: &Value) -> Option<String> {
+    let code = code(row)?;
+    let run = string_or_empty(&row["run_id"]);
+    Some(match string_or_empty(&row["kind"]) {
+        "approval" => format!("agengo respond {run} {code} --choice approve (hoặc reject)"),
+        "decision" => format!(
+            "agengo respond {run} {code} --choice A --note \"<hướng xử lý>\" | --choice B --note \"<lý do>\" --plan <kế-hoạch-mới>"
+        ),
+        "action" => format!("agengo respond {run} {code} --note \"<đã làm gì>\""),
+        _ => format!("agengo respond {run} {code} --note \"<câu trả lời>\""),
+    })
+}
+
 pub fn notice_json(mut row: Value) -> Result<Value> {
     row["code"] = json!(code(&row));
+    row["respond_command"] = json!(respond_hint(&row).filter(|_| row["state"] == "open"));
     row["legacy_code"] = match string_or_empty(&row["kind"]) {
         "action" => json!(format!("A-{:02}", row["id"].as_i64().unwrap_or(0))),
         "decision" => json!(format!("D-{:02}", row["id"].as_i64().unwrap_or(0))),
@@ -288,6 +303,11 @@ pub fn show(row: &Value) -> Result<()> {
     for (key, label) in [("response", "Phản hồi"), ("impact", "Ảnh hưởng")] {
         if let Some(value) = detail[key].as_str() {
             println!("- {label} — {}", line(value));
+        }
+    }
+    if row["state"] == "open" {
+        if let Some(hint) = respond_hint(row) {
+            println!("- Lệnh — {hint}");
         }
     }
     Ok(())

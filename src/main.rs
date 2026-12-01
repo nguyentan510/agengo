@@ -90,6 +90,8 @@ enum Command {
         #[arg(long)]
         note: String,
     },
+    /// Remove a run's worktrees; for a delivered run also its temporary refs.
+    Clean { run_id: String },
     /// Validate a YAML role catalog and its prompt references.
     Roles {
         #[arg(long)]
@@ -357,7 +359,8 @@ fn execution(cli: Cli) -> Result<i32> {
         | Command::Pause { run_id, .. }
         | Command::Resolve { run_id, .. }
         | Command::Respond { run_id, .. }
-        | Command::Amend { run_id, .. } => run_id,
+        | Command::Amend { run_id, .. }
+        | Command::Clean { run_id } => run_id,
         _ => unreachable!(),
     };
     identifier(id, "run id")?;
@@ -430,6 +433,15 @@ fn execution(cli: Cli) -> Result<i32> {
                 )
             })?;
             show(&notice)?;
+        }
+        Command::Clean { .. } => {
+            let _lock = store::lock(&repo.data, id)?;
+            let delivered = store.run(id)?["state"] == "done";
+            println!("[DỌN DẸP] {id}");
+            println!("- {}", engine::cleanup(&repo, id, delivered)?);
+            if !delivered {
+                println!("- Run chưa bàn giao nên giữ lại nhánh af-work/{id}/* và ref ứng viên; resume sẽ tạo worktree mới khi cần.");
+            }
         }
         Command::Amend {
             ref plan_file,
