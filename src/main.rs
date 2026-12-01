@@ -8,6 +8,7 @@ mod handoff;
 mod inbox;
 mod integrity;
 mod metrics;
+mod plan;
 mod process;
 mod quality;
 mod store;
@@ -192,7 +193,7 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
         if args.context.is_some() {
             bail!("--context is only available with --goal or --from");
         }
-        contract::load_plan(&file)?
+        contract::load_plan(&file)?.to_value()
     } else {
         let repo = Repo::open(cwd)?;
         let profile = contract::profile(args.roles.as_deref())?;
@@ -269,7 +270,9 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
             println!(
                 "- {} · {}",
                 string_or_empty(&task["id"]),
-                engine::title(task)
+                task["title"]
+                    .as_str()
+                    .unwrap_or_else(|| string_or_empty(&task["goal"]))
             );
         }
     } else {
@@ -312,15 +315,15 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
     let notice = store.atomic(|| {
         store.0.execute("INSERT INTO runs (id,base,tip,state,jobs,agent,timeout,review_limit,gate_limit) VALUES (?,?,?,?,?,?,?,?,?)",
             params![id,base,base,if args.await_approval {"awaiting_approval"} else {"running"},args.jobs,agent,args.timeout,args.review_limit,args.gate_limit])?;
-        store.0.execute("INSERT INTO plans VALUES (?,1,?)",params![id,plan.to_string()])?;
+        store.0.execute("INSERT INTO plans VALUES (?,1,?)",params![id,plan.to_value().to_string()])?;
         store.0.execute("INSERT INTO run_handoff VALUES (?,?)",params![id,mode])?;
         store.0.execute("INSERT INTO run_role_profiles VALUES (?,?)",params![id,profile.to_string()])?;
-        for task in array_or_empty(&plan["tasks"]) {
-            store.0.execute("INSERT INTO tasks (run_id,id) VALUES (?,?)",params![id,string_or_empty(&task["id"])])?;
+        for task in &plan.tasks {
+            store.0.execute("INSERT INTO tasks (run_id,id) VALUES (?,?)",params![id,task.id])?;
         }
-        let tasks = array_or_empty(&plan["tasks"]).len();
+        let tasks = plan.tasks.len();
         if args.await_approval {
-            store.notice(&id,None,"approval",string_or_empty(&plan["goal"]),json!({
+            store.notice(&id,None,"approval",&plan.goal,json!({
                 "situation":format!("Plan v1 has {}, starting from commit {base}.",count(tasks,"task")),
                 "recommendation":"Approve after confirming the scopes and acceptance criteria.",
                 "reason":"The run executes the tasks and check commands in this version.",
@@ -328,7 +331,7 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
             }),Some(json!({"phase":"plan","head":base})))?;
             Ok(None)
         } else {
-            Ok(Some(store.notice(&id,None,"progress",string_or_empty(&plan["goal"]),json!({
+            Ok(Some(store.notice(&id,None,"progress",&plan.goal,json!({
                 "situation":format!("Starting plan v1 with {} from commit {base}.",count(tasks,"task"))}),None)?))
         }
     })?;

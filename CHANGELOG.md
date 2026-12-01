@@ -11,6 +11,7 @@
 
 ### Changed
 - **Build candidates are pinned under `refs/agengo/builds/<run>/<attempt>`** instead of `refs/agent-flow/builds/…`, matching the project name. Refs left by 0.3.x are moved automatically by the next command that works on runs (`run`, `resume`, `respond`, `status`, `clean`, …), so paused runs resume with the same candidates. The state directory `.git/agent-flow/` keeps its name.
+- **Internal:** plans and tasks are now typed Rust structs (`src/plan.rs`) instead of `serde_json::Value` read by string keys, so a misspelled field is a compile error rather than a silently empty list (which, for `verify`, would have skipped the checks). The stored and transmitted JSON is unchanged; a task id missing from the plan is now an error instead of an empty task.
 - Repository hooks no longer run during agengo's own merges and worktree operations. Hooks still run for Git commands the agents themselves execute.
 - A setup command that installs hooks or changes Git configuration (for example husky or pre-commit) stops the run once with an `action` request; resuming accepts the change.
 

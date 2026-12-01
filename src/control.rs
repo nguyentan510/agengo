@@ -1,7 +1,8 @@
 use crate::{
     context,
-    contract::{array_or_empty, string_or_empty, text},
-    engine::{find_task, holds, progress, reference, rows, title},
+    contract::{string_or_empty, text},
+    engine::{holds, progress, reference, rows},
+    plan::{Plan, Task},
     process::Repo,
     store::{code, notice_json, parse, request_kind, show, Store, HANDOFFS, NOTICES},
 };
@@ -66,7 +67,7 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
                 Ok(row)
             })
             .collect::<Result<Vec<_>>>()?;
-        let state = json!({"run":run,"plan":plan,"tasks":array_or_empty(&plan["tasks"]).iter().map(|task| &tasks[string_or_empty(&task["id"])]).collect::<Vec<_>>(),
+        let state = json!({"run":run,"plan":plan,"tasks":plan.tasks.iter().map(|task| &tasks[task.id.as_str()]).collect::<Vec<_>>(),
             "branch_tip":branch,"notices":notices,"requests":notices.iter().filter(|row| request_kind(row)).collect::<Vec<_>>(),
             "paused_tasks":held,"findings":store.findings(id,None)?,"build_handoffs":handoffs,"attempts":attempts,
             "decisions":store.rows("SELECT * FROM decisions WHERE run_id=? ORDER BY id",&[&id])?});
@@ -78,7 +79,7 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
             .iter()
             .rev()
             .find(|notice| notice["kind"] == "delivery");
-        let fallback = json!({"kind":"delivery","run_id":id,"title":plan["goal"],"detail":json!({
+        let fallback = json!({"kind":"delivery","run_id":id,"title":plan.goal,"detail":json!({
             "situation":format!("Branch af/{id}, commit {}. Final checks passed.",string_or_empty(&run["tip"])),
             "response":"Review the result and decide whether to merge."}).to_string()});
         show(persisted.unwrap_or(&fallback))?;
@@ -89,7 +90,7 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
             progress(&plan, &tasks, &held)
         };
         show(
-            &json!({"kind":"progress","run_id":id,"title":plan["goal"],"detail":json!({
+            &json!({"kind":"progress","run_id":id,"title":plan.goal,"detail":json!({
             "situation":format!("Plan v{}. {situation}",run["revision"])}).to_string()}),
         )?;
     }
@@ -123,7 +124,7 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
     }) {
         println!(
             "- {task} · {} — {}",
-            string_or_empty(&find_task(&plan, task)["goal"]),
+            plan.task(task)?.goal,
             string_or_empty(&row["message"])
         );
     }
@@ -164,7 +165,7 @@ pub fn pause(store: &Store, id: &str, task: &str, pause: bool) -> Result<Value> 
         id,
         Some(task),
         "control",
-        title(find_task(&store.plan(&run)?, task)),
+        store.plan(&run)?.task(task)?.title(),
         detail,
         None,
     )
@@ -199,7 +200,7 @@ pub fn resolve(
 pub fn amend(
     store: &Store,
     run: &Value,
-    replacement: &Value,
+    replacement: &Plan,
     note: &str,
     answered: Option<i64>,
 ) -> Result<Value> {
@@ -214,14 +215,14 @@ pub fn amend(
         bail!("resume the interrupted integration before amending the plan");
     }
     let current = store.plan(run)?;
-    let by_id = |tasks: &Value| {
-        array_or_empty(tasks)
+    let by_id = |tasks: &[Task]| {
+        tasks
             .iter()
-            .map(|task| (string_or_empty(&task["id"]).to_owned(), task.clone()))
+            .map(|task| (task.id.clone(), task.clone()))
             .collect::<BTreeMap<_, _>>()
     };
-    let before = by_id(&current["tasks"]);
-    let after = by_id(&replacement["tasks"]);
+    let before = by_id(&current.tasks);
+    let after = by_id(&replacement.tasks);
     let rows = rows(store, id)?;
     let revision = run["revision"].as_i64().unwrap_or(1) + 1;
     let previous = store.rows(
@@ -239,11 +240,11 @@ pub fn amend(
         }
         context::supersede(store, id, old, next)?;
         if let Some(next) = next {
-            fn set(value: &Value) -> BTreeSet<&str> {
-                array_or_empty(value).iter().map(string_or_empty).collect()
+            fn set(values: &[String]) -> BTreeSet<&str> {
+                values.iter().map(String::as_str).collect()
             }
-            let restart = set(&old["depends"]) != set(&next["depends"])
-                || set(&old["owns"]) != set(&next["owns"]);
+            let restart =
+                set(&old.depends) != set(&next.depends) || set(&old.owns) != set(&next.owns);
             store.0.execute("UPDATE tasks SET state='pending',review_failures=0,gate_failures=0,retry_state=NULL,message=?,head=?,review_base=?
                 WHERE run_id=? AND id=?",params![format!("Plan v{revision} decision: {note}"),
                     (!restart).then(|| row["head"].as_str()).flatten(),(!restart).then(|| row["review_base"].as_str()).flatten(),id,task])?;
@@ -266,7 +267,7 @@ pub fn amend(
     }
     store.0.execute(
         "INSERT INTO plans VALUES (?,?,?)",
-        params![id, revision, replacement.to_string()],
+        params![id, revision, replacement.to_value().to_string()],
     )?;
     let source_task = previous
         .iter()
@@ -328,7 +329,7 @@ pub fn amend(
         id,
         None,
         "progress",
-        string_or_empty(&replacement["goal"]),
+        &replacement.goal,
         json!({
         "situation":format!("Plan v{revision} approved."),"response":"Run resume to continue."}),
         None,
@@ -341,7 +342,7 @@ pub fn respond(
     request_code: &str,
     choice: Option<&str>,
     note: Option<&str>,
-    replacement: Option<&Value>,
+    replacement: Option<&Plan>,
 ) -> Result<Value> {
     let (prefix, number) = request_code
         .split_once('-')

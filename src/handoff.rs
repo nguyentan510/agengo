@@ -1,5 +1,5 @@
 use crate::{
-    contract::{array_or_empty, owns, string_or_empty},
+    contract::{array_or_empty, owns, string_list, string_or_empty},
     process::{checked, git_command, run, Repo},
     store::parse,
 };
@@ -68,9 +68,10 @@ pub fn prepare(repo: &Repo, request: &Value, path: &Path) -> Result<()> {
             if unresolved.is_empty() {
                 checked(output, "could not prepare the integration merge")?;
             }
+            let scopes = string_list(&request["task"]["owns"]);
             let outside: Vec<_> = unresolved
                 .iter()
-                .filter(|name| !owns(name, &request["task"]["owns"]))
+                .filter(|name| !owns(name, &scopes))
                 .cloned()
                 .collect();
             if !outside.is_empty() {
@@ -81,7 +82,7 @@ pub fn prepare(repo: &Repo, request: &Value, path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn scope(repo: &Repo, base: &str, head: &str, owns_paths: &Value) -> Result<Vec<String>> {
+pub fn scope(repo: &Repo, base: &str, head: &str, owns_paths: &[String]) -> Result<Vec<String>> {
     let changed = repo.changed(base, head)?;
     let outside: Vec<_> = changed
         .iter()
@@ -179,7 +180,7 @@ pub fn capture(
         }
     }
     let base = string_or_empty(&request["integration_sha"]);
-    let paths = scope(repo, base, &tree, &request["task"]["owns"])?;
+    let paths = scope(repo, base, &tree, &string_list(&request["task"]["owns"]))?;
     let parents = if parent.is_empty() {
         vec![start]
     } else {

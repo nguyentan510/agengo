@@ -1,4 +1,5 @@
 use crate::contract::{string_or_empty, STATE_SQL};
+use crate::plan::Plan;
 use anyhow::{bail, Context, Result};
 use rusqlite::{params, types::ValueRef, Connection, ToSql};
 use serde_json::{json, Map, Value};
@@ -115,14 +116,14 @@ impl Store {
             .with_context(|| format!("unknown run: {id}"))
     }
 
-    pub fn plan(&self, run: &Value) -> Result<Value> {
+    pub fn plan(&self, run: &Value) -> Result<Plan> {
         let row = self
             .one(
                 "SELECT body FROM plans WHERE run_id = ? AND revision = ?",
                 &[&string_or_empty(&run["id"]), &run["revision"].as_i64()],
             )?
             .context("missing stored plan")?;
-        parse(&row["body"])
+        Plan::from_value(parse(&row["body"])?)
     }
 
     pub fn handoff_mode(&self, id: &str) -> Result<String> {

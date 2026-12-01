@@ -1,5 +1,6 @@
 use crate::{
-    contract::{array_or_empty, criteria, identifier, owns, string_or_empty, text},
+    contract::{array_or_empty, identifier, owns, string_or_empty, text},
+    plan::{Plan, Task},
     process::Repo,
     store::Store,
 };
@@ -12,12 +13,12 @@ pub fn relationships(
     repo: &Repo,
     store: &Store,
     run: &str,
-    task: &Value,
-    plan: &Value,
+    task: &Task,
+    plan: &Plan,
     start: &str,
     rows: &BTreeMap<String, Value>,
 ) -> Result<Value> {
-    let id = string_or_empty(&task["id"]);
+    let id = task.id.as_str();
     let integrated = store.rows(
         "SELECT task_id,sha FROM integrated_tasks WHERE run_id=?",
         &[&run],
@@ -26,18 +27,19 @@ pub fn relationships(
         .iter()
         .map(|row| (string_or_empty(&row["task_id"]), row["sha"].clone()))
         .collect();
-    let edge = |other: &Value, key: &str| {
-        array_or_empty(&other["dependency_context"])
+    let edge = |other: &Task, key: &str| {
+        other
+            .dependency_context
             .iter()
-            .find(|edge| edge["task_id"] == key)
-            .cloned()
-            .unwrap_or_else(|| json!({}))
+            .find(|edge| edge.task_id == key)
+            .map_or_else(|| json!({}), |edge| json!(edge))
     };
     let mut depends_on = Vec::new();
     let mut seen = HashSet::new();
-    for dep in array_or_empty(&task["depends"])
+    for dep in task
+        .depends
         .iter()
-        .map(string_or_empty)
+        .map(String::as_str)
         .filter(|dep| seen.insert(*dep))
     {
         let row = &rows[dep];
@@ -63,13 +65,10 @@ pub fn relationships(
     }
     let mut required_by = Vec::new();
     let mut conflicts_with = Vec::new();
-    for other in array_or_empty(&plan["tasks"]) {
-        let other_id = string_or_empty(&other["id"]);
+    for other in &plan.tasks {
+        let other_id = other.id.as_str();
         let row = &rows[other_id];
-        if array_or_empty(&other["depends"])
-            .iter()
-            .any(|dep| dep == id)
-        {
+        if other.depends_on(id) {
             let mut detail = json!({"task_id":other_id,"state":row["state"]});
             if let Some(value) = edge(other, id).get("needed_for") {
                 detail["needed_for"] = value.clone();
@@ -79,26 +78,22 @@ pub fn relationships(
         if other_id == id || row["state"] == "integrated" {
             continue;
         }
-        let paths: BTreeSet<_> = array_or_empty(&task["owns"])
+        let paths: BTreeSet<_> = task
+            .owns
             .iter()
-            .map(string_or_empty)
-            .filter(|path| owns(path, &other["owns"]))
-            .chain(
-                array_or_empty(&other["owns"])
-                    .iter()
-                    .map(string_or_empty)
-                    .filter(|path| owns(path, &task["owns"])),
-            )
+            .filter(|path| owns(path, &other.owns))
+            .chain(other.owns.iter().filter(|path| owns(path, &task.owns)))
             .collect();
         if !paths.is_empty() {
             conflicts_with.push(json!({"task_id":other_id,"paths":paths}));
         }
     }
-    let related: Vec<_> = array_or_empty(&task["related_to"])
+    let related: Vec<_> = task
+        .related_to
         .iter()
         .map(|edge| {
-            let mut reference = edge.clone();
-            let id = string_or_empty(&edge["task_id"]);
+            let mut reference = json!(edge);
+            let id = edge.task_id.as_str();
             reference["state"] = rows[id]["state"].clone();
             if reference["state"] == "integrated" {
                 reference["reference_sha"] = recorded.get(id).unwrap_or(&rows[id]["head"]).clone();
@@ -111,13 +106,13 @@ pub fn relationships(
     )
 }
 
-pub fn packet(store: &Store, run: &str, task: &Value) -> Result<Value> {
-    let id = string_or_empty(&task["id"]);
+/// Decisions that apply to the run, and to `task` when given.
+pub fn decisions(store: &Store, run: &str, task: Option<&str>) -> Result<Vec<Value>> {
     let rows = store.rows(
         "SELECT d.*,s.request_id,s.revision,n.kind FROM decisions d
         LEFT JOIN decision_sources s ON s.decision_id=d.id LEFT JOIN notices n ON n.id=s.request_id
         WHERE d.run_id=? AND (d.task_id IS NULL OR d.task_id=?) ORDER BY d.id",
-        &[&run, &id],
+        &[&run, &task],
     )?;
     let mut decisions = Vec::<Value>::new();
     for row in rows {
@@ -141,6 +136,12 @@ pub fn packet(store: &Store, run: &str, task: &Value) -> Result<Value> {
             decisions.push(item);
         }
     }
+    Ok(decisions)
+}
+
+pub fn packet(store: &Store, run: &str, task: &Task) -> Result<Value> {
+    let id = task.id.as_str();
+    let decisions = decisions(store, run, Some(id))?;
     let mut open_findings = Vec::new();
     for finding in store
         .findings(run, Some(id))?
@@ -161,7 +162,7 @@ pub fn packet(store: &Store, run: &str, task: &Value) -> Result<Value> {
         }
         open_findings.push(item);
     }
-    Ok(json!({"acceptance":criteria(task)?,"decisions":decisions,"open_findings":open_findings}))
+    Ok(json!({"acceptance":task.criteria(),"decisions":decisions,"open_findings":open_findings}))
 }
 
 pub fn changes(request: &Value, result: &Value) -> Result<(Vec<Value>, Vec<Value>)> {
@@ -279,11 +280,11 @@ pub fn save(
     Ok(())
 }
 
-pub fn supersede(store: &Store, id: &str, before: &Value, after: Option<&Value>) -> Result<()> {
-    let task = string_or_empty(&before["id"]);
-    let old = criteria(before)?;
-    let new = after.map(criteria).transpose()?.unwrap_or_default();
-    let changed = after.is_none_or(|after| before["owns"] != after["owns"]);
+pub fn supersede(store: &Store, id: &str, before: &Task, after: Option<&Task>) -> Result<()> {
+    let task = before.id.as_str();
+    let old = before.criteria();
+    let new = after.map(Task::criteria).unwrap_or_default();
+    let changed = after.is_none_or(|after| before.owns != after.owns);
     for finding in store
         .findings(id, Some(task))?
         .iter()
@@ -291,8 +292,8 @@ pub fn supersede(store: &Store, id: &str, before: &Value, after: Option<&Value>)
     {
         let criterion = &finding["acceptance_id"];
         if changed
-            || old.iter().find(|value| &value["id"] == criterion)
-                != new.iter().find(|value| &value["id"] == criterion)
+            || old.iter().find(|value| value.id == *criterion)
+                != new.iter().find(|value| value.id == *criterion)
         {
             store.0.execute("UPDATE review_findings SET state='superseded' WHERE run_id=? AND task_id=? AND id=?",
                 params![id, task, string_or_empty(&finding["id"])])?;
