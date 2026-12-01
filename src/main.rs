@@ -160,10 +160,16 @@ struct Spec {
 }
 
 #[derive(Args)]
-#[command(group(ArgGroup::new("source").required(true).args(["file", "source_plan", "goal"])))]
+#[command(group(ArgGroup::new("source").required(true).args(["file", "source_plan", "goal", "spec"])))]
 struct Plan {
     #[arg(long)]
     file: Option<PathBuf>,
+    /// Draft a plan from an approved spec; its acceptance criteria must cover every requirement of the chosen stories.
+    #[arg(long, value_name = "SPEC")]
+    spec: Option<PathBuf>,
+    /// Stories to plan with --spec: priorities (P1,P2) or story IDs (US-1,US-3). Default: P1.
+    #[arg(long, requires = "spec")]
+    stories: Option<String>,
     #[arg(long = "from")]
     source_plan: Option<PathBuf>,
     #[arg(long)]
@@ -278,7 +284,7 @@ fn positive(value: &str) -> std::result::Result<u64, String> {
 fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
     let plan = if let Some(file) = args.file {
         if args.context.is_some() {
-            bail!("--context is only available with --goal or --from");
+            bail!("--context is only available with --goal, --from or --spec");
         }
         contract::load_plan(&file)?.to_value()
     } else {
@@ -286,7 +292,25 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
         let profile = contract::profile(args.roles.as_deref())?;
         let agent = adapter::executable(args.agent.as_deref())?;
         let mut request = json!({"schema_version":1,"role":"plan","context":args.context});
-        if let Some(source) = &args.source_plan {
+        let mut spec_ref = None;
+        if let Some(path) = &args.spec {
+            let spec = spec::load(path)?;
+            if !spec::approved(&spec) {
+                bail!(
+                    "{} is not approved or changed after approval; run agengo spec {} --approve first",
+                    path.display(),
+                    path.display()
+                );
+            }
+            let stories = spec::select_stories(&spec, args.stories.as_deref())?;
+            request["goal"] = json!(format!(
+                "Implement user stories {} of the approved spec in spec.",
+                stories.join(", ")
+            ));
+            request["spec"] = spec::planning_view(&spec, &stories);
+            spec_ref = Some(json!({"path":spec::stored_path(path, &repo.root)?,
+                "digest":spec["approved"]["digest"],"stories":stories}));
+        } else if let Some(source) = &args.source_plan {
             let existing = json!(adapter::existing_source(source)?);
             request["existing_plan"] = json!(text(&existing, "existing plan")?);
         } else {
@@ -314,12 +338,26 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
                 text(question, "questions")?;
             }
         }
+        let mut draft = draft;
+        settle_acceptance(&mut draft, spec_ref.is_some());
+        if let Some(reference) = spec_ref {
+            draft["spec"] = reference;
+        }
         if array_or_empty(&draft["questions"]).is_empty() {
             contract::validate_plan(draft)?
         } else {
             draft
         }
     };
+    if array_or_empty(&plan["questions"]).is_empty() && plan.get("spec").is_some() {
+        let typed = plan::Plan::from_value(plan.clone())?;
+        let repo = Repo::open(cwd)?;
+        if let Some((_, warnings)) = spec::coverage(&typed, &repo.root)? {
+            for warning in warnings {
+                eprintln!("agengo: warning: {warning}");
+            }
+        }
+    }
     if args.brief {
         let questions = array_or_empty(&plan["questions"]);
         let title = plan["goal"]
@@ -376,8 +414,52 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+/// The planner returns acceptance criteria as `{id, text, refs}`. Without a
+/// spec, refs mean nothing, so criteria with the default ID go back to plain
+/// text; with one, empty refs are dropped and the coverage gate reports them.
+fn settle_acceptance(draft: &mut Value, with_spec: bool) {
+    let Some(tasks) = draft["tasks"].as_array_mut() else {
+        return;
+    };
+    for task in tasks {
+        let Some(criteria) = task["acceptance"].as_array_mut() else {
+            continue;
+        };
+        for (index, criterion) in criteria.iter_mut().enumerate() {
+            let Some(fields) = criterion.as_object_mut() else {
+                continue;
+            };
+            let empty = fields
+                .get("refs")
+                .and_then(Value::as_array)
+                .is_none_or(Vec::is_empty);
+            if !with_spec || empty {
+                fields.remove("refs");
+            }
+            if !with_spec
+                && fields.len() == 2
+                && fields.get("id").and_then(Value::as_str) == Some(&format!("AC-{}", index + 1))
+            {
+                *criterion = fields.get("text").cloned().unwrap_or(Value::Null);
+            }
+        }
+    }
+}
+
+/// Checks a plan's spec coverage and prints the warnings; returns the spec to
+/// keep with the run.
+fn checked_spec(plan: &plan::Plan, repo: &Repo) -> Result<Option<Value>> {
+    Ok(spec::coverage(plan, &repo.root)?.map(|(spec, warnings)| {
+        for warning in warnings {
+            eprintln!("agengo: warning: {warning}");
+        }
+        spec
+    }))
+}
+
 fn start(repo: &Repo, args: Run) -> Result<bool> {
     let plan = contract::load_plan(&args.plan_file)?;
+    let spec_body = checked_spec(&plan, repo)?;
     let profile = contract::profile(args.roles.as_deref())?;
     let agent = adapter::executable(args.agent.as_deref())?;
     let mode = match args.builder_handoff {
@@ -407,6 +489,7 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
         store.0.execute("INSERT INTO run_handoff VALUES (?,?)",params![id,mode])?;
         store.0.execute("INSERT INTO run_auth VALUES (?,?)",params![id,adapter::Auth::from(args.auth).as_str()])?;
         store.0.execute("INSERT INTO run_role_profiles VALUES (?,?)",params![id,profile.to_string()])?;
+        spec::keep_with_run(&store,&id,&plan,spec_body.as_ref())?;
         for task in &plan.tasks {
             store.0.execute("INSERT INTO tasks (run_id,id) VALUES (?,?)",params![id,task.id])?;
         }
@@ -576,15 +659,23 @@ fn execution(cli: Cli) -> Result<i32> {
                 None
             };
             let replacement = plan.as_deref().map(contract::load_plan).transpose()?;
+            let spec_body = match &replacement {
+                Some(plan) => checked_spec(plan, &repo)?,
+                None => None,
+            };
             let notice = store.atomic(|| {
-                control::respond(
+                let notice = control::respond(
                     &store,
                     id,
                     code,
                     choice.map(Choice::name),
                     note.as_deref(),
                     replacement.as_ref(),
-                )
+                )?;
+                if let Some(plan) = &replacement {
+                    spec::keep_with_run(&store, id, plan, spec_body.as_ref())?;
+                }
+                Ok(notice)
             })?;
             show(&notice)?;
         }
@@ -605,8 +696,12 @@ fn execution(cli: Cli) -> Result<i32> {
             let _lock = store::lock(&repo.data, id)?;
             text(&Value::String(note.clone()), "decision note")?;
             let replacement = contract::load_plan(plan_file)?;
-            let notice = store
-                .atomic(|| control::amend(&store, &store.run(id)?, &replacement, note, None))?;
+            let spec_body = checked_spec(&replacement, &repo)?;
+            let notice = store.atomic(|| {
+                let notice = control::amend(&store, &store.run(id)?, &replacement, note, None)?;
+                spec::keep_with_run(&store, id, &replacement, spec_body.as_ref())?;
+                Ok(notice)
+            })?;
             show(&notice)?;
         }
         _ => unreachable!(),

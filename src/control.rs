@@ -19,6 +19,10 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
     let notices = store.rows(&format!("{NOTICES} ORDER BY n.id"), &[&id])?;
     let held = holds(store, id)?;
     let branch = repo.current(&reference(id))?;
+    let spec = store.one(
+        "SELECT path, digest, stories FROM run_specs WHERE run_id=?",
+        &[&id],
+    )?;
     if machine {
         let notices = notices
             .into_iter()
@@ -67,7 +71,7 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
                 Ok(row)
             })
             .collect::<Result<Vec<_>>>()?;
-        let state = json!({"run":run,"plan":plan,"tasks":plan.tasks.iter().map(|task| &tasks[task.id.as_str()]).collect::<Vec<_>>(),
+        let state = json!({"run":run,"plan":plan,"spec":spec,"tasks":plan.tasks.iter().map(|task| &tasks[task.id.as_str()]).collect::<Vec<_>>(),
             "branch_tip":branch,"notices":notices,"requests":notices.iter().filter(|row| request_kind(row)).collect::<Vec<_>>(),
             "paused_tasks":held,"findings":store.findings(id,None)?,"build_handoffs":handoffs,"attempts":attempts,
             "decisions":store.rows("SELECT * FROM decisions WHERE run_id=? ORDER BY id",&[&id])?});
@@ -93,6 +97,16 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
             &json!({"kind":"progress","run_id":id,"title":plan.goal,"detail":json!({
             "situation":format!("Plan v{}. {situation}",run["revision"])}).to_string()}),
         )?;
+    }
+    if let Some(spec) = &spec {
+        let stories: Vec<String> =
+            serde_json::from_str(string_or_empty(&spec["stories"])).unwrap_or_default();
+        println!(
+            "- Spec: {} ({}) · stories {}",
+            string_or_empty(&spec["path"]),
+            string_or_empty(&spec["digest"]),
+            stories.join(", ")
+        );
     }
     if run["ref_initialized"] == 1 && branch.as_deref() != run["tip"].as_str() {
         println!(

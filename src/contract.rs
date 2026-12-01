@@ -211,7 +211,7 @@ fn criteria(task: &Value) -> Result<Vec<Value>> {
         .enumerate()
         .map(|(index, item)| {
             let (id, message) = if item.is_object() {
-                fields(item, "acceptance item", &["id", "text"])?;
+                fields(item, "acceptance item", &["id", "text", "refs"])?;
                 let id = text(&item["id"], "acceptance id")?;
                 identifier(id, "acceptance id")?;
                 (id.into(), text(&item["text"], "acceptance text")?)
@@ -221,9 +221,30 @@ fn criteria(task: &Value) -> Result<Vec<Value>> {
             if !ids.insert(id.clone()) {
                 bail!("duplicate acceptance id {id}");
             }
-            Ok(json!({"id": id, "text": message}))
+            let mut criterion = json!({"id": id, "text": message});
+            let none = json!([]);
+            let refs = strings(item.get("refs").unwrap_or(&none), "acceptance refs", false)?;
+            for reference in array_or_empty(&refs) {
+                let reference = string_or_empty(reference);
+                if !spec_reference(reference) {
+                    bail!("acceptance ref {reference:?} must name a spec requirement (FR-1) or success criterion (SC-1)");
+                }
+            }
+            if !array_or_empty(&refs).is_empty() {
+                criterion["refs"] = refs;
+            }
+            Ok(criterion)
         })
         .collect()
+}
+
+/// `FR-n` or `SC-n`, the spec items an acceptance criterion can check.
+fn spec_reference(id: &str) -> bool {
+    ["FR-", "SC-"].iter().any(|prefix| {
+        id.strip_prefix(prefix).is_some_and(|digits| {
+            (1..=4).contains(&digits.len()) && digits.bytes().all(|c| c.is_ascii_digit())
+        })
+    })
 }
 
 pub fn fields(value: &Value, label: &str, allowed: &[&str]) -> Result<()> {
@@ -327,6 +348,7 @@ pub fn validate_plan(raw: Value) -> Result<Value> {
             "final_verify",
             "questions",
             "quality",
+            "spec",
         ],
     )?;
     validate_version(&raw)?;
@@ -479,7 +501,30 @@ pub fn validate_plan(raw: Value) -> Result<Value> {
     if raw.get("schema_version").is_some() {
         result["schema_version"] = json!(1);
     }
+    let referenced = normalized.iter().any(|task| {
+        array_or_empty(&task["acceptance"])
+            .iter()
+            .any(|item| item.get("refs").is_some())
+    });
+    match raw.get("spec") {
+        Some(spec) => result["spec"] = spec_ref(spec)?,
+        None if referenced => bail!("acceptance refs need the plan's spec field"),
+        None => {}
+    }
     Ok(result)
+}
+
+/// The plan's `spec` field: which spec file, its approved digest, and the
+/// stories the plan covers. `agengo::spec::coverage` checks it against the
+/// file.
+fn spec_ref(spec: &Value) -> Result<Value> {
+    fields(spec, "spec", &["path", "digest", "stories"])?;
+    let digest = text(&spec["digest"], "spec digest")?;
+    if !digest.starts_with("sha256:") {
+        bail!("spec digest must start with sha256:");
+    }
+    let stories = strings(&spec["stories"], "spec stories", true)?;
+    Ok(json!({"path": text(&spec["path"], "spec path")?, "digest": digest, "stories": stories}))
 }
 
 pub fn load_plan(path: &Path) -> Result<Plan> {
