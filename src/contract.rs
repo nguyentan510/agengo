@@ -1,3 +1,4 @@
+use crate::plan::Plan;
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -163,25 +164,30 @@ pub fn scope_path(path: &str) -> Result<()> {
     }
     Ok(())
 }
-pub fn owns(path: &str, paths: &Value) -> bool {
-    array_or_empty(paths).iter().any(|item| {
-        let scope = string_or_empty(item);
+/// Whether `path` equals one of `scopes` or lies below one of them.
+pub fn owns<S: AsRef<str>>(path: &str, scopes: &[S]) -> bool {
+    scopes.iter().any(|scope| {
+        let scope = scope.as_ref();
         path == scope
             || path
                 .strip_prefix(scope)
                 .is_some_and(|tail| tail.starts_with('/'))
     })
 }
-pub fn overlaps(left: &Value, right: &Value) -> bool {
-    array_or_empty(left)
+pub fn overlaps<S: AsRef<str>>(left: &[S], right: &[S]) -> bool {
+    left.iter().any(|path| owns(path.as_ref(), right))
+        || right.iter().any(|path| owns(path.as_ref(), left))
+}
+/// The strings of a JSON list, for lists read from stored requests.
+pub fn string_list(value: &Value) -> Vec<String> {
+    array_or_empty(value)
         .iter()
-        .any(|p| owns(string_or_empty(p), right))
-        || array_or_empty(right)
-            .iter()
-            .any(|p| owns(string_or_empty(p), left))
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
 }
 
-pub fn criteria(task: &Value) -> Result<Vec<Value>> {
+fn criteria(task: &Value) -> Result<Vec<Value>> {
     let mut ids = BTreeSet::new();
     array_or_empty(&task["acceptance"])
         .iter()
@@ -459,14 +465,14 @@ pub fn validate_plan(raw: Value) -> Result<Value> {
     Ok(result)
 }
 
-pub fn load_plan(path: &Path) -> Result<Value> {
+pub fn load_plan(path: &Path) -> Result<Plan> {
     let input =
         fs::read_to_string(path).with_context(|| format!("cannot read plan {}", path.display()))?;
     let raw = match path.extension().and_then(|value| value.to_str()) {
         Some("yaml" | "yml") => serde_yaml_ng::from_str(&input).context("invalid YAML plan")?,
         _ => serde_json::from_str(&input).context("invalid JSON plan")?,
     };
-    validate_plan(raw)
+    Plan::from_value(validate_plan(raw)?)
 }
 
 #[cfg(test)]
@@ -513,11 +519,11 @@ mod tests {
 
     #[test]
     fn ownership_uses_path_boundaries() {
-        let scope = json!(["src/app"]);
+        let scope = ["src/app"];
         assert!(owns("src/app", &scope));
         assert!(owns("src/app/main.rs", &scope));
         assert!(!owns("src/application.rs", &scope));
-        assert!(overlaps(&json!(["src"]), &json!(["src/a.txt"])));
-        assert!(!overlaps(&json!(["src/a"]), &json!(["src/b"])));
+        assert!(overlaps(&["src"], &["src/a.txt"]));
+        assert!(!overlaps(&["src/a"], &["src/b"]));
     }
 }

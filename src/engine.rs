@@ -3,9 +3,10 @@ use crate::process::CANCEL_ASSIGNMENTS;
 use crate::{
     adapter::{invoke_measured, Action},
     context,
-    contract::{array_or_empty, overlaps, string_or_empty, text},
+    contract::{array_or_empty, overlaps, string_list, string_or_empty, text},
     handoff, inbox,
     integrity::Baseline,
+    plan::{Argv, DuplicateMode, Plan, Task},
     process::{argv, checked, run, Repo, INTERRUPTED},
     store::{code, parse, request_kind, show, Settings, Store, HANDOFFS},
 };
@@ -77,19 +78,7 @@ pub fn holds(store: &Store, id: &str) -> Result<BTreeSet<String>> {
         .map(|value| string_or_empty(&value["task_id"]).to_owned())
         .collect())
 }
-pub fn find_task<'a>(plan: &'a Value, id: &str) -> &'a Value {
-    array_or_empty(&plan["tasks"])
-        .iter()
-        .find(|task| task["id"] == id)
-        .unwrap_or(&Value::Null)
-}
-pub fn title(task: &Value) -> &str {
-    task["title"]
-        .as_str()
-        .unwrap_or_else(|| string_or_empty(&task["goal"]))
-}
-
-pub fn progress(plan: &Value, rows: &BTreeMap<String, Value>, held: &BTreeSet<String>) -> String {
+pub fn progress(plan: &Plan, rows: &BTreeMap<String, Value>, held: &BTreeSet<String>) -> String {
     let integrated = rows
         .values()
         .filter(|row| row["state"] == "integrated")
@@ -99,8 +88,8 @@ pub fn progress(plan: &Value, rows: &BTreeMap<String, Value>, held: &BTreeSet<St
     let mut blocked = Vec::new();
     let mut waiting = Vec::new();
     let mut ready = Vec::new();
-    for task in array_or_empty(&plan["tasks"]) {
-        let key = string_or_empty(&task["id"]);
+    for task in &plan.tasks {
+        let key = task.id.as_str();
         if held.contains(key) {
             continue;
         }
@@ -108,9 +97,10 @@ pub fn progress(plan: &Value, rows: &BTreeMap<String, Value>, held: &BTreeSet<St
             "building" | "verifying" | "ready_review" | "reviewing" | "passed" => active.push(key),
             "blocked" => blocked.push(key),
             "pending"
-                if array_or_empty(&task["depends"])
+                if task
+                    .depends
                     .iter()
-                    .any(|dep| rows[string_or_empty(dep)]["state"] != "integrated") =>
+                    .any(|dep| rows[dep.as_str()]["state"] != "integrated") =>
             {
                 waiting.push(key)
             }
@@ -165,7 +155,7 @@ pub struct Engine<'a> {
     pub store: &'a Store,
     pub run: Value,
     pub settings: Settings,
-    pub plan: Value,
+    pub plan: Plan,
     pub profile: Value,
     pub id: &'a str,
     mode: String,
@@ -226,16 +216,16 @@ impl<'a> Engine<'a> {
     }
     fn notice(
         &self,
-        task: Option<&Value>,
+        task: Option<&Task>,
         kind: &str,
         detail: Value,
         checkpoint: Option<Value>,
     ) -> Result<Value> {
         self.store.notice(
             self.id,
-            task.map(|task| string_or_empty(&task["id"])),
+            task.map(|task| task.id.as_str()),
             kind,
-            task.map_or(string_or_empty(&self.plan["goal"]), title),
+            task.map_or(self.plan.goal.as_str(), Task::title),
             detail,
             checkpoint,
         )
@@ -252,7 +242,7 @@ impl<'a> Engine<'a> {
         }
         Ok(None)
     }
-    fn acknowledge(&self, request: &Value, task: Option<&Value>, outcome: &str) -> Result<Value> {
+    fn acknowledge(&self, request: &Value, task: Option<&Task>, outcome: &str) -> Result<Value> {
         self.store
             .transition(request, "resolved", None, Some(outcome))?;
         self.notice(
@@ -265,7 +255,7 @@ impl<'a> Engine<'a> {
 
     fn request(
         &self,
-        task: Option<&Value>,
+        task: Option<&Task>,
         phase: &str,
         head: &Value,
         message: &str,
@@ -330,7 +320,7 @@ impl<'a> Engine<'a> {
                 "information"
             }
         };
-        let task_id = task.map(|task| string_or_empty(&task["id"]));
+        let task_id = task.map(|task| task.id.as_str());
         detail["impact"] = json!(if let Some(id) = task_id {
             self.impact(id)?
         } else {
@@ -433,7 +423,7 @@ impl<'a> Engine<'a> {
                     .map(|action| {
                         self.acknowledge(
                             &action,
-                            Some(find_task(&self.plan, task)),
+                            Some(self.plan.task(task)?),
                             &format!("Unblocked {task}. Integration checks passed."),
                         )
                     })
@@ -494,7 +484,7 @@ impl<'a> Engine<'a> {
 
     pub fn checks<'b>(
         &self,
-        commands: impl IntoIterator<Item = &'b Value>,
+        commands: impl IntoIterator<Item = &'b Argv>,
         path: &Path,
         role: &str,
         task: Option<&str>,
@@ -538,7 +528,8 @@ impl<'a> Engine<'a> {
                 let mut tail: Vec<_> = detail.chars().rev().take(1500).collect();
                 tail.reverse();
                 let message = format!(
-                    "check failed ({command})\n{}",
+                    "check failed ({})\n{}",
+                    json!(command),
                     tail.into_iter().collect::<String>()
                 );
                 if let Err(error) = result {
@@ -552,7 +543,7 @@ impl<'a> Engine<'a> {
                             message,
                             recommendation: format!(
                                 "Check that {} is installed and executable.",
-                                string_or_empty(&command[0])
+                                command.first().map_or("", String::as_str)
                             ),
                             reason: "The check command could not start.".into(),
                         }
@@ -567,11 +558,11 @@ impl<'a> Engine<'a> {
 
     fn dispatch(
         &self,
-        task: &Value,
+        task: &Task,
         all: &BTreeMap<String, Value>,
         role: &str,
     ) -> Result<Option<Value>> {
-        let task_id = string_or_empty(&task["id"]);
+        let task_id = task.id.as_str();
         let row = &all[task_id];
         let attempt = id();
         let path = self.workspace(role, &attempt);
@@ -598,7 +589,7 @@ impl<'a> Engine<'a> {
             .or_else(|| row["head"].as_str())
             .unwrap_or(&tip);
         let mut request = json!({"schema_version":1,"message_id":attempt,"attempt_id":attempt,"plan_revision":self.settings.revision,
-            "role":role,"run_id":self.id,"task":task,"project_goal":self.plan["goal"],"feedback":row["message"],
+            "role":role,"run_id":self.id,"task":task.to_value(),"project_goal":self.plan.goal,"feedback":row["message"],
             "integration_sha":tip,"head":start,"base":if role == "review" {row["review_base"].clone()} else {json!(tip)},
             "worktree":path});
         if role == "build" {
@@ -639,25 +630,18 @@ impl<'a> Engine<'a> {
 
     /// Run setup and the task's verify commands on a builder commit in a
     /// throwaway worktree.
-    fn verify_candidate(&self, task: &Value, sha: &str) -> Result<()> {
-        let task_id = string_or_empty(&task["id"]);
+    fn verify_candidate(&self, task: &Task, sha: &str) -> Result<()> {
+        let task_id = task.id.as_str();
         let path = self.workspace("build-verification", &id());
         let result = (|| -> Result<()> {
             self.repo.worktree(&path, sha, None)?;
             self.checks(
-                array_or_empty(&self.plan["setup"])
-                    .iter()
-                    .chain(array_or_empty(&task["setup"])),
+                self.plan.setup.iter().chain(&task.setup),
                 &path,
                 "build_verify_setup",
                 Some(task_id),
             )?;
-            self.checks(
-                array_or_empty(&task["verify"]),
-                &path,
-                "build_verify",
-                Some(task_id),
-            )?;
+            self.checks(task.verify.iter(), &path, "build_verify", Some(task_id))?;
             self.repo.snapshot(&path, sha)
         })();
         self.discard(&path);
@@ -683,7 +667,7 @@ impl<'a> Engine<'a> {
             bail!("handoff belongs to a superseded plan revision");
         }
         let key = string_or_empty(&record["attempt_id"]);
-        let task = find_task(&self.plan, task_id);
+        let task = self.plan.task(task_id)?;
         let mut output = parse(&record["result"])?;
         let mut candidate = record["candidate"].clone();
         let path = self.workspace("build-verification", &id());
@@ -699,19 +683,12 @@ impl<'a> Engine<'a> {
             )?;
             self.repo.worktree(&path, &sha, None)?;
             self.checks(
-                array_or_empty(&self.plan["setup"])
-                    .iter()
-                    .chain(array_or_empty(&task["setup"])),
+                self.plan.setup.iter().chain(&task.setup),
                 &path,
                 "build_verify_setup",
                 Some(task_id),
             )?;
-            self.checks(
-                array_or_empty(&task["verify"]),
-                &path,
-                "build_verify",
-                Some(task_id),
-            )?;
+            self.checks(task.verify.iter(), &path, "build_verify", Some(task_id))?;
             self.repo.snapshot(&path, &sha)?;
             if self.repo.current(&handoff::reference(&request))?.as_deref() != Some(&sha) {
                 bail!("handoff candidate ref changed during verification");
@@ -758,8 +735,8 @@ impl<'a> Engine<'a> {
     }
 
     fn complete(&self, request: &Value, reply: Result<AssignmentOutput>) -> Result<()> {
-        let task = &request["task"];
-        let task_id = string_or_empty(&task["id"]);
+        let task = &Task::from_value(&request["task"])?;
+        let task_id = task.id.as_str();
         let role = string_or_empty(&request["role"]);
         let key = string_or_empty(&request["attempt_id"]);
         let row = &rows(self.store, self.id)?[task_id];
@@ -840,8 +817,7 @@ impl<'a> Engine<'a> {
                         string_or_empty(&request["integration_sha"]),
                         &actual,
                     ])?;
-                    let paths =
-                        handoff::scope(self.repo, merge_base.trim(), &actual, &task["owns"])?;
+                    let paths = handoff::scope(self.repo, merge_base.trim(), &actual, &task.owns)?;
                     if let Some(path) = paths.iter().find(|path| setup_artifacts.contains(*path)) {
                         bail!("builder committed setup artifact {path:?}");
                     }
@@ -858,12 +834,7 @@ impl<'a> Engine<'a> {
                         if role == "review" && !proof["head"].is_null() && proof["head"] != head {
                             bail!("action retry no longer targets the requested review commit");
                         }
-                        self.checks(
-                            array_or_empty(&task["verify"]),
-                            path,
-                            "action_verify",
-                            Some(task_id),
-                        )?;
+                        self.checks(task.verify.iter(), path, "action_verify", Some(task_id))?;
                     }
                 }
                 Ok((state, message, output))
@@ -968,8 +939,8 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    fn integrate(&self, task: &Value, row: &Value) -> Result<()> {
-        let task_id = string_or_empty(&task["id"]);
+    fn integrate(&self, task: &Task, row: &Value) -> Result<()> {
+        let task_id = task.id.as_str();
         if holds(self.store, self.id)?.contains(task_id) {
             return Ok(());
         }
@@ -993,30 +964,26 @@ impl<'a> Engine<'a> {
             )?;
             let candidate = self.repo.sha_at("HEAD", &path)?;
             self.checks(
-                array_or_empty(&self.plan["setup"])
-                    .iter()
-                    .chain(array_or_empty(&task["setup"])),
+                self.plan.setup.iter().chain(&task.setup),
                 &path,
                 "integration_setup",
                 Some(task_id),
             )?;
             self.checks(
-                array_or_empty(&task["verify"])
-                    .iter()
-                    .chain(array_or_empty(&self.plan["integration_verify"])),
+                task.verify.iter().chain(&self.plan.integration_verify),
                 &path,
                 "integration",
                 Some(task_id),
             )?;
             // In blocking mode, catch duplicates at the task that adds them,
             // so its Builder fixes them instead of failing the final gate.
-            let policy = crate::contract::quality(&self.plan)?;
-            if policy["python_duplicates"] == "block" {
+            let policy = self.plan.quality();
+            if policy.python_duplicates == DuplicateMode::Block {
                 crate::quality::duplicate_audit(
                     self,
                     &previous,
                     &candidate,
-                    &policy["ignore_paths"],
+                    &policy.ignore_paths,
                     Some(task_id),
                     "integration_duplicates",
                     true,
@@ -1106,9 +1073,11 @@ impl<'a> Engine<'a> {
     }
 
     fn delivery(&self, commit: &str) -> Result<Value> {
-        let tasks: Vec<_> = array_or_empty(&self.plan["tasks"])
+        let tasks: Vec<_> = self
+            .plan
+            .tasks
             .iter()
-            .map(|task| string_or_empty(&task["id"]))
+            .map(|task| task.id.as_str())
             .collect();
         let quality = self.store.one("SELECT request FROM attempts WHERE run_id=? AND role='quality_review' AND state='ok' ORDER BY rowid DESC LIMIT 1",
             &[&self.id])?.map(|row| parse(&row["request"])).transpose()?.unwrap_or(Value::Null);
@@ -1137,7 +1106,7 @@ impl<'a> Engine<'a> {
         };
         let situation = self.report_retries(format!(
             "Integrated {}/{} tasks ({}). Branch af/{}, commit {commit}. Final checks passed ({}).{quality_note}{duplicate_note}",
-            tasks.len(), tasks.len(), tasks.join(", "), self.id, crate::contract::count(array_or_empty(&self.plan["final_verify"]).len(), "command"),
+            tasks.len(), tasks.len(), tasks.join(", "), self.id, crate::contract::count(self.plan.final_verify.iter().len(), "command"),
         ))?;
         Ok(
             json!({"situation":situation,"response":"Review the result and decide whether to merge."}),
@@ -1150,18 +1119,8 @@ impl<'a> Engine<'a> {
         let path = self.workspace("final", &id());
         self.repo.worktree(&path, &commit, None)?;
         let verified = (|| -> Result<()> {
-            self.checks(
-                array_or_empty(&self.plan["setup"]),
-                &path,
-                "final_setup",
-                None,
-            )?;
-            self.checks(
-                array_or_empty(&self.plan["final_verify"]),
-                &path,
-                "final",
-                None,
-            )?;
+            self.checks(self.plan.setup.iter(), &path, "final_setup", None)?;
+            self.checks(self.plan.final_verify.iter(), &path, "final", None)?;
             crate::quality::verify(self, &path, &commit)?;
             self.repo.snapshot(&path, &commit)?;
             if self.repo.current(&self.reference)?.as_deref() != Some(&commit) {
@@ -1238,7 +1197,7 @@ impl<'a> Engine<'a> {
         self.reconcile()?;
         if self.run["state"] == "done" {
             show(
-                &json!({"kind":"delivery","run_id":self.id,"title":self.plan["goal"],"detail":self.delivery(&self.tip()?)?.to_string()}),
+                &json!({"kind":"delivery","run_id":self.id,"title":self.plan.goal,"detail":self.delivery(&self.tip()?)?.to_string()}),
             )?;
             return Ok(true);
         }
@@ -1280,7 +1239,7 @@ impl<'a> Engine<'a> {
                     "SELECT 1 FROM notices WHERE run_id=? AND task_id=? AND (state IN ('open','received') OR kind='incident')",
                     &[&self.id,&task])?.is_some() { continue; }
                 let phase = if row["retry_state"] == "ready_review" {"review"} else {"build"};
-                self.request(Some(find_task(&self.plan,&task)),phase,
+                self.request(Some(self.plan.task(&task)?),phase,
                     if phase == "review" {&row["head"]} else {&Value::Null},
                     row["message"].as_str().unwrap_or("Task blocked."),None)?;
             }
@@ -1309,7 +1268,7 @@ impl<'a> Engine<'a> {
                 let held = holds(self.store, self.id)?;
                 for (task_id, row) in rows(self.store, self.id)? {
                     if row["state"] == "passed" && !held.contains(&task_id) {
-                        self.integrate(find_task(&self.plan, &task_id), &row)?;
+                        self.integrate(self.plan.task(&task_id)?, &row)?;
                     }
                 }
                 let current = rows(self.store, self.id)?;
@@ -1321,19 +1280,20 @@ impl<'a> Engine<'a> {
                     return self.final_steps();
                 }
                 for (role, state) in [("review", "ready_review"), ("build", "pending")] {
-                    for task in array_or_empty(&self.plan["tasks"]) {
+                    for task in &self.plan.tasks {
                         if active.len() >= self.settings.jobs {
                             break;
                         }
-                        let task_id = string_or_empty(&task["id"]);
+                        let task_id = task.id.as_str();
                         if current[task_id]["state"] != state
                             || held.contains(task_id)
-                            || array_or_empty(&task["depends"])
+                            || task
+                                .depends
                                 .iter()
-                                .any(|dep| current[string_or_empty(dep)]["state"] != "integrated")
+                                .any(|dep| current[dep.as_str()]["state"] != "integrated")
                             || active
                                 .values()
-                                .any(|job| overlaps(&task["owns"], &job["task"]["owns"]))
+                                .any(|job| overlaps(&task.owns, &string_list(&job["task"]["owns"])))
                         {
                             continue;
                         }
@@ -1403,7 +1363,7 @@ impl<'a> Engine<'a> {
 fn run_assignment(
     repo: &Repo,
     settings: &Settings,
-    plan: &Value,
+    plan: &Plan,
     profile: &Value,
     request: &Value,
 ) -> (Option<Value>, Result<AssignmentOutput>) {
@@ -1415,14 +1375,14 @@ fn run_assignment(
 fn prepare_and_invoke(
     repo: &Repo,
     settings: &Settings,
-    plan: &Value,
+    plan: &Plan,
     profile: &Value,
     request: &Value,
     usage: &mut Option<Value>,
 ) -> Result<AssignmentOutput> {
     let path = Path::new(string_or_empty(&request["worktree"]));
     let start = string_or_empty(&request["head"]);
-    let task = &request["task"];
+    let task = &Task::from_value(&request["task"])?;
     let timeout = settings.timeout;
     let is_build = request["role"] == "build";
     let worktree = request["builder_handoff"] == "worktree";
@@ -1430,17 +1390,14 @@ fn prepare_and_invoke(
         Some(format!(
             "af-work/{}/{}/{}",
             string_or_empty(&request["run_id"]),
-            string_or_empty(&task["id"]),
+            task.id,
             string_or_empty(&request["attempt_id"])
         ))
     } else {
         None
     };
     repo.worktree(path, start, branch.as_deref())?;
-    for command in array_or_empty(&plan["setup"])
-        .iter()
-        .chain(array_or_empty(&task["setup"]))
-    {
+    for command in plan.setup.iter().chain(&task.setup) {
         checked(
             run(&mut argv(command, path)?, None, Some(timeout))?,
             "setup failed",

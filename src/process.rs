@@ -1,5 +1,4 @@
 use anyhow::{anyhow, bail, Context, Result};
-use serde_json::Value;
 use std::{
     collections::BTreeSet,
     fs,
@@ -509,16 +508,12 @@ impl Repo {
     }
 }
 
-pub fn argv(command: &Value, cwd: &Path) -> Result<Command> {
-    let values = crate::contract::array_or_empty(command);
-    let executable = values
-        .first()
-        .and_then(Value::as_str)
+pub fn argv(command: &[String], cwd: &Path) -> Result<Command> {
+    let (executable, arguments) = command
+        .split_first()
         .ok_or_else(|| anyhow!("empty command"))?;
     let mut result = Command::new(executable);
-    result
-        .current_dir(cwd)
-        .args(values.iter().skip(1).map(crate::contract::string_or_empty));
+    result.current_dir(cwd).args(arguments);
     Ok(result)
 }
 

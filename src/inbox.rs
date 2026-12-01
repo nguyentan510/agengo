@@ -1,6 +1,7 @@
 use crate::{
     contract::{array_or_empty, string_or_empty},
     engine::rows,
+    plan::Plan,
     store::{code, line, parse, request_kind, respond_hint, show, Store, NOTICES},
 };
 use anyhow::{Context, Result};
@@ -13,20 +14,21 @@ use std::{
 };
 
 pub fn waiting_dependents<'a>(
-    plan: &'a Value,
+    plan: &'a Plan,
     tasks: &BTreeMap<String, Value>,
     task: &str,
 ) -> Vec<&'a str> {
-    let work = array_or_empty(&plan["tasks"]);
+    let work = &plan.tasks;
     let mut affected = BTreeSet::from([task]);
     loop {
         let previous = affected.len();
         for item in work {
-            if array_or_empty(&item["depends"])
+            if item
+                .depends
                 .iter()
-                .any(|dep| affected.contains(string_or_empty(dep)))
+                .any(|dep| affected.contains(dep.as_str()))
             {
-                affected.insert(string_or_empty(&item["id"]));
+                affected.insert(item.id.as_str());
             }
         }
         if previous == affected.len() {
@@ -34,7 +36,7 @@ pub fn waiting_dependents<'a>(
         }
     }
     work.iter()
-        .map(|item| string_or_empty(&item["id"]))
+        .map(|item| item.id.as_str())
         .filter(|id| {
             *id != task
                 && affected.contains(id)
@@ -63,7 +65,7 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(row: &Value, plan: &Value, tasks: &BTreeMap<String, Value>) -> Result<Self> {
+    fn new(row: &Value, plan: &Plan, tasks: &BTreeMap<String, Value>) -> Result<Self> {
         let detail = parse(&row["detail"])?;
         let checkpoint = parse(&row["checkpoint"])?;
         let task_id = row["task_id"].as_str();
@@ -197,7 +199,7 @@ pub fn view(store: &Store, run: &str, machine: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn publish(store: &Store, run: &str, plan: &Value, milestone: bool) -> Result<()> {
+pub fn publish(store: &Store, run: &str, plan: &Plan, milestone: bool) -> Result<()> {
     let requests = store.rows(
         &format!(
             "{NOTICES} AND n.state='open'

@@ -1,9 +1,10 @@
 use crate::{
     adapter::{invoke_measured, Action},
     context,
-    contract::{array_or_empty, criteria, owns, quality, string_or_empty, text},
+    contract::{array_or_empty, owns, string_or_empty, text},
     engine::{id, verify_reply, Engine},
     failure::DuplicatesFound,
+    plan::{Acceptance, DuplicateMode, Quality, Task},
     process::{git_command, run_with_limit, Repo},
 };
 use anyhow::{bail, Context, Result};
@@ -54,7 +55,7 @@ pub fn duplicate_audit(
     engine: &Engine,
     base: &str,
     head: &str,
-    ignore: &Value,
+    ignore: &[String],
     task: Option<&str>,
     role: &str,
     block: bool,
@@ -96,33 +97,41 @@ pub fn duplicate_audit(
 }
 
 pub fn verify(engine: &Engine, path: &Path, commit: &str) -> Result<()> {
-    let policy = quality(&engine.plan)?;
-    engine.checks(
-        array_or_empty(&policy["checks"]),
-        path,
-        "quality_command",
-        None,
-    )?;
+    let policy = engine.plan.quality();
+    engine.checks(&policy.checks, path, "quality_command", None)?;
     let base = string_or_empty(&engine.run["base"]);
-    let mode = string_or_empty(&policy["python_duplicates"]);
-    if mode != "off" {
+    if policy.python_duplicates != DuplicateMode::Off {
         duplicate_audit(
             engine,
             base,
             commit,
-            &policy["ignore_paths"],
+            &policy.ignore_paths,
             None,
             "quality_duplicates",
-            mode == "block",
+            policy.python_duplicates == DuplicateMode::Block,
         )?;
     }
-    let task = json!({"id":QUALITY_TASK,"goal":"Review the integrated diff for reuse and quality.",
-    "owns":engine.repo.changed(base,commit)?,"verify":[],"acceptance":[
-        {"id":"AC-REUSE","text":"Reuse shared implementations and avoid duplicating behavior across the integrated changes."},
-        {"id":"AC-INTEGRATION","text":"Inspect the combined changes for behavior regressions and gaps in acceptance checks."}
-    ]});
+    let criterion = |id: &str, text: &str| Acceptance::Item {
+        id: id.into(),
+        text: text.into(),
+    };
+    let task = Task {
+        id: QUALITY_TASK.into(),
+        goal: "Review the integrated diff for reuse and quality.".into(),
+        title: None,
+        depends: Vec::new(),
+        owns: engine.repo.changed(base, commit)?,
+        acceptance: vec![
+            criterion("AC-REUSE", "Reuse shared implementations and avoid duplicating behavior across the integrated changes."),
+            criterion("AC-INTEGRATION", "Inspect the combined changes for behavior regressions and gaps in acceptance checks."),
+        ],
+        setup: Vec::new(),
+        verify: Vec::new(),
+        dependency_context: Vec::new(),
+        related_to: Vec::new(),
+    };
     let packet = context::packet(engine.store, engine.id, &task)?;
-    if policy["review"] == true || !array_or_empty(&packet["open_findings"]).is_empty() {
+    if policy.review || !array_or_empty(&packet["open_findings"]).is_empty() {
         review(engine, commit, &policy, task, packet)?;
     }
     Ok(())
@@ -131,26 +140,29 @@ pub fn verify(engine: &Engine, path: &Path, commit: &str) -> Result<()> {
 fn review(
     engine: &Engine,
     commit: &str,
-    policy: &Value,
-    task: Value,
+    policy: &Quality,
+    task: Task,
     mut packet: Value,
 ) -> Result<()> {
     let attempt = id();
     let path = engine.workspace("quality-review", &attempt);
-    packet["decisions"] =
-        context::packet(engine.store, engine.id, &json!({"id":null,"acceptance":[]}))?["decisions"]
-            .clone();
-    packet["verified_commands"] = json!(array_or_empty(&engine.plan["final_verify"])
+    packet["decisions"] = json!(context::decisions(engine.store, engine.id, None)?);
+    packet["verified_commands"] = json!(engine
+        .plan
+        .final_verify
         .iter()
-        .chain(array_or_empty(&policy["checks"]))
+        .chain(&policy.checks)
         .collect::<Vec<_>>());
-    packet["work_packages"] = json!(array_or_empty(&engine.plan["tasks"]).iter().map(|task|
-        Ok(json!({"id":task["id"],"goal":task["goal"],"owns":task["owns"],"acceptance":criteria(task)?})))
-        .collect::<Result<Vec<Value>>>()?);
+    packet["work_packages"] = json!(engine
+        .plan
+        .tasks
+        .iter()
+        .map(|task| json!({"id":task.id,"goal":task.goal,"owns":task.owns,"acceptance":task.criteria()}))
+        .collect::<Vec<_>>());
     let request = json!({"schema_version":1,"message_id":attempt,"attempt_id":attempt,"run_id":engine.id,
         "plan_revision":engine.settings.revision,"role":"review","review_scope":"integrated",
-        "project_goal":engine.plan["goal"],"base":engine.run["base"],"head":commit,"integration_sha":commit,
-        "worktree":path,"feedback":null,"decisions":[],"task":task,"context":packet});
+        "project_goal":engine.plan.goal,"base":engine.run["base"],"head":commit,"integration_sha":commit,
+        "worktree":path,"feedback":null,"decisions":[],"task":task.to_value(),"context":packet});
     engine.attempt(&attempt, None, "quality_review", &request)?;
     let mut report = json!({});
     let mut changes = (Vec::new(), Vec::new());
@@ -247,7 +259,7 @@ fn review(
     outcome
 }
 
-fn python_tree(repo: &Repo, commit: &str, ignore: &Value) -> Result<BTreeMap<String, String>> {
+fn python_tree(repo: &Repo, commit: &str, ignore: &[String]) -> Result<BTreeMap<String, String>> {
     let output = repo.git(&["ls-tree", "-rz", commit])?;
     Ok(output
         .split('\0')
@@ -277,7 +289,7 @@ fn duplicates(
     repo: &Repo,
     base: &str,
     head: &str,
-    ignore: &Value,
+    ignore: &[String],
     timeout: u64,
 ) -> Result<Vec<Value>> {
     let before = python_tree(repo, base, ignore)?;
