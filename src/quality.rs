@@ -1,8 +1,9 @@
 use crate::{
     adapter::{invoke_measured, Action},
+    agent::{Assignment, BlockerKind, Outcome, Role, Status},
     context,
     contract::{array_or_empty, owns, string_or_empty, text},
-    engine::{id, verify_reply, Engine},
+    engine::{id, Engine},
     failure::DuplicatesFound,
     plan::{Acceptance, DuplicateMode, Quality, Task},
     process::{git_command, run_with_limit, Repo},
@@ -159,11 +160,20 @@ fn review(
         .iter()
         .map(|task| json!({"id":task.id,"goal":task.goal,"owns":task.owns,"acceptance":task.criteria()}))
         .collect::<Vec<_>>());
-    let request = json!({"schema_version":1,"message_id":attempt,"attempt_id":attempt,"run_id":engine.id,
-        "plan_revision":engine.settings.revision,"role":"review","review_scope":"integrated",
-        "project_goal":engine.plan.goal,"base":engine.run["base"],"head":commit,"integration_sha":commit,
-        "worktree":path,"feedback":null,"decisions":[],"task":task.to_value(),"context":packet});
-    engine.attempt(&attempt, None, "quality_review", &request)?;
+    let mut request = Assignment::new(
+        &attempt,
+        engine.settings.revision,
+        Role::Review,
+        engine.id,
+        &engine.plan,
+        &task,
+        commit,
+        path.clone(),
+    );
+    request.review_scope = Some("integrated".into());
+    request.base = engine.run["base"].as_str().map(str::to_owned);
+    request.context = packet;
+    engine.attempt(&attempt, None, "quality_review", &request.to_value())?;
     let mut report = json!({});
     let mut changes = (Vec::new(), Vec::new());
     let started = Instant::now();
@@ -172,7 +182,7 @@ fn review(
         engine.repo.worktree(&path, commit, None)?;
         let invocation = invoke_measured(
             engine.settings.agent.as_deref(),
-            &request,
+            &request.to_value(),
             &path,
             engine.timeout(),
             &engine.profile,
@@ -180,30 +190,37 @@ fn review(
         usage = invocation.usage;
         let result = invocation.reply?;
         report["review"] = result.clone();
-        verify_reply(&request, &result)?;
-        let status = text(&result["status"], "integrated review status")?;
-        let summary = text(&result["summary"], "integrated review summary")?;
-        if result["head"] != commit || engine.repo.clean_head(&path, &BTreeSet::new())? != commit {
+        let outcome = Outcome::parse(&result, &request)?;
+        let summary = outcome.summary.as_str();
+        if outcome.head.as_deref() != Some(commit)
+            || engine.repo.clean_head(&path, &BTreeSet::new())? != commit
+        {
             bail!("integrated review must attest the delivery commit in a clean worktree");
         }
-        if status == "blocked" {
-            if result["blocker"]["kind"] == "action" {
+        if outcome.status == Status::Blocked {
+            if let Some(blocker) = outcome
+                .blocker
+                .as_ref()
+                .filter(|blocker| blocker.kind == BlockerKind::Action)
+            {
+                let field = |value: &Option<String>, label: &str| -> Result<String> {
+                    Ok(text(&json!(value), label)?.to_owned())
+                };
                 return Err(Action {
                     message: summary.into(),
-                    recommendation: text(&result["blocker"]["recommendation"], "review action")?
-                        .into(),
-                    reason: text(&result["blocker"]["reason"], "review action reason")?.into(),
+                    recommendation: field(&blocker.recommendation, "review action")?,
+                    reason: field(&blocker.reason, "review action reason")?,
                 }
                 .into());
             }
             bail!("The whole-branch review is blocked. {summary}");
         }
-        if !matches!(status, "pass" | "changes_requested") {
+        if !matches!(outcome.status, Status::Pass | Status::ChangesRequested) {
             bail!("invalid integrated review verdict");
         }
-        let (findings, resolutions) = context::changes(&request, &result)?;
-        if status == "changes_requested" {
-            let remaining = array_or_empty(&request["context"]["open_findings"])
+        let (findings, resolutions) = context::changes(&request, &outcome)?;
+        if outcome.status == Status::ChangesRequested {
+            let remaining = array_or_empty(&request.context["open_findings"])
                 .iter()
                 .filter(|item| {
                     !resolutions.iter().any(|resolved| {

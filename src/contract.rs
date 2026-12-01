@@ -178,14 +178,6 @@ pub fn overlaps<S: AsRef<str>>(left: &[S], right: &[S]) -> bool {
     left.iter().any(|path| owns(path.as_ref(), right))
         || right.iter().any(|path| owns(path.as_ref(), left))
 }
-/// The strings of a JSON list, for lists read from stored requests.
-pub fn string_list(value: &Value) -> Vec<String> {
-    array_or_empty(value)
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect()
-}
 
 fn criteria(task: &Value) -> Result<Vec<Value>> {
     let mut ids = BTreeSet::new();

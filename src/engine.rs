@@ -2,8 +2,9 @@ use crate::failure::{DependencyMissing, DuplicatesFound, VerifyFailed};
 use crate::process::CANCEL_ASSIGNMENTS;
 use crate::{
     adapter::{invoke_measured, Action},
+    agent::{Assignment, Blocker, BlockerKind, Choice, Handoff, Outcome, Role, Status},
     context,
-    contract::{array_or_empty, overlaps, string_list, string_or_empty, text},
+    contract::{array_or_empty, overlaps, string_or_empty},
     handoff, inbox,
     integrity::Baseline,
     plan::{Argv, DuplicateMode, Plan, Task},
@@ -122,32 +123,18 @@ pub fn progress(plan: &Plan, rows: &BTreeMap<String, Value>, held: &BTreeSet<Str
     result
 }
 
-pub fn verify_reply(request: &Value, reply: &Value) -> Result<()> {
-    for (key, expected) in [
-        ("in_reply_to", &request["attempt_id"]),
-        ("attempt_id", &request["attempt_id"]),
-        ("run_id", &request["run_id"]),
-        ("plan_revision", &request["plan_revision"]),
-        ("task_id", &request["task"]["id"]),
-    ] {
-        if reply.get(key).is_some_and(|value| value != expected) {
-            bail!("agent reply belongs to a different assignment");
-        }
-    }
-    Ok(())
-}
-
 /// Decision offered when an assignment fails for a technical reason such as
 /// an agent crash, a timeout, or a reply that breaks the contract.
-fn incident_blocker(role: &str) -> Value {
-    json!({"kind":"decision",
-        "recommendation":format!("Retry the {role} attempt; add guidance with --note if needed."),
-        "alternative":"Approve a revised plan if the problem comes from the scope, the checks or the environment.",
-        "reason":"The previous attempt failed for a technical reason (agent error, timeout or a reply that breaks the contract). See status --json for details."})
+fn incident_blocker(role: Role) -> Blocker {
+    Blocker::decision(format!("Retry the {} attempt; add guidance with --note if needed.", role.as_str()))
+        .alternative("Approve a revised plan if the problem comes from the scope, the checks or the environment.")
+        .reason("The previous attempt failed for a technical reason (agent error, timeout or a reply that breaks the contract). See status --json for details.")
 }
 
-pub fn action_blocker(error: &anyhow::Error) -> Option<Value> {
-    error.downcast_ref::<Action>().map(|action| json!({"kind":"action","recommendation":action.recommendation,"reason":action.reason}))
+pub fn action_blocker(error: &anyhow::Error) -> Option<Blocker> {
+    error
+        .downcast_ref::<Action>()
+        .map(|action| Blocker::action(&action.recommendation, &action.reason))
 }
 
 pub struct Engine<'a> {
@@ -158,7 +145,7 @@ pub struct Engine<'a> {
     pub plan: Plan,
     pub profile: Value,
     pub id: &'a str,
-    mode: String,
+    mode: Handoff,
     reference: String,
     /// Hooks, configuration and refs recorded when `execute` starts.
     integrity: OnceLock<Baseline>,
@@ -181,7 +168,11 @@ impl<'a> Engine<'a> {
             plan,
             profile,
             id,
-            mode: store.handoff_mode(id)?,
+            mode: if store.handoff_mode(id)? == "commit" {
+                Handoff::Commit
+            } else {
+                Handoff::Worktree
+            },
             reference: reference(id),
             integrity: OnceLock::new(),
         })
@@ -259,18 +250,16 @@ impl<'a> Engine<'a> {
         phase: &str,
         head: &Value,
         message: &str,
-        blocker: Option<&Value>,
+        blocker: Option<&Blocker>,
     ) -> Result<Value> {
-        let blocker = blocker.unwrap_or(&Value::Null);
         let mut detail = json!({"situation":message});
-        let recommendation = blocker["recommendation"]
-            .as_str()
-            .filter(|value| !value.trim().is_empty());
-        let reason = blocker["reason"]
-            .as_str()
-            .filter(|value| !value.trim().is_empty());
-        let kind = match string_or_empty(&blocker["kind"]) {
-            "action" => {
+        fn filled(value: &Option<String>) -> Option<&str> {
+            value.as_deref().filter(|value| !value.trim().is_empty())
+        }
+        let recommendation = blocker.and_then(|blocker| filled(&blocker.recommendation));
+        let reason = blocker.and_then(|blocker| filled(&blocker.reason));
+        let kind = match blocker.map(|blocker| blocker.kind) {
+            Some(BlockerKind::Action) => {
                 detail["recommendation"] =
                     json!(recommendation.unwrap_or("Resolve the condition that blocks the run."));
                 detail["reason"] = json!(
@@ -280,15 +269,12 @@ impl<'a> Engine<'a> {
                     json!("Confirm when it is done and briefly note what changed.");
                 "action"
             }
-            "decision" => {
-                let choice = if blocker["recommended_choice"] == "B" {
-                    "B"
-                } else {
-                    "A"
+            Some(BlockerKind::Decision) => {
+                let choice = match blocker.and_then(|blocker| blocker.recommended_choice) {
+                    Some(Choice::B) => "B",
+                    _ => "A",
                 };
-                let alternative = blocker["alternative"]
-                    .as_str()
-                    .filter(|value| !value.trim().is_empty());
+                let alternative = blocker.and_then(|blocker| filled(&blocker.alternative));
                 let a = if choice == "A" {
                     recommendation
                 } else {
@@ -560,14 +546,14 @@ impl<'a> Engine<'a> {
         &self,
         task: &Task,
         all: &BTreeMap<String, Value>,
-        role: &str,
-    ) -> Result<Option<Value>> {
+        role: Role,
+    ) -> Result<Option<Assignment>> {
         let task_id = task.id.as_str();
         let row = &all[task_id];
         let attempt = id();
-        let path = self.workspace(role, &attempt);
+        let path = self.workspace(role.as_str(), &attempt);
         let tip = self.tip()?;
-        let draft = if role == "build" && self.mode == "worktree" {
+        let draft = if role == Role::Build && self.mode == Handoff::Worktree {
             let last = self.store.one(
                 &format!("{HANDOFFS} AND a.task_id=? ORDER BY a.rowid DESC LIMIT 1"),
                 &[&self.id, &task_id],
@@ -588,35 +574,47 @@ impl<'a> Engine<'a> {
             .as_deref()
             .or_else(|| row["head"].as_str())
             .unwrap_or(&tip);
-        let mut request = json!({"schema_version":1,"message_id":attempt,"attempt_id":attempt,"plan_revision":self.settings.revision,
-            "role":role,"run_id":self.id,"task":task.to_value(),"project_goal":self.plan.goal,"feedback":row["message"],
-            "integration_sha":tip,"head":start,"base":if role == "review" {row["review_base"].clone()} else {json!(tip)},
-            "worktree":path});
-        if role == "build" {
-            request["builder_handoff"] = json!(self.mode);
-            if self.mode == "worktree" {
-                request["branch"] = json!(format!("af-work/{}/{task_id}/{attempt}", self.id));
+        let mut request = Assignment::new(
+            &attempt,
+            self.settings.revision,
+            role,
+            self.id,
+            &self.plan,
+            task,
+            start,
+            path,
+        );
+        request.integration_sha = tip.clone();
+        request.feedback = row["message"].as_str().map(str::to_owned);
+        request.base = match role {
+            Role::Review => row["review_base"].as_str().map(str::to_owned),
+            Role::Build => Some(tip.clone()),
+        };
+        if role == Role::Build {
+            request.builder_handoff = Some(self.mode);
+            if self.mode == Handoff::Worktree {
+                request.branch = Some(format!("af-work/{}/{task_id}/{attempt}", self.id));
                 if !self.repo.ancestor(&tip, start)? {
-                    request["merge_parent"] = json!(tip);
+                    request.merge_parent = Some(tip.clone());
                 }
             }
         }
         let applied = self.store.atomic(|| {
             if holds(self.store,self.id)?.contains(task_id) { return Ok(None); }
-            request["relationships"] = context::relationships(self.repo,self.store,self.id,task,&self.plan,start,all)?;
-            request["decisions"] = json!(self.store.rows("SELECT id,note FROM decisions WHERE run_id=? AND (task_id IS NULL OR task_id=?) ORDER BY id",
+            request.relationships = context::relationships(self.repo,self.store,self.id,task,&self.plan,start,all)?;
+            request.decisions = json!(self.store.rows("SELECT id,note FROM decisions WHERE run_id=? AND (task_id IS NULL OR task_id=?) ORDER BY id",
                 &[&self.id,&task_id])?);
-            request["context"] = context::packet(self.store,self.id,task)?;
+            request.context = context::packet(self.store,self.id,task)?;
             let mut applied = None;
             if let Some(pending) = self.store.pending(self.id,Some(task_id))?.filter(|row| row["state"] == "received") {
-                request["human_request_id"] = pending["id"].clone();
+                request.human_request_id = pending["id"].as_i64();
                 if matches!(string_or_empty(&pending["kind"]),"decision"|"information") {
-                    applied = Some(self.acknowledge(&pending,Some(task),&format!("Applied your response to the {role} attempt of {task_id}."))?);
+                    applied = Some(self.acknowledge(&pending,Some(task),&format!("Applied your response to the {} attempt of {task_id}.",role.as_str()))?);
                 }
             }
-            self.attempt(&attempt,Some(task_id),role,&request)?;
+            self.attempt(&attempt,Some(task_id),role.as_str(),&request.to_value())?;
             self.store.0.execute("UPDATE tasks SET state=?,attempt=? WHERE run_id=? AND id=?",
-                params![if role == "build" {"building"} else {"reviewing"},attempt,self.id,task_id])?;
+                params![if role == Role::Build {"building"} else {"reviewing"},attempt,self.id,task_id])?;
             Ok(Some(applied))
         })?;
         let Some(applied) = applied else {
@@ -662,8 +660,8 @@ impl<'a> Engine<'a> {
         if holds(self.store, self.id)?.contains(task_id) {
             return Ok(());
         }
-        let request = parse(&record["request"])?;
-        if request["plan_revision"] != self.settings.revision {
+        let request = Assignment::from_value(&parse(&record["request"])?)?;
+        if request.plan_revision != self.settings.revision {
             bail!("handoff belongs to a superseded plan revision");
         }
         let key = string_or_empty(&record["attempt_id"]);
@@ -708,7 +706,8 @@ impl<'a> Engine<'a> {
             let action = action_blocker(&error);
             let waiting = action.is_some();
             let message = format!("Could not verify the handoff of {task_id}. {error}");
-            let blocker = action.unwrap_or_else(|| json!({"kind":"decision","recommendation":"Ask the Builder to fix the failing checks."}));
+            let blocker = action
+                .unwrap_or_else(|| Blocker::decision("Ask the Builder to fix the failing checks."));
             output["verification_error"] = json!(error.to_string());
             let notice = self.store.atomic(|| {
                 self.store.0.execute("UPDATE build_handoffs SET state=? WHERE attempt_id=?",params![if waiting {"waiting"} else {"failed"},key])?;
@@ -734,23 +733,22 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    fn complete(&self, request: &Value, reply: Result<AssignmentOutput>) -> Result<()> {
-        let task = &Task::from_value(&request["task"])?;
+    fn complete(&self, request: &Assignment, reply: Result<AssignmentOutput>) -> Result<()> {
+        let task = &request.task;
         let task_id = task.id.as_str();
-        let role = string_or_empty(&request["role"]);
-        let key = string_or_empty(&request["attempt_id"]);
+        let role = request.role;
+        let key = request.attempt_id.as_str();
         let row = &rows(self.store, self.id)?[task_id];
-        let worktree = PathBuf::from(string_or_empty(&request["worktree"]));
+        let worktree = &request.worktree;
         if row["attempt"] != key {
-            self.discard(&worktree);
+            self.discard(worktree);
             return Ok(());
         }
-        let mut retry = if role == "build" {
-            "pending"
-        } else {
-            "ready_review"
+        let mut retry = match role {
+            Role::Build => "pending",
+            Role::Review => "ready_review",
         };
-        let action = self.action(Some(task_id), role)?;
+        let action = self.action(Some(task_id), role.as_str())?;
         let mut head = row["head"].clone();
         let mut base = row["review_base"].clone();
         let mut findings = (Vec::new(), Vec::new());
@@ -761,40 +759,41 @@ impl<'a> Engine<'a> {
                  response: output,
                  setup_artifacts,
              }| {
-                verify_reply(request, &output)?;
-                let status = text(&output["status"], "agent status")?;
-                let message = text(&output["summary"], "agent summary")?.to_owned();
-                if status == "blocked" {
-                    blocker = Some(output["blocker"].clone());
+                let outcome = Outcome::parse(&output, request)?;
+                let status = outcome.status;
+                let message = outcome.summary.clone();
+                if status == Status::Blocked {
+                    blocker = outcome.blocker;
                     return Ok(("blocked", message, output));
                 }
-                if request["builder_handoff"] == "worktree" && matches!(status, "ready" | "done") {
+                if request.is_worktree_build() && matches!(status, Status::Ready | Status::Done) {
                     captured = Some(handoff::capture(
                         self.repo,
                         request,
-                        &output,
+                        &outcome,
                         &setup_artifacts,
                     )?);
                     return Ok(("verifying", message, output));
                 }
-                let path = Path::new(string_or_empty(&request["worktree"]));
+                let path = request.worktree.as_path();
                 let actual = self.repo.clean_head(path, &setup_artifacts)?;
-                if output["head"] != actual {
+                if outcome.head.as_deref() != Some(actual.as_str()) {
                     bail!("agent result does not match worktree HEAD");
                 }
-                let state = if role == "review" {
-                    if request["head"] != actual || !matches!(status, "pass" | "changes_requested")
+                let state = if role == Role::Review {
+                    if request.head != actual
+                        || !matches!(status, Status::Pass | Status::ChangesRequested)
                     {
                         bail!("review must target the dispatched SHA and return a review verdict");
                     }
-                    findings = context::changes(request, &output)?;
-                    if status == "pass" {
+                    findings = context::changes(request, &outcome)?;
+                    if status == Status::Pass {
                         "passed"
                     } else {
                         "pending"
                     }
                 } else {
-                    if status != "done" {
+                    if status != Status::Done {
                         bail!("builder must return done or blocked");
                     }
                     let branch = format!("af-work/{}/{task_id}/{key}", self.id);
@@ -806,17 +805,12 @@ impl<'a> Engine<'a> {
                     {
                         bail!("builder changed its assigned branch");
                     }
-                    if !self
-                        .repo
-                        .ancestor(string_or_empty(&request["head"]), &actual)?
-                    {
+                    if !self.repo.ancestor(&request.head, &actual)? {
                         bail!("builder HEAD no longer descends from its assigned starting commit");
                     }
-                    let merge_base = self.repo.git(&[
-                        "merge-base",
-                        string_or_empty(&request["integration_sha"]),
-                        &actual,
-                    ])?;
+                    let merge_base =
+                        self.repo
+                            .git(&["merge-base", &request.integration_sha, &actual])?;
                     let paths = handoff::scope(self.repo, merge_base.trim(), &actual, &task.owns)?;
                     if let Some(path) = paths.iter().find(|path| setup_artifacts.contains(*path)) {
                         bail!("builder committed setup artifact {path:?}");
@@ -829,9 +823,10 @@ impl<'a> Engine<'a> {
                     "ready_review"
                 };
                 if let Some(action) = &action {
-                    if matches!(status, "pass" | "done") {
+                    if matches!(status, Status::Pass | Status::Done) {
                         let proof = parse(&action["checkpoint"])?;
-                        if role == "review" && !proof["head"].is_null() && proof["head"] != head {
+                        if role == Role::Review && !proof["head"].is_null() && proof["head"] != head
+                        {
                             bail!("action retry no longer targets the requested review commit");
                         }
                         self.checks(task.verify.iter(), path, "action_verify", Some(task_id))?;
@@ -865,7 +860,7 @@ impl<'a> Engine<'a> {
                 .one(&format!("{HANDOFFS} AND h.attempt_id=?"), &[&self.id, &key])?
                 .context("missing handoff")?;
             // The tree is captured, so the builder's worktree is no longer needed.
-            self.discard(&worktree);
+            self.discard(worktree);
             return self.finish_handoff(&record);
         }
         let (mut state, mut message, output) = match response {
@@ -879,28 +874,28 @@ impl<'a> Engine<'a> {
                 findings = (Vec::new(), Vec::new());
                 blocker = action_blocker(&error).or_else(|| {
                     error.downcast_ref::<VerifyFailed>().map(|_| {
-                        json!({"kind":"decision","recommendation":"Ask the Builder to fix the failing checks.",
-                            "alternative":"Approve a revised plan if the verify commands are wrong."})
+                        Blocker::decision("Ask the Builder to fix the failing checks.")
+                            .alternative("Approve a revised plan if the verify commands are wrong.")
                     })
                 });
                 let mut output = json!({"error":format!("{error:#}")});
                 if let Some(blocker) = &blocker {
-                    output["blocker"] = blocker.clone();
+                    output["blocker"] = json!(blocker);
                 }
                 ("blocked", format!("{error:#}"), output)
             }
         };
         let status = output["status"].as_str().unwrap_or("error");
         let mut failures = row["review_failures"].as_i64().unwrap_or(0);
-        if role == "review" && status == "changes_requested" {
+        if role == Role::Review && status == "changes_requested" {
             failures += 1;
             if failures >= self.settings.review_limit {
                 state = "blocked";
                 retry = "pending";
                 message = format!("review limit reached: {message}");
-                blocker = Some(
-                    json!({"kind":"decision","recommendation":"Give the Builder one more attempt to address the review."}),
-                );
+                blocker = Some(Blocker::decision(
+                    "Give the Builder one more attempt to address the review.",
+                ));
             }
         }
         let notice = self.store.atomic(|| {
@@ -930,8 +925,8 @@ impl<'a> Engine<'a> {
         })?;
         // Keep a blocked builder's worktree for inspection; `clean` or the
         // delivery removes it later.
-        if role == "review" || state != "blocked" {
-            self.discard(&worktree);
+        if role == Role::Review || state != "blocked" {
+            self.discard(worktree);
         }
         if let Some(notice) = notice {
             self.notify(&notice)?;
@@ -1010,7 +1005,7 @@ impl<'a> Engine<'a> {
                         params![if blocked {"blocked"} else {"pending"},failures,message,
                             blocked.then_some(if prerequisite {"passed"} else {"pending"}),self.id,task_id])?;
                     if blocked {
-                        let blocker = blocker.unwrap_or_else(|| json!({"kind":"decision","recommendation":"Give the Builder one more attempt to fix the integration failure."}));
+                        let blocker = blocker.unwrap_or_else(|| Blocker::decision("Give the Builder one more attempt to fix the integration failure."));
                         return Ok(Some(self.request(Some(task),if prerequisite {"integration"} else {"build"},
                             if prerequisite {&row["head"]} else {&Value::Null},&message,Some(&blocker))?));
                     }
@@ -1139,15 +1134,14 @@ impl<'a> Engine<'a> {
                     self.request(None,"final",&json!(commit),&error.to_string(),Some(&blocker))
                 } else {
                     let blocker = if error.is::<DuplicatesFound>() {
-                        json!({"kind":"decision","recommended_choice":"B",
-                            "recommendation":"Approve a revised plan: add a task that merges the duplicates, add ignore_paths, or set quality.python_duplicates: warn.",
-                            "alternative":"Re-run the final checks without changing the plan.",
-                            "reason":"The Python duplicate gate blocks delivery; a re-run gives the same result."})
+                        Blocker::decision("Approve a revised plan: add a task that merges the duplicates, add ignore_paths, or set quality.python_duplicates: warn.")
+                            .recommend_b()
+                            .alternative("Re-run the final checks without changing the plan.")
+                            .reason("The Python duplicate gate blocks delivery; a re-run gives the same result.")
                     } else {
-                        json!({"kind":"decision",
-                            "recommendation":"Re-run the final checks after fixing the environment or tools.",
-                            "alternative":"Approve a revised plan, for example with a fix-up task or changed final_verify, setup or quality settings.",
-                            "reason":"Integrated tasks are kept; only the final checks failed."})
+                        Blocker::decision("Re-run the final checks after fixing the environment or tools.")
+                            .alternative("Approve a revised plan, for example with a fix-up task or changed final_verify, setup or quality settings.")
+                            .reason("Integrated tasks are kept; only the final checks failed.")
                     };
                     self.request(None,"final",&json!(commit),&format!("Final checks failed on {commit}. {error}"),Some(&blocker))
                 }
@@ -1252,7 +1246,7 @@ impl<'a> Engine<'a> {
         let (send, receive) = mpsc::channel();
         let result = thread::scope(|scope| -> Result<bool> {
             let _cancel_workers = CancelAssignments;
-            let mut active = BTreeMap::<String, Value>::new();
+            let mut active = BTreeMap::<String, Assignment>::new();
             let mut integrated = rows(self.store, self.id)?
                 .values()
                 .filter(|row| row["state"] == "integrated")
@@ -1279,7 +1273,7 @@ impl<'a> Engine<'a> {
                 if now_integrated == current.len() {
                     return self.final_steps();
                 }
-                for (role, state) in [("review", "ready_review"), ("build", "pending")] {
+                for (role, state) in [(Role::Review, "ready_review"), (Role::Build, "pending")] {
                     for task in &self.plan.tasks {
                         if active.len() >= self.settings.jobs {
                             break;
@@ -1293,7 +1287,7 @@ impl<'a> Engine<'a> {
                                 .any(|dep| current[dep.as_str()]["state"] != "integrated")
                             || active
                                 .values()
-                                .any(|job| overlaps(&task.owns, &string_list(&job["task"]["owns"])))
+                                .any(|job| overlaps(&task.owns, &job.task.owns))
                         {
                             continue;
                         }
@@ -1304,18 +1298,18 @@ impl<'a> Engine<'a> {
                                 let notice = self.store.atomic(|| {
                                     self.store.0.execute("UPDATE tasks SET state='blocked',retry_state=?,message=? WHERE run_id=? AND id=?",
                                         params![state,error.to_string(),self.id,task_id])?;
-                                    self.request(Some(task),role,if role == "review" {&current[task_id]["head"]} else {&Value::Null},
-                                        &error.to_string(),Some(&json!({"kind":"decision","recommended_choice":"B",
-                                        "recommendation":"Approve a revised plan whose dependencies match the integrated tasks.",
-                                        "alternative":format!("Retry after checking branch af/{}.",self.id),
-                                        "reason":"The task's starting commit lacks an integrated dependency."})))
+                                    self.request(Some(task),role.as_str(),if role == Role::Review {&current[task_id]["head"]} else {&Value::Null},
+                                        &error.to_string(),Some(&Blocker::decision("Approve a revised plan whose dependencies match the integrated tasks.")
+                                            .recommend_b()
+                                            .alternative(format!("Retry after checking branch af/{}.",self.id))
+                                            .reason("The task's starting commit lacks an integrated dependency.")))
                                 })?;
                                 self.notify(&notice)?;
                                 continue;
                             }
                             Err(error) => return Err(error),
                         };
-                        let key = string_or_empty(&request["attempt_id"]).to_owned();
+                        let key = request.attempt_id.clone();
                         active.insert(key.clone(), request.clone());
                         let sender = send.clone();
                         let (repo, settings, plan, profile) =
@@ -1365,7 +1359,7 @@ fn run_assignment(
     settings: &Settings,
     plan: &Plan,
     profile: &Value,
-    request: &Value,
+    request: &Assignment,
 ) -> (Option<Value>, Result<AssignmentOutput>) {
     let mut usage = None;
     let result = prepare_and_invoke(repo, settings, plan, profile, request, &mut usage);
@@ -1377,25 +1371,20 @@ fn prepare_and_invoke(
     settings: &Settings,
     plan: &Plan,
     profile: &Value,
-    request: &Value,
+    request: &Assignment,
     usage: &mut Option<Value>,
 ) -> Result<AssignmentOutput> {
-    let path = Path::new(string_or_empty(&request["worktree"]));
-    let start = string_or_empty(&request["head"]);
-    let task = &Task::from_value(&request["task"])?;
+    let path = request.worktree.as_path();
+    let start = request.head.as_str();
+    let task = &request.task;
     let timeout = settings.timeout;
-    let is_build = request["role"] == "build";
-    let worktree = request["builder_handoff"] == "worktree";
-    let branch = if is_build {
-        Some(format!(
+    let worktree = request.is_worktree_build();
+    let branch = (request.role == Role::Build).then(|| {
+        format!(
             "af-work/{}/{}/{}",
-            string_or_empty(&request["run_id"]),
-            task.id,
-            string_or_empty(&request["attempt_id"])
-        ))
-    } else {
-        None
-    };
+            request.run_id, task.id, request.attempt_id
+        )
+    });
     repo.worktree(path, start, branch.as_deref())?;
     for command in plan.setup.iter().chain(&task.setup) {
         checked(
@@ -1411,7 +1400,13 @@ fn prepare_and_invoke(
     } else {
         None
     };
-    let invocation = invoke_measured(settings.agent.as_deref(), request, path, timeout, profile);
+    let invocation = invoke_measured(
+        settings.agent.as_deref(),
+        &request.to_value(),
+        path,
+        timeout,
+        profile,
+    );
     *usage = invocation.usage;
     let output = invocation.reply?;
     if let Some(index) = index {

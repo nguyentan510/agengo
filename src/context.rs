@@ -1,5 +1,6 @@
 use crate::{
-    contract::{array_or_empty, identifier, owns, string_or_empty, text},
+    agent::{Assignment, Outcome, ResolutionStatus, Role, Status},
+    contract::{identifier, owns, string_or_empty, text},
     plan::{Plan, Task},
     process::Repo,
     store::Store,
@@ -165,40 +166,27 @@ pub fn packet(store: &Store, run: &str, task: &Task) -> Result<Value> {
     Ok(json!({"acceptance":task.criteria(),"decisions":decisions,"open_findings":open_findings}))
 }
 
-pub fn changes(request: &Value, result: &Value) -> Result<(Vec<Value>, Vec<Value>)> {
-    if request["role"] != "review"
-        || !matches!(
-            string_or_empty(&result["status"]),
-            "pass" | "changes_requested"
-        )
+pub fn changes(request: &Assignment, result: &Outcome) -> Result<(Vec<Value>, Vec<Value>)> {
+    if request.role != Role::Review
+        || !matches!(result.status, Status::Pass | Status::ChangesRequested)
     {
         return Ok((Vec::new(), Vec::new()));
     }
-    for key in ["findings", "finding_resolutions"] {
-        if result.get(key).is_some_and(|value| !value.is_array()) {
-            bail!("findings and finding_resolutions must be lists");
-        }
-    }
-    let context = &request["context"];
-    let acceptance: HashSet<_> = array_or_empty(&context["acceptance"])
-        .iter()
-        .map(|item| string_or_empty(&item["id"]))
-        .collect();
-    let open: HashSet<_> = array_or_empty(&context["open_findings"])
-        .iter()
-        .map(|item| string_or_empty(&item["id"]))
-        .collect();
+    let nonempty =
+        |value: &str, label: &str| -> Result<String> { Ok(text(&json!(value), label)?.to_owned()) };
+    let acceptance: HashSet<_> = request.context_ids("acceptance").into_iter().collect();
+    let open: HashSet<_> = request.context_ids("open_findings").into_iter().collect();
     let mut additions = Vec::new();
-    for item in array_or_empty(&result["findings"]) {
-        let id = text(&item["acceptance_id"], "finding acceptance id")?;
-        identifier(id, "finding acceptance id")?;
-        if !acceptance.contains(id) {
+    for item in result.findings() {
+        let id = nonempty(&item.acceptance_id, "finding acceptance id")?;
+        identifier(&id, "finding acceptance id")?;
+        if !acceptance.contains(id.as_str()) {
             bail!("review finding references unknown acceptance id {id}");
         }
-        let mut detail = json!({"acceptance_id":id});
-        for key in ["location", "evidence", "required_outcome"] {
-            detail[key] = json!(text(&item[key], &format!("finding {key}"))?);
-        }
+        let detail = json!({"acceptance_id":id,
+            "location":nonempty(&item.location, "finding location")?,
+            "evidence":nonempty(&item.evidence, "finding evidence")?,
+            "required_outcome":nonempty(&item.required_outcome, "finding required_outcome")?});
         if additions.contains(&detail) {
             bail!("review reported the same finding twice");
         }
@@ -207,26 +195,21 @@ pub fn changes(request: &Value, result: &Value) -> Result<(Vec<Value>, Vec<Value
     let mut seen = HashSet::new();
     let mut closed = 0;
     let mut resolutions = Vec::new();
-    for item in array_or_empty(&result["finding_resolutions"]) {
-        let id = text(&item["id"], "finding id")?;
-        identifier(id, "finding id")?;
-        if !open.contains(id) || !seen.insert(id) {
+    for item in &result.finding_resolutions {
+        let id = nonempty(&item.id, "finding id")?;
+        identifier(&id, "finding id")?;
+        if !open.contains(id.as_str()) || !seen.insert(id.clone()) {
             bail!("review resolution does not identify one open finding: {id}");
         }
-        let status = text(&item["status"], "finding resolution status")?;
-        if !matches!(status, "resolved" | "open") {
-            bail!("finding resolution status must be resolved or open");
-        }
-        closed += usize::from(status == "resolved");
-        resolutions.push(json!({"id":id,"status":status,"evidence":text(&item["evidence"],"resolution evidence")?}));
+        closed += usize::from(item.status == ResolutionStatus::Resolved);
+        resolutions.push(json!({"id":id,"status":item.status,
+            "evidence":nonempty(&item.evidence, "resolution evidence")?}));
     }
     let remaining_or_added = closed < open.len() || !additions.is_empty();
-    if result["status"] == "pass" && remaining_or_added {
+    if result.status == Status::Pass && remaining_or_added {
         bail!("review pass requires all open findings to be resolved and no new findings");
     }
-    if result["status"] == "changes_requested"
-        && result.get("findings").is_some()
-        && !remaining_or_added
+    if result.status == Status::ChangesRequested && result.findings.is_some() && !remaining_or_added
     {
         bail!("changes_requested requires new or still-open findings");
     }
@@ -235,12 +218,12 @@ pub fn changes(request: &Value, result: &Value) -> Result<(Vec<Value>, Vec<Value
 
 pub fn save(
     store: &Store,
-    request: &Value,
+    request: &Assignment,
     additions: Vec<Value>,
     resolutions: Vec<Value>,
 ) -> Result<()> {
-    let run = string_or_empty(&request["run_id"]);
-    let task = string_or_empty(&request["task"]["id"]);
+    let run = request.run_id.as_str();
+    let task = request.task.id.as_str();
     if !additions.is_empty() {
         let mut number: i64 = store.0.query_row(
             "SELECT COUNT(*) FROM review_findings WHERE run_id=? AND task_id=?",
@@ -256,16 +239,16 @@ pub fn save(
                     task,
                     format!("F-{number:02}"),
                     detail.to_string(),
-                    string_or_empty(&request["attempt_id"]),
-                    string_or_empty(&request["head"]),
-                    request["plan_revision"].as_i64()
+                    request.attempt_id,
+                    request.head,
+                    request.plan_revision
                 ],
             )?;
         }
     }
     for resolution in resolutions {
-        let evidence = json!({"attempt_id":request["attempt_id"],"reviewed_sha":request["head"],
-            "plan_revision":request["plan_revision"],"evidence":resolution["evidence"]});
+        let evidence = json!({"attempt_id":request.attempt_id,"reviewed_sha":request.head,
+            "plan_revision":request.plan_revision,"evidence":resolution["evidence"]});
         store.0.execute(
             "UPDATE review_findings SET state=?,resolution=? WHERE run_id=? AND task_id=? AND id=?",
             params![
