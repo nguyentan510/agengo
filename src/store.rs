@@ -13,9 +13,12 @@ use std::{
 pub fn lock(data: &Path, id: &str) -> Result<File> {
     let directory = data.join("locks");
     fs::create_dir_all(&directory)?;
+    // Windows locks need read or write access; append-only access is refused.
     let file = OpenOptions::new()
         .create(true)
-        .append(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
         .open(directory.join(id))?;
     fs2::FileExt::try_lock_exclusive(&file)
         .with_context(|| format!("run {id} already has an active coordinator"))?;

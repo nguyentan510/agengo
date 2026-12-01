@@ -6,7 +6,7 @@ This is the complete reference for agengo 0.3. It covers installation, the plan 
 
 ## Requirements
 
-- Linux or macOS. Windows is not supported natively, because agengo relies on process groups and POSIX APIs. Use WSL instead.
+- Linux, macOS or Windows 10/11. On Windows, Claude Code needs [Git for Windows](https://git-scm.com/downloads/win), and deep checkouts such as `node_modules` work best with `git config --global core.longpaths true` (agengo sets it for its own Git commands, not for the agents').
 - To build from source only: Rust/Cargo 1.90+ and a C compiler (for the bundled SQLite).
 - Git 2.31+ with `user.name` and `user.email` configured.
 - Under WSL, keep repositories in your Linux home directory rather than `/tmp`: WSL shuts down when it has been idle for a while and may clear `/tmp`, taking the run state in `.git/agent-flow/` with it.
@@ -14,17 +14,18 @@ This is the complete reference for agengo 0.3. It covers installation, the plan 
   - [Claude Code](https://claude.com/claude-code) on `PATH` and logged in; or
   - your own adapter passed with `--agent <executable>` (see [Adapter protocol](#adapter-protocol)).
 
-Install a prebuilt binary (Linux and macOS, x64 and arm64) with npm or the shell installer, or build from source:
+Install a prebuilt binary (Linux and macOS, x64 and arm64; Windows, x64) with npm, the shell installer or the PowerShell installer, or build from source:
 
 ```bash
 npm install -g agengo            # Node.js 14.18+; or run without installing: npx agengo --help
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/nguyentan510/agengo/releases/latest/download/agengo-installer.sh | sh
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/nguyentan510/agengo/releases/latest/download/agengo-installer.ps1 | iex"  # Windows
 cargo install agengo --locked    # from crates.io, builds from source
 cargo install --path . --locked  # from a local checkout
 agengo --help
 ```
 
-npm and the shell installer download the binary for your platform from the GitHub Release of that version and check its SHA-256 checksum.
+npm and the shell and PowerShell installers download the binary for your platform from the GitHub Release of that version and check its SHA-256 checksum.
 
 ## Quick start
 
@@ -265,7 +266,7 @@ These figures compare agents and models only as well as the runs allow: tasks di
 | Data | Location |
 |---|---|
 | State and evidence | `.git/agent-flow/state.sqlite3` (shared by all worktrees of the repository) |
-| Agent worktrees | `~/.cache/agengo/worktrees/<repo>-<id>/<run>/<step>/<attempt>`. Precedence: `$AGENGO_WORKTREES`, then `$XDG_CACHE_HOME/agengo/worktrees`. The location chosen first is recorded in `.git/agent-flow/worktree-root` |
+| Agent worktrees | `~/.cache/agengo/worktrees/<repo>-<id>/<run>/<step>/<attempt>`. Precedence: `$AGENGO_WORKTREES`, then `$XDG_CACHE_HOME/agengo/worktrees`, then on Windows `%LOCALAPPDATA%\agengo\worktrees`. The location chosen first is recorded in `.git/agent-flow/worktree-root` |
 | Result branch | `refs/heads/af/<run>` |
 | Temporary refs | `refs/heads/af-work/<run>/…`, `refs/agengo/builds/<run>/…` |
 
@@ -273,7 +274,7 @@ Worktrees live **outside `.git`**, because Claude Code refuses to write below `.
 
 ## Adapter protocol
 
-With `--agent <exe>`, agengo runs `<exe>` once per attempt, with the assigned worktree as the working directory. The request is one JSON document on **stdin**, following [specs/request.schema.json](../specs/request.schema.json). The adapter prints exactly one JSON document on **stdout**, following [specs/outcome.schema.json](../specs/outcome.schema.json) (the `plan` role follows [specs/planner-output.schema.json](../specs/planner-output.schema.json), the `specify` role [specs/specify-output.schema.json](../specs/specify-output.schema.json)). Environment variables are inherited from agengo, except API keys in `--auth subscription` mode (see [Authentication](#authentication)).
+With `--agent <exe>`, agengo runs `<exe>` once per attempt, with the assigned worktree as the working directory. The request is one JSON document on **stdin**, following [specs/request.schema.json](../specs/request.schema.json). The adapter prints exactly one JSON document on **stdout**, following [specs/outcome.schema.json](../specs/outcome.schema.json) (the `plan` role follows [specs/planner-output.schema.json](../specs/planner-output.schema.json), the `specify` role [specs/specify-output.schema.json](../specs/specify-output.schema.json)). Environment variables are inherited from agengo, except API keys in `--auth subscription` mode (see [Authentication](#authentication)). On Windows the adapter must be an `.exe`, `.cmd` or `.bat` file; to use a script, wrap it in a `.cmd` (for example `@python "%~dp0adapter.py" %*`). A bare name is looked up on `PATH` with `PATHEXT`, as are the commands in `verify` and `setup`, so `["npm", "test"]` runs `npm.cmd`.
 
 A `specify` request carries `idea`, `spec` (the current sections, `null` in round 1), `answers` (`id`, `question`, `answer`), `round` and `finalize`; it runs in the repository root.
 
@@ -373,4 +374,4 @@ cargo test --locked                                       # unit tests + system 
 AGENGO_CLAUDE_E2E=1 cargo test --locked --test system     # plus one real Claude Code run (uses API credits)
 ```
 
-`tests/support/mod.rs` builds temporary Git repositories and a simulated adapter; scenarios are selected with `AGENGO_SYSTEM_TEST_SCENARIO`. See [CHANGELOG.md](../CHANGELOG.md) for release history.
+`tests/support/mod.rs` builds temporary Git repositories and a simulated adapter; scenarios are selected with `AGENGO_SYSTEM_TEST_SCENARIO`. System tests run in parallel, one thread per CPU; set `AGENGO_TEST_THREADS=1` to run them one at a time. See [CHANGELOG.md](../CHANGELOG.md) for release history.

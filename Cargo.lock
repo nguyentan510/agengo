@@ -20,6 +20,7 @@ dependencies = [
  "tree-sitter",
  "tree-sitter-python",
  "uuid",
+ "windows-sys",
 ]
 
 [[package]]
