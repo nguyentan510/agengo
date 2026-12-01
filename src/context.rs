@@ -47,7 +47,12 @@ pub fn relationships(
             || proof.is_none()
             || !repo.ancestor(proof.unwrap(), start)?
         {
-            bail!("{id} starting commit {start} does not contain integrated dependency {dep}");
+            return Err(crate::failure::DependencyMissing {
+                task: id.into(),
+                start: start.into(),
+                dependency: dep.into(),
+            }
+            .into());
         }
         let mut detail = edge(task, dep);
         detail["task_id"] = json!(dep);

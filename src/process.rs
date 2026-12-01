@@ -202,7 +202,59 @@ pub fn checked(output: Output, label: &str) -> Result<String> {
 pub struct Repo {
     pub root: PathBuf,
     pub data: PathBuf,
+    /// Directory holding this repository's agent worktrees. It lives outside
+    /// `.git` because coding agents refuse to write below `.git/`.
+    pub worktrees: PathBuf,
 }
+
+/// Environment variable that overrides the base directory for worktrees.
+pub const WORKTREES_ENV: &str = "AGENGO_WORKTREES";
+
+fn worktree_base() -> Result<PathBuf> {
+    if let Some(base) = std::env::var_os(WORKTREES_ENV).filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(base));
+    }
+    if let Some(cache) = std::env::var_os("XDG_CACHE_HOME").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(cache).join("agengo").join("worktrees"));
+    }
+    let home = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow!("set HOME, XDG_CACHE_HOME or {WORKTREES_ENV}"))?;
+    Ok(PathBuf::from(home)
+        .join(".cache")
+        .join("agengo")
+        .join("worktrees"))
+}
+
+/// Read the recorded worktree root, or choose and record a new one.
+fn worktree_root(data: &Path, root: &Path) -> Result<PathBuf> {
+    let record = data.join("worktree-root");
+    if let Ok(saved) = fs::read_to_string(&record) {
+        let saved = saved.trim_end_matches('\n');
+        if !saved.is_empty() {
+            return Ok(PathBuf::from(saved));
+        }
+    }
+    let name: String = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("repo")
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .take(40)
+        .collect();
+    let unique = uuid::Uuid::new_v4().simple().to_string();
+    let chosen = worktree_base()?.join(format!("{name}-{}", &unique[..8]));
+    let chosen = if chosen.is_absolute() {
+        chosen
+    } else {
+        std::env::current_dir()?.join(chosen)
+    };
+    fs::create_dir_all(data)?;
+    fs::write(&record, format!("{}\n", chosen.display()))?;
+    Ok(chosen)
+}
+
 impl Repo {
     pub fn open(cwd: &Path) -> Result<Self> {
         let query = |args: &[&str]| {
@@ -213,10 +265,21 @@ impl Repo {
         };
         let root = PathBuf::from(query(&["rev-parse", "--show-toplevel"])?.trim_end_matches('\n'));
         let common = query(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        let data = Path::new(common.trim_end_matches('\n')).join("agent-flow");
+        let worktrees = worktree_root(&data, &root)?;
         Ok(Self {
             root,
-            data: Path::new(common.trim_end_matches('\n')).join("agent-flow"),
+            data,
+            worktrees,
         })
+    }
+    /// Worktree directories a run may own: the current location and the
+    /// location used before 0.3.0.
+    pub fn run_worktree_roots(&self, run: &str) -> [PathBuf; 2] {
+        [
+            self.worktrees.join(run),
+            self.data.join("worktrees").join(run),
+        ]
     }
     pub fn raw(&self, args: &[&str], cwd: &Path) -> Result<Output> {
         run(Command::new("git").current_dir(cwd).args(args), None, None)
@@ -276,6 +339,52 @@ impl Repo {
         args.extend([path, sha]);
         self.git(&args)?;
         Ok(())
+    }
+    /// Remove a worktree created by agengo. Missing worktrees are ignored.
+    pub fn remove_worktree(&self, path: &Path) -> Result<()> {
+        if path.exists() {
+            let path = path
+                .to_str()
+                .ok_or_else(|| anyhow!("invalid worktree path"))?;
+            self.git(&["worktree", "remove", "--force", "--force", path])?;
+        }
+        Ok(())
+    }
+    /// Remove every registered worktree below `root`, then the directory itself.
+    pub fn remove_worktrees_under(&self, root: &Path) -> Result<usize> {
+        let mut removed = 0;
+        for field in self
+            .git(&["worktree", "list", "--porcelain", "-z"])?
+            .split('\0')
+        {
+            if let Some(path) = field.strip_prefix("worktree ") {
+                let path = Path::new(path);
+                if path.starts_with(root) {
+                    self.remove_worktree(path)?;
+                    removed += 1;
+                }
+            }
+        }
+        if root.exists() {
+            fs::remove_dir_all(root)?;
+        }
+        self.git(&["worktree", "prune"])?;
+        Ok(removed)
+    }
+    /// Delete every ref below the given prefixes. Returns the deleted names.
+    pub fn delete_refs(&self, prefixes: &[&str]) -> Result<Vec<String>> {
+        let mut args = vec!["for-each-ref", "--format=%(refname)"];
+        args.extend(prefixes);
+        let names: Vec<String> = self
+            .git(&args)?
+            .lines()
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
+            .collect();
+        for name in &names {
+            self.git(&["update-ref", "-d", name])?;
+        }
+        Ok(names)
     }
     pub fn checked_out(&self, reference: &str) -> Result<bool> {
         Ok(self

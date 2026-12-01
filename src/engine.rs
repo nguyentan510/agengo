@@ -167,8 +167,7 @@ impl<'a> Engine<'a> {
     }
     pub fn workspace(&self, phase: &str, key: &str) -> PathBuf {
         self.repo
-            .data
-            .join("worktrees")
+            .worktrees
             .join(self.id)
             .join(phase)
             .join(key)

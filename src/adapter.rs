@@ -57,10 +57,13 @@ pub fn invoke(
     if agent.is_none() {
         let role = string_or_empty(&request["role"]);
         let config = &profile["roles"][role];
-        let tools = match role {
-            "plan" => "Read,Grep,Glob",
-            "build" => "Read,Grep,Glob,Edit,Write,Bash",
-            "review" => "Read,Grep,Glob,Bash",
+        // Print mode has nobody to approve prompts, so any tool that would ask
+        // is refused. Pre-approve what each role's instructions require:
+        // the builder edits files and runs tests, the reviewer runs checks.
+        let (tools, mode, allowed) = match role {
+            "plan" => ("Read,Grep,Glob", "default", None),
+            "build" => ("Read,Grep,Glob,Edit,Write,Bash", "acceptEdits", Some("Bash")),
+            "review" => ("Read,Grep,Glob,Bash", "default", Some("Bash")),
             _ => bail!("unknown role: {role}"),
         };
         command.args([
@@ -72,9 +75,12 @@ pub fn invoke(
             "--tools",
             tools,
             "--permission-mode",
-            "default",
+            mode,
             "--strict-mcp-config",
         ]);
+        if let Some(allowed) = allowed {
+            command.args(["--allowedTools", allowed]);
+        }
         let mut prompt = string_or_empty(&config["instructions"]).to_owned();
         if role == "build" {
             prompt.push('\n');

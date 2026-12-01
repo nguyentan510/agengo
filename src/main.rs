@@ -3,6 +3,7 @@ mod context;
 mod contract;
 mod control;
 mod engine;
+mod failure;
 mod handoff;
 mod inbox;
 mod metrics;
