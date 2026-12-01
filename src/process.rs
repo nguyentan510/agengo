@@ -608,7 +608,9 @@ impl Repo {
     /// Remove every registered worktree below `root`, then the directory itself.
     pub fn remove_worktrees_under(&self, root: &Path) -> Result<usize> {
         let mut removed = 0;
-        // Git may report resolved paths (for example /private/var on macOS).
+        // Git may report another spelling of the same directory: resolved
+        // symlinks (/private/var on macOS), or on Windows the long form of an
+        // 8.3 short name (C:\Users\RUNNER~1). Canonical paths agree on both.
         let resolved = fs::canonicalize(root).ok();
         for field in self
             .git(&["worktree", "list", "--porcelain", "-z"])?
@@ -617,7 +619,10 @@ impl Repo {
             if let Some(path) = field.strip_prefix("worktree ") {
                 let path = Path::new(path);
                 if path.starts_with(root)
-                    || resolved.as_ref().is_some_and(|real| path.starts_with(real))
+                    || resolved.as_ref().is_some_and(|real| {
+                        path.starts_with(real)
+                            || fs::canonicalize(path).is_ok_and(|own| own.starts_with(real))
+                    })
                 {
                     self.remove_worktree(path)?;
                     removed += 1;
