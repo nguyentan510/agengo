@@ -31,6 +31,8 @@ pub const DEFAULT_DEPTH: &str = "standard";
 /// Options per question: the most a chat app's choice prompt shows (Claude
 /// Code's AskUserQuestion takes 2 to 4, plus its own free-text option).
 pub const MAX_OPTIONS: usize = 4;
+/// The question recorded for a decision made after the interview.
+const DECISION: &str = "Decision made after the interview";
 
 /// Question categories, most important first. There is deliberately no
 /// technology category: the agent decides those and records assumptions.
@@ -120,6 +122,9 @@ pub struct Command {
     pub output: Option<PathBuf>,
     pub force: bool,
     pub answers: Vec<String>,
+    /// Decisions made after the interview, such as answers to the planner's
+    /// questions; each revises the spec like an answer.
+    pub decisions: Vec<String>,
     pub proceed: bool,
     pub approve: bool,
     /// One of `DEPTHS`; `None` keeps the spec's depth (standard when new).
@@ -173,7 +178,8 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
         report(&spec, &path, command.json)?;
         return Ok(0);
     }
-    let answers = apply_answers(&mut spec, &command.answers, command.proceed)?;
+    let mut answers = apply_answers(&mut spec, &command.answers, command.proceed)?;
+    answers.extend(apply_decisions(&mut spec, &command.decisions)?);
     if fresh || !answers.is_empty() {
         let round = spec["rounds"].as_u64().unwrap_or(0) + 1;
         let (max_questions, max_rounds) = limits(&spec);
@@ -545,6 +551,30 @@ fn apply_answers(spec: &mut Value, answers: &[String], proceed: bool) -> Result<
         );
     }
     spec["questions"] = json!(open);
+    spec["clarifications"]
+        .as_array_mut()
+        .context("clarifications must be a list")?
+        .extend(records.iter().cloned());
+    Ok(records)
+}
+
+/// Records each decision as a clarification under a fresh question ID, so
+/// the spec keeps every decision the user made, whoever asked for it.
+fn apply_decisions(spec: &mut Value, decisions: &[String]) -> Result<Vec<Value>> {
+    // A decision belongs to the round that applies it.
+    let round = spec["rounds"].as_u64().unwrap_or(0) + 1;
+    let mut issued = counter(spec, "questions_issued")?;
+    let mut records = Vec::new();
+    for decision in decisions {
+        let decision = json!(decision.trim());
+        let decision = text(&decision, "decision")?;
+        issued += 1;
+        records.push(json!({
+            "round": round, "id": format!("Q-{issued}"), "question": DECISION,
+            "answer": decision, "source": "free",
+        }));
+    }
+    spec["questions_issued"] = json!(issued);
     spec["clarifications"]
         .as_array_mut()
         .context("clarifications must be a list")?

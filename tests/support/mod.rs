@@ -57,6 +57,16 @@ impl RepoFixture {
         output_text(output, expected, args)
     }
 
+    /// Run the CLI with the fixture adapter and return its raw output.
+    pub fn cli_output(&self, args: &[&str]) -> Result<Output> {
+        Ok(command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
+            .args(args)
+            .env(FIXTURE_FLAG, "1")
+            .env(FIXTURE_SCENARIO, self.scenario)
+            .env("AGENGO_WORKTREES", self.worktrees())
+            .output()?)
+    }
+
     /// Run the CLI with the real agent (no fixture adapter variables).
     pub fn cli_without_fixture(&self, expected: i32, args: &[&str]) -> Result<String> {
         let output = command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
@@ -205,7 +215,10 @@ fn question(category: &str, impact: &str, text: &str) -> Value {
 /// The `specify` role over three rounds: a first draft with too many and some
 /// invalid questions, a revision that asks two more, and a final round that
 /// still proposes a question agengo must ignore.
-fn specify(request: &Value) -> Result<Value> {
+fn specify(request: &Value, scenario: &str) -> Result<Value> {
+    if scenario == "spec-question" {
+        return specify_decision(request);
+    }
     let round = request["round"].as_u64().context("missing round")?;
     let answers = request["answers"].as_array().context("missing answers")?;
     let finalize = request["finalize"].as_bool().context("missing finalize")?;
@@ -297,6 +310,36 @@ fn specify(request: &Value) -> Result<Value> {
     Ok(body)
 }
 
+/// The `specify` role applying a decision made after the interview: it keeps
+/// the approved spec and puts printed receipts out of scope.
+fn specify_decision(request: &Value) -> Result<Value> {
+    let answers: Vec<_> = request["answers"]
+        .as_array()
+        .context("missing answers")?
+        .iter()
+        .map(|item| {
+            format!(
+                "{}|{}|{}",
+                item["id"].as_str().unwrap_or(""),
+                item["question"].as_str().unwrap_or(""),
+                item["answer"].as_str().unwrap_or("")
+            )
+        })
+        .collect();
+    ensure!(
+        answers == ["Q-1|Decision made after the interview|Receipts are not printed"],
+        "unexpected decisions: {answers:?}"
+    );
+    ensure!(request["round"] == 2, "a decision opens the next round");
+    let mut body = request["spec"].clone();
+    body["out_of_scope"]
+        .as_array_mut()
+        .context("out_of_scope")?
+        .push(json!("Printed receipts"));
+    body["candidate_questions"] = json!([]);
+    Ok(body)
+}
+
 /// The `plan` role for a spec: one task whose acceptance criteria refer to
 /// the P1 requirements, leaving FR-2 unchecked in the `spec-gap` scenario.
 fn plan_draft(request: &Value, scenario: &str) -> Result<Value> {
@@ -316,6 +359,15 @@ fn plan_draft(request: &Value, scenario: &str) -> Result<Value> {
             .is_some_and(|goal| goal.contains("US-1")),
         "the goal names the stories"
     );
+    // In `spec-question` the planner asks until the spec settles receipts.
+    let settled = request["spec"]["out_of_scope"]
+        .as_array()
+        .is_some_and(|items| items.contains(&json!("Printed receipts")));
+    let questions = if scenario == "spec-question" && !settled {
+        json!(["Must every sale print a receipt?"])
+    } else {
+        json!([])
+    };
     let mut acceptance =
         vec![json!({"id":"AC-1","text":"Sales are recorded","refs":["FR-1","SC-1"]})];
     if scenario != "spec-gap" {
@@ -324,7 +376,7 @@ fn plan_draft(request: &Value, scenario: &str) -> Result<Value> {
     acceptance.push(json!({"id":"AC-3","text":"File is present","refs":[]}));
     Ok(json!({
         "goal":"Shop sales", "setup":[], "integration_verify":[], "final_verify":[["true"]],
-        "questions":[],
+        "questions":questions,
         "tasks":[{"id":"a", "title":"Sales", "goal":"Create out/a.txt", "depends":[],
             "owns":["out/a.txt"], "acceptance":acceptance, "setup":[],
             "verify":[["test","-s","out/a.txt"]], "dependency_context":[], "related_to":[]}],
@@ -347,7 +399,7 @@ pub fn adapter() -> Result<()> {
         return Ok(());
     }
     let response = match request["role"].as_str() {
-        Some("specify") => specify(&request)?,
+        Some("specify") => specify(&request, &scenario)?,
         Some("build") if scenario == "decide-first" && !answered(&request) => json!({
             "status":"blocked", "head":head, "summary":"Two valid approaches",
             "blocker":{"kind":"decision","recommendation":"Keep the plan","reason":"Smaller change",

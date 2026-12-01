@@ -66,6 +66,23 @@ lists each open question with `id`, `question`, `why`, `options` (`key`,
    agengo rejects a plan that leaves a requirement of those stories
    unchecked (rule C2). Plan later stories the same way with
    `--stories P2` (or story IDs such as `US-4`) once P1 is delivered.
+5. **If the planner still has questions** (exit code `2`; agengo lists them
+   on stderr and in the draft's `questions`), put each one to the user with
+   `AskUserQuestion`, rewritten in plain words a non-programmer can answer:
+   say what it decides for them, name no tools or code, and offer 2 to 4
+   concrete answers, the safest first with " (Recommended)" (the tool adds
+   its own free-text option). Then record every answer in the spec as one
+   self-contained sentence, approve the revised spec with the user as in
+   step 3, and draft the plan again:
+   ```sh
+   agengo spec spec.yaml --decision "<the question's subject and the user's answer>"
+   agengo spec spec.yaml --approve
+   agengo plan --spec spec.yaml --format yaml > plan.yaml
+   ```
+   Never answer a planner question yourself. A question about a technical
+   or checking matter that changes nothing the user gets is not theirs to
+   answer either: pass your decision with `--context "<decision>"` on the
+   `plan` command instead, and tell the user what you decided.
 
 Never answer the spec's questions or approve the spec on the user's behalf.
 
