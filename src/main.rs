@@ -62,9 +62,13 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Summarize recorded attempt durations and repeated assignments.
+    /// Summarize recorded attempt durations, repeated assignments and reliability.
+    #[command(group(ArgGroup::new("target").required(true).args(["run_id", "all"])))]
     Metrics {
-        run_id: String,
+        run_id: Option<String>,
+        /// Report every run in the state database with a combined row.
+        #[arg(long)]
+        all: bool,
         #[arg(long)]
         json: bool,
     },
@@ -488,10 +492,23 @@ fn execution(cli: Cli) -> Result<i32> {
     if let Command::Run(args) = cli.command {
         return Ok(if start(&repo, args)? { 0 } else { 2 });
     }
+    if let Command::Metrics {
+        run_id: None, json, ..
+    } = cli.command
+    {
+        let store = Store::open(&repo.data)?;
+        let transaction = store.0.unchecked_transaction()?;
+        metrics::show_all(&store, json)?;
+        transaction.commit()?;
+        return Ok(0);
+    }
     let id = match &cli.command {
         Command::Status { run_id, .. }
         | Command::Inbox { run_id, .. }
-        | Command::Metrics { run_id, .. }
+        | Command::Metrics {
+            run_id: Some(run_id),
+            ..
+        }
         | Command::Resume { run_id, .. }
         | Command::Pause { run_id, .. }
         | Command::Resolve { run_id, .. }

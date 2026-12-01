@@ -4,7 +4,7 @@ Bản dịch tiếng Việt của [docs/guide.md](../guide.md). Bản tiếng An
 
 > **Lưu ý:** mọi output của CLI (nhãn, thông báo, lỗi) đều bằng tiếng Anh. Xem nghĩa các thuật ngữ trong [bảng thuật ngữ](../glossary.md), có cột tiếng Việt.
 
-**Mục lục:** [Yêu cầu](#yêu-cầu) · [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Làm rõ ý tưởng](#làm-rõ-ý-tưởng) · [Định dạng kế hoạch](#định-dạng-kế-hoạch) · [Lệnh](#lệnh) · [Quy trình và trạng thái](#quy-trình-và-trạng-thái) · [Trả lời yêu cầu](#trả-lời-yêu-cầu) · [Cổng chất lượng](#cổng-chất-lượng) · [Lưu trữ và dọn dẹp](#lưu-trữ-và-dọn-dẹp) · [Giao thức adapter](#giao-thức-adapter) · [Bảo mật](#giới-hạn-bảo-mật) · [Kiểm thử](#kiểm-thử)
+**Mục lục:** [Yêu cầu](#yêu-cầu) · [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Làm rõ ý tưởng](#làm-rõ-ý-tưởng) · [Định dạng kế hoạch](#định-dạng-kế-hoạch) · [Lệnh](#lệnh) · [Quy trình và trạng thái](#quy-trình-và-trạng-thái) · [Trả lời yêu cầu](#trả-lời-yêu-cầu) · [Cổng chất lượng](#cổng-chất-lượng) · [Số liệu](#số-liệu) · [Lưu trữ và dọn dẹp](#lưu-trữ-và-dọn-dẹp) · [Giao thức adapter](#giao-thức-adapter) · [Bảo mật](#giới-hạn-bảo-mật) · [Kiểm thử](#kiểm-thử)
 
 ## Yêu cầu
 
@@ -111,7 +111,8 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 | `respond ID Y-xx ...` | Trả lời yêu cầu (xem dưới) |
 | `resolve ID T --note N` | Ghi hướng xử lý và mở lại việc đang bị chặn |
 | `amend ID PLAN --note N` | Duyệt bản kế hoạch mới (chỉ được đổi các việc chưa bắt đầu hoặc đang bị chặn) |
-| `metrics ID [--json]` | Thời gian, token và chi phí theo vai trò, theo đầu việc và tổng; số lượt làm lại |
+| `metrics ID [--json]` | Thời gian, token và chi phí theo vai trò, theo đầu việc và tổng; số lượt làm lại; số liệu độ tin cậy (xem [Số liệu](#số-liệu)) |
+| `metrics --all [--json]` | Mỗi run trong cơ sở dữ liệu trạng thái một dòng, thêm một dòng tổng hợp và các dòng theo model (xem [Số liệu](#số-liệu)) |
 | `clean ID` | Xoá worktree của run. Với run đã bàn giao thì xoá cả các ref tạm |
 | `init [--no-agents-md]` | Cài skill agengo cho Claude Code (`.claude/skills/agengo/`) và Codex (`.agents/skills/agengo/`), thêm một mục vào `AGENTS.md`, để agent trong repo biết khi nào giao việc cho agengo |
 | `roles [--file F]` | Kiểm tra bộ vai trò và prompt tuỳ chỉnh |
@@ -166,6 +167,66 @@ quality:
 - `block`: kiểm tra ở **mỗi lần tích hợp**, nên việc nào tạo ra trùng lặp thì Builder của việc đó phải sửa. Ở bước kiểm tra cuối, phát hiện trùng lặp sẽ chặn bàn giao.
 - Giá trị `true`/`false` từ kế hoạch 0.2.x vẫn được nhận, tương đương `block`/`off`.
 
+## Số liệu
+
+`agengo metrics ID` báo cáo một run; `agengo metrics --all` báo cáo mọi run trong cơ sở dữ liệu trạng thái. Cả hai chỉ đọc cơ sở dữ liệu trạng thái, không gọi agent nào. Thêm `--json` để lấy toàn bộ tài liệu JSON. Output dạng chữ in cùng các số liệu đó; với `metrics ID`, khối `[RELIABILITY]` nằm sau các dòng usage. Tỉ lệ nào bị lược khỏi JSON thì được in là `n/a`.
+
+`metrics ID --json` có các khoá `run_id`, `roles` (thời gian, số lượt và usage theo vai trò), `tasks` (số lượt build và review cùng usage theo đầu việc), `usage_total`, `additional_task_attempts` (số lượt build và review vượt quá lượt đầu tiên, theo từng đầu việc và vai trò) và `reliability`.
+
+### Object `reliability`
+
+Ở đây chỉ tính các lượt build và review của đầu việc: lượt có vai trò `build` hoặc `review` và gắn với một đầu việc. Lượt đầu tiên của một đầu việc là lượt được ghi sớm nhất. Một lượt review **có kết luận** khi agengo ghi nó là `pass` hoặc `changes_requested`. Lượt review không có kết luận (còn `active`, hoặc kết thúc ở `blocked`, `error`, `interrupted`, `superseded`) không được tính, nên một lượt review bị ngắt hay bị lỗi không bị coi là trượt lượt review đầu, cũng không tính là một vòng review. Lượt review có mọi finding chặn đều bị bước kiểm chứng finding bác bỏ được ghi là `pass`.
+
+| Khoá | Ý nghĩa |
+|---|---|
+| `tasks_reviewed` | Số đầu việc có ít nhất một lượt review có kết luận |
+| `first_review_pass` | Số đầu việc có kết luận review đầu tiên là `pass` |
+| `first_review_pass_rate` | `first_review_pass / tasks_reviewed`, từ 0 đến 1. **Bị lược** khi `tasks_reviewed` bằng 0 |
+| `review_rounds` | `{"mean", "max"}`: số lượt review có kết luận của mỗi đầu việc đã review, lấy trung bình trên `tasks_reviewed`, và số lớn nhất. **Bị lược** khi `tasks_reviewed` bằng 0 |
+| `build_attempts` | Số lượt build của mọi đầu việc, ở bất kỳ trạng thái nào, kể cả lượt đang chạy |
+| `integrated_tasks` | Số đầu việc đã gộp vào `af/<run-id>` |
+| `build_attempts_per_integrated_task` | `build_attempts / integrated_tasks`. **Bị lược** khi `integrated_tasks` bằng 0 |
+| `gate_failures` | Tổng, trên các đầu việc, số lần tích hợp thất bại được tính vào `--gate-limit`. Lần thất bại cần một `action` (thiếu điều kiện tiên quyết) không được tính |
+| `review_failures` | Tổng, trên các đầu việc, số lượt review `changes_requested` được tính vào `--review-limit` |
+| `findings.total` | Số finding review đã ghi trong run |
+| `findings.by_state` | Số finding theo trạng thái: `open`, `advisory`, `resolved`, `superseded`. Trạng thái không có finding nào thì không xuất hiện |
+| `findings.by_severity` | Số finding theo mức độ: `critical`, `high`, `medium`, `low`. Finding được lưu không có mức độ tính là `high`, giống mặc định agengo dùng để quyết định finding có chặn hay không. Mức độ không có finding nào thì không xuất hiện |
+| `by_model` | Mỗi model đã báo [usage](#số-liệu-token-và-chi-phí-tuỳ-chọn) một mục, sắp theo model; xem bên dưới |
+
+`gate_failures` và `review_failures` là các bộ đếm theo đầu việc mà các giới hạn sử dụng. agengo đặt lại bộ đếm của một đầu việc về 0 khi mở lại đầu việc đó qua `resolve`, `respond` (lựa chọn A) hoặc `amend`, nên chúng đếm số lần thất bại kể từ lần mở lại gần nhất, không phải trong toàn bộ lịch sử của đầu việc.
+
+Mỗi mục của `by_model`:
+
+| Khoá | Ý nghĩa |
+|---|---|
+| `model` | `model` mà lượt chạy báo trong usage; là `null` khi usage không có model |
+| `attempts` | Số lượt thuộc mọi vai trò trong run đã báo usage với model này |
+| `cost_usd` | Tổng `cost_usd` của các lượt đó. **Bị lược** khi không lượt nào báo chi phí |
+| `tasks_first_built` | Số đầu việc có lượt build đầu tiên báo model này |
+| `tasks_reviewed` | Trong các đầu việc đó, số đầu việc có ít nhất một lượt review đã kết thúc |
+| `first_review_pass` | Trong các đầu việc đó, số đầu việc có lượt review đã kết thúc đầu tiên là `pass` |
+| `first_review_pass_rate` | `first_review_pass / tasks_reviewed`. **Bị lược** khi `tasks_reviewed` bằng 0 |
+
+`tasks_first_built`, `tasks_reviewed`, `first_review_pass` và tỉ lệ chỉ ghi công mỗi đầu việc cho model của lượt build đầu tiên, kể cả khi lượt build sau dùng model khác. Đầu việc có lượt build đầu tiên không báo model (hoặc không báo usage) được ghi cho mục `"model": null` nếu có, nếu không thì không ghi cho model nào. `attempts` và `cost_usd` đếm mọi lượt của model, kể cả lượt làm lại.
+
+### `metrics --all`
+
+`metrics --all --json` trả về `{"runs": [...], "combined": {...}, "by_model": [...]}`. Các run được liệt kê theo thứ tự tạo.
+
+| Khoá | Ý nghĩa |
+|---|---|
+| `runs[].run_id` · `runs[].state` | ID và trạng thái của run |
+| `runs[].tasks` | Số đầu việc trong phiên bản kế hoạch hiện tại của run |
+| `runs[].agent_attempts` | Số lượt build và review của đầu việc (tổng `agent_attempts` trong các dòng `tasks` của run) |
+| `runs[].tasks_reviewed` · `first_review_pass` · `first_review_pass_rate` · `gate_failures` | Như trong object `reliability` của run, kể cả khi tỉ lệ bị lược |
+| `runs[].cost_usd` | Tổng chi phí đã báo của run (`usage_total.cost_usd`). **Bị lược** khi không lượt nào báo chi phí |
+| `combined.runs` | Số run |
+| `combined.tasks` · `agent_attempts` · `tasks_reviewed` · `first_review_pass` · `gate_failures` · `cost_usd` | Tổng của các dòng run. `cost_usd` **bị lược** khi không run nào có chi phí |
+| `combined.first_review_pass_rate` | `combined.first_review_pass / combined.tasks_reviewed`, không phải trung bình tỉ lệ của các run. **Bị lược** khi `combined.tasks_reviewed` bằng 0 |
+| `by_model[]` | Các mục `by_model` của các run, gộp theo model: `model`, `runs` (số run mà model đã báo usage), và tổng của `attempts`, `cost_usd` (**bị lược** khi không run nào báo chi phí cho model), `tasks_first_built`, `tasks_reviewed` và `first_review_pass`. `first_review_pass_rate` được tính từ các tổng và **bị lược** khi `tasks_reviewed` bằng 0 |
+
+Các số liệu này chỉ so sánh được agent và model trong chừng mực các run cho phép: đầu việc khác nhau về kích thước và độ khó, nên hãy so sánh model trên các kế hoạch tương tự.
+
 ## Lưu trữ và dọn dẹp
 
 | Dữ liệu | Vị trí |
@@ -203,7 +264,7 @@ Ví dụ adapter đầy đủ: [`tests/support/mod.rs`](../../tests/support/mod.
 
 ### Số liệu token và chi phí (tuỳ chọn)
 
-Adapter có thể thêm một object `usage` ở cấp ngoài cùng của kết quả, bên cạnh `status`, theo [specs/usage.schema.json](../../specs/usage.schema.json). agengo lưu số liệu này cho từng lượt, hiển thị trong `status --json` và cộng dồn trong `agengo metrics` theo vai trò, theo đầu việc và cho cả run.
+Adapter có thể thêm một object `usage` ở cấp ngoài cùng của kết quả, bên cạnh `status`, theo [specs/usage.schema.json](../../specs/usage.schema.json). agengo lưu số liệu này cho từng lượt, hiển thị trong `status --json` và cộng dồn trong `agengo metrics` theo vai trò, theo đầu việc và cho cả run. Trường `model` được báo là căn cứ để nhóm [số liệu độ tin cậy](#số-liệu) theo model.
 
 ```json
 {"status": "done", "head": "<sha>", "summary": "…", "blocker": null,

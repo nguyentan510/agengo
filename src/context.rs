@@ -169,8 +169,9 @@ pub fn packet(store: &Store, run: &str, task: &Task) -> Result<Value> {
 }
 
 /// Severity of a stored finding. Findings recorded before severities existed
-/// have none and count as `high`, which blocks, as they did then.
-fn severity(finding: &Value) -> Severity {
+/// have none and count as `high`, which blocks, as they did then. Metrics
+/// use the same rule.
+pub(crate) fn severity(finding: &Value) -> Severity {
     Severity::deserialize(&finding["severity"]).unwrap_or_default()
 }
 

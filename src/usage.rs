@@ -122,6 +122,11 @@ pub fn combine(first: Option<Value>, second: Option<Value>) -> Option<Value> {
     finish(usage)
 }
 
+/// A cost in US dollars, as every metrics line prints it.
+pub fn dollars(cost: f64) -> String {
+    format!("${cost:.4}")
+}
+
 /// One-line human summary, or `None` when nothing was reported.
 pub fn describe(usage: &Value) -> Option<String> {
     let mut parts = Vec::new();
@@ -144,7 +149,7 @@ pub fn describe(usage: &Value) -> Option<String> {
         if !text.is_empty() {
             text.push_str(" · ");
         }
-        text.push_str(&format!("${cost:.4}"));
+        text.push_str(&dollars(cost));
     }
     (!text.is_empty()).then_some(text)
 }

@@ -50,6 +50,7 @@ Chạy một agent AI trực tiếp trên repo thì nhanh, nhưng khó kiểm so
 - 🧬 **Cổng chất lượng:** phát hiện hàm Python trùng lặp bằng tree-sitter (`off`/`warn`/`block`), cộng với các lệnh lint hoặc test bạn khai báo thêm.
 - 💾 **Bền vững khi có sự cố:** trạng thái giao dịch trong SQLite, khoá chống hai tiến trình cùng chạy một run, timeout và giới hạn output cho agent.
 - 📊 **Minh bạch chi phí:** `status --json` ghi lại từng lượt (request, kết quả, thời gian, token, chi phí); `agengo metrics` cộng dồn token và chi phí theo vai trò và theo đầu việc, với Claude Code hoặc bất kỳ adapter nào báo [`usage`](docs/vi/huong-dan.md#số-liệu-token-và-chi-phí-tuỳ-chọn).
+- 🎯 **Bằng chứng về độ tin cậy:** `agengo metrics` còn báo tỉ lệ đạt ngay lượt review đầu, số vòng review, số lần thất bại ở cổng tích hợp và ở review, finding theo trạng thái và mức độ, và kết quả theo từng model; `agengo metrics --all` cộng dồn các số liệu đó cho mọi run trong repo, để bạn so sánh agent và model. Xem [Số liệu](docs/vi/huong-dan.md#số-liệu).
 
 ## Cách hoạt động
 
@@ -141,7 +142,7 @@ agengo kiểm tra phạm vi file, commit SHA, index và nhánh sau mỗi lượt
 Chưa. agengo dùng process group và API POSIX nên hiện hỗ trợ Linux và macOS. Trên Windows có thể dùng qua WSL.
 
 **Chi phí bao nhiêu?**
-Bản thân agengo miễn phí. Chi phí phát sinh từ agent bạn dùng, ví dụ lượt gọi Claude Code. Mỗi việc tốn ít nhất một lượt build và một lượt review; với việc nhỏ, lượt review có thể tốn gần bằng lượt build. `agengo metrics` cho biết số token và chi phí thực tế theo từng vai trò và từng đầu việc. Việc ghi số liệu này thêm khoảng 1 ms mỗi lượt và không phát sinh lệnh gọi API nào.
+Bản thân agengo miễn phí. Chi phí phát sinh từ agent bạn dùng, ví dụ lượt gọi Claude Code. Mỗi việc tốn ít nhất một lượt build và một lượt review; với việc nhỏ, lượt review có thể tốn gần bằng lượt build. `agengo metrics` cho biết số token và chi phí thực tế theo từng vai trò và từng đầu việc. Việc ghi số liệu này thêm khoảng 1 ms mỗi lượt và không phát sinh lệnh gọi API nào. Để biết review khiến bạn tốn bao nhiêu cho việc làm lại, `agengo metrics ID` còn cho biết bao nhiêu việc đạt ngay lượt review đầu và mỗi việc đã tích hợp tốn bao nhiêu lượt build; `agengo metrics --all` cộng chi phí và tỉ lệ đạt ngay lượt review đầu qua các run và theo từng model. Các báo cáo này chỉ đọc cơ sở dữ liệu trạng thái.
 
 ## Tài liệu
 
