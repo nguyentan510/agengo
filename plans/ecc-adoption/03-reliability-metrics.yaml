@@ -1,0 +1,90 @@
+schema_version: 1
+goal: >-
+  Extend `agengo metrics` with reliability figures (first-review pass rate, review rounds,
+  gate failures, findings by state and severity, per-model results) for one run and across
+  all runs in the state database, so agents and models can be compared with evidence.
+  No state database schema change.
+final_verify:
+  - ["cargo", "fmt", "--check"]
+  - ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"]
+  - ["cargo", "test", "--locked"]
+integration_verify:
+  - ["cargo", "fmt", "--check"]
+  - ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"]
+quality:
+  python_duplicates: "off"
+  review: true
+tasks:
+  - id: reliability-core
+    title: Reliability figures for one run
+    goal: >-
+      In src/metrics.rs add a reliability section to `metrics::show` for one run, computed only
+      from existing tables (attempts, tasks, integrated_tasks, review_findings, attempt_usage).
+      Read the review verdict from attempts.result exactly as engine::complete and engine::result
+      store it; read that code first and do not guess the JSON path. Figures: tasks_reviewed,
+      first_review_pass (tasks whose first review attempt by rowid returned pass) and
+      first_review_pass_rate, review_rounds mean and max, build_attempts_per_integrated_task,
+      sums of tasks.gate_failures and tasks.review_failures, review findings counted by state
+      and by severity (a finding with no severity counts as high, as context::severity does),
+      and by_model rows grouped on attempt_usage.model with attempts, cost_usd and the
+      first-review pass rate of tasks whose first build used that model. Print a
+      `[RELIABILITY]` block in text mode and add a `reliability` object to --json output
+      without changing existing keys. Rates are omitted, not reported as 0, when their
+      denominator is zero.
+    owns: [src/metrics.rs, tests/system.rs]
+    acceptance:
+      - id: AC-REL-JSON
+        text: "`agengo metrics RUN --json` keeps every existing key and adds `reliability` with the figures named in the goal."
+      - id: AC-REL-PASS1
+        text: "A system test named `reliability_metrics_count_review_rounds` runs the simulated agent's `review-cycle` scenario and asserts first_review_pass_rate below 1, review_rounds max of at least 2, and finding counts matching review_findings."
+      - id: AC-REL-EMPTY
+        text: "A run with no review attempts reports tasks_reviewed 0 and omits first_review_pass_rate; a unit or system test covers it."
+      - id: AC-REL-NOSCHEMA
+        text: "specs/state.sql and the store migration code are unchanged."
+    verify:
+      - ["cargo", "test", "--locked"]
+
+  - id: reliability-all-runs
+    title: Metrics across all runs
+    goal: >-
+      Add `agengo metrics --all [--json]` that reports one row per run in the state database
+      (run id, state, tasks, agent attempts, first_review_pass_rate, gate_failures, cost_usd)
+      and a combined row, plus by_model rows across runs. `metrics RUN` keeps working; RUN and
+      --all are mutually exclusive and one of them is required (clap ArgGroup). Reuse the
+      per-run queries from reliability-core instead of duplicating them.
+    depends: [reliability-core]
+    dependency_context:
+      - task_id: reliability-core
+        needed_for: Per-run reliability queries to aggregate across runs.
+        refs: [src/metrics.rs]
+    owns: [src/metrics.rs, src/main.rs, tests/system.rs]
+    acceptance:
+      - id: AC-ALL-CLI
+        text: "`agengo metrics --all` and `agengo metrics --all --json` work; `agengo metrics` with neither RUN nor --all, or with both, exits non-zero with a clap usage error."
+      - id: AC-ALL-AGG
+        text: "A system test named `metrics_all_aggregates_runs` creates two runs and asserts the per-run rows and that the combined row sums attempts and cost of both."
+      - id: AC-ALL-REUSE
+        text: "Per-run figures come from the same functions used by `metrics RUN`; no copied SQL."
+    verify:
+      - ["cargo", "test", "--locked"]
+
+  - id: reliability-docs
+    title: Document reliability metrics
+    goal: >-
+      Document the reliability figures and `metrics --all` in README.md (commands table and
+      cost FAQ), README.vi.md, docs/guide.md, docs/vi/huong-dan.md and docs/glossary.md, and add
+      an Unreleased entry to CHANGELOG.md. Define each figure exactly as implemented in
+      src/metrics.rs, including when a rate is omitted.
+    depends: [reliability-all-runs]
+    related_to:
+      - task_id: reliability-core
+        reason: Definitions of each figure.
+        refs: [src/metrics.rs]
+    owns: [README.md, README.vi.md, docs/guide.md, docs/vi/huong-dan.md, docs/glossary.md, CHANGELOG.md]
+    acceptance:
+      - id: AC-DOC-DEF
+        text: "Every key of the `reliability` JSON object is defined in docs/guide.md with the same meaning as the code."
+      - id: AC-DOC-VI
+        text: "README.vi.md and docs/vi/huong-dan.md describe the same commands and figures as the English pages."
+    verify:
+      - ["cargo", "test", "--locked"]

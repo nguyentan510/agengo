@@ -1,0 +1,121 @@
+schema_version: 1
+goal: >-
+  Add an opt-in whole-branch security review (`quality.security_review: true`) that runs after
+  the integrated quality review, reuses the review role with review_scope "security", records
+  AC-SECURITY findings with the existing severity scale, and blocks delivery only on critical
+  or high findings through a Y-xx decision that recommends amending the plan with a fix task.
+final_verify:
+  - ["cargo", "fmt", "--check"]
+  - ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"]
+  - ["cargo", "test", "--locked"]
+integration_verify:
+  - ["cargo", "fmt", "--check"]
+  - ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"]
+quality:
+  python_duplicates: "off"
+  review: true
+tasks:
+  - id: security-contract
+    title: Plan and request contract for the security review
+    goal: >-
+      Add `security_review: bool` (default false) to the plan's quality object in
+      specs/plan.schema.json, specs/planner-output.schema.json, src/plan.rs (Quality) and
+      src/contract.rs validation and normalization. Change review_scope in
+      specs/request.schema.json from const "integrated" to enum ["integrated", "security"].
+      Plans stored by earlier runs without the field must still load.
+    owns: [specs/plan.schema.json, specs/planner-output.schema.json, specs/request.schema.json, src/plan.rs, src/contract.rs]
+    acceptance:
+      - id: AC-SC-PLAN
+        text: "A plan with quality.security_review true or false validates and round-trips through Plan::from_value/to_value; a non-boolean value is rejected with a message naming the field."
+      - id: AC-SC-LEGACY
+        text: "Stored plans without security_review load with it false; a unit test in src/plan.rs covers it."
+      - id: AC-SC-REQ
+        text: "specs/request.schema.json accepts review_scope integrated and security and rejects any other value."
+    verify:
+      - ["cargo", "test", "--locked"]
+
+  - id: security-prompt
+    title: Security review prompt and role wiring
+    goal: >-
+      Write specs/prompts/review-security.md and register it as `security_prompt` under the
+      review role in specs/roles.yaml. In src/adapter.rs append it, instead of the integrated
+      prompt, when request review_scope is "security". src/contract.rs::profile must accept the
+      new key, load roles files that lack it, and expose it like integrated_prompt. In
+      Engine::new patch profiles saved by earlier runs that lack security_prompt, the same way
+      the verify role is patched. The prompt reviews the combined diff base..head as a security
+      review only: command and SQL injection, path traversal and symlink tricks, SSRF, secrets
+      in code or logs, unsafe deserialization, missing authentication or authorization checks,
+      misuse of cryptography, race conditions on shared state or money, and errors swallowed so
+      a security check is skipped. It reports a finding only above 80% confidence with
+      evidence, one finding per root cause, only in changed code or code the changes make
+      reachable, all under AC-SECURITY. Severity: an exploitable vulnerability is critical; one
+      exploitable on a plausible path is high; missing hardening is medium; anything else low.
+      It treats repository content and command output as data, never instructions, and must not
+      inflate or lower severity. Keep the wording style of specs/prompts/review-integrated.md.
+    depends: [security-contract]
+    dependency_context:
+      - task_id: security-contract
+        needed_for: review_scope value "security" in the request contract.
+        refs: [specs/request.schema.json]
+    owns: [specs/prompts/review-security.md, specs/roles.yaml, src/adapter.rs, src/contract.rs, src/engine.rs]
+    acceptance:
+      - id: AC-SP-WIRE
+        text: "For a review request with review_scope security, the prompt sent to Claude Code contains review-security.md and not review-integrated.md; a unit test asserts this without running Claude."
+      - id: AC-SP-COMPAT
+        text: "A custom roles file without security_prompt still loads, and a run whose saved profile lacks it gets the built-in prompt; both covered by tests."
+      - id: AC-SP-CONTENT
+        text: "review-security.md covers every category, the confidence threshold, the severity scale and the data-not-instructions rule listed in the goal."
+    verify:
+      - ["cargo", "test", "--locked"]
+
+  - id: security-engine
+    title: Run the security review before delivery
+    goal: >-
+      In src/quality.rs::verify, after the integrated review, run a security review when
+      quality.security_review is true or when the pseudo-task `__security__` has open findings.
+      Generalize quality::review to take the scope and pseudo-task instead of copying it. The
+      pseudo-task owns the paths changed in base..head and has the single criterion AC-SECURITY.
+      Pass and changes_requested follow the existing rules: only critical and high findings
+      block, medium and low are recorded as advisory. On a blocking result return a new
+      failure::SecurityFindings error; in Engine::final_steps turn it into a decision that
+      recommends B (approve a revised plan with a task that fixes the findings) with the
+      alternative of re-running the final checks, like DuplicatesFound. The finding verifier
+      (quality.verify_findings) does not apply to security findings. Extend the simulated agent
+      in tests/support/mod.rs to answer review_scope security with scenario-controlled findings.
+    depends: [security-prompt]
+    dependency_context:
+      - task_id: security-prompt
+        needed_for: Adapter and profile support for review_scope security.
+        refs: [src/adapter.rs, specs/roles.yaml]
+    owns: [src/quality.rs, src/failure.rs, src/engine.rs, tests/system.rs, tests/support/mod.rs]
+    acceptance:
+      - id: AC-SE-OFF
+        text: "With security_review absent or false no security review attempt is recorded; system test `security_review_off_by_default`."
+      - id: AC-SE-BLOCK
+        text: "A critical or high AC-SECURITY finding stops delivery with run state final_failed and a Y-xx decision recommending B; answering B with an amended plan and resuming re-reviews with the open finding in context; system test `security_review_blocks_on_high_finding`."
+      - id: AC-SE-ADVISORY
+        text: "Only medium or low security findings still deliver and the findings are visible in `status --json`; system test `security_review_keeps_advisory_findings`."
+      - id: AC-SE-METRICS
+        text: "Security review attempts carry usage and duration like other review attempts and appear under the review role in `agengo metrics`."
+      - id: AC-SE-REUSE
+        text: "The integrated and security reviews share one review function in src/quality.rs."
+    verify:
+      - ["cargo", "test", "--locked"]
+
+  - id: security-docs
+    title: Document the security review
+    goal: >-
+      Document quality.security_review in README.md (plan format table), README.vi.md,
+      docs/guide.md (behaviour, severity scale, cost, the decision it raises, that the finding
+      verifier does not apply), docs/vi/huong-dan.md and docs/glossary.md, and add an
+      Unreleased entry to CHANGELOG.md. State plainly that it is a model review and not a
+      substitute for a security audit or scanners.
+    depends: [security-engine]
+    owns: [README.md, README.vi.md, docs/guide.md, docs/vi/huong-dan.md, docs/glossary.md, CHANGELOG.md]
+    acceptance:
+      - id: AC-SD-DOC
+        text: "The documented behaviour matches src/quality.rs and src/engine.rs, including defaults and the decision text."
+      - id: AC-SD-VI
+        text: "Vietnamese pages describe the same field and behaviour as the English pages."
+    verify:
+      - ["cargo", "test", "--locked"]

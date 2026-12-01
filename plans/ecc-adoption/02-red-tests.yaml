@@ -1,0 +1,113 @@
+schema_version: 1
+goal: >-
+  Add opt-in RED proof for test-first tasks: a task may list `red_tests` paths, and agengo
+  checks that the task's verify commands fail when only those test files are applied to the
+  base, before the candidate goes to review. Works in both builder handoff modes.
+final_verify:
+  - ["cargo", "fmt", "--check"]
+  - ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"]
+  - ["cargo", "test", "--locked"]
+integration_verify:
+  - ["cargo", "fmt", "--check"]
+  - ["cargo", "clippy", "--locked", "--all-targets", "--", "-D", "warnings"]
+quality:
+  python_duplicates: "off"
+  review: true
+tasks:
+  - id: red-contract
+    title: red_tests field in the plan
+    goal: >-
+      Add an optional task field `red_tests: [path]` to specs/plan.schema.json,
+      specs/planner-output.schema.json, src/plan.rs (Task, skipped when empty on serialize) and
+      src/contract.rs. Validation: each path follows the existing repo-relative path rules, is
+      unique, and lies inside one of the task's owns entries (a file equal to or under an owned
+      path). Error messages name the task id and the offending path. Plans without the field are
+      unchanged when normalized.
+    owns: [specs/plan.schema.json, specs/planner-output.schema.json, src/plan.rs, src/contract.rs]
+    acceptance:
+      - id: AC-RC-VALID
+        text: "A task whose red_tests are inside owns validates and round-trips; unit tests cover file and directory owns."
+      - id: AC-RC-REJECT
+        text: "A red_tests path outside owns, duplicated, absolute or escaping the repository is rejected with a message naming the task and path."
+      - id: AC-RC-COMPAT
+        text: "Normalizing a plan without red_tests gives the same JSON as before this change."
+    verify:
+      - ["cargo", "test", "--locked"]
+
+  - id: red-engine
+    title: RED proof during build verification
+    goal: >-
+      In Engine::verify_candidate, after the task's verify commands pass on the candidate and
+      only when the task has red_tests: (1) base = git merge-base of the current integration tip
+      and the candidate; (2) changed = red_tests files added or modified between base and the
+      candidate; if empty fail with VerifyFailed saying the red_tests were not changed;
+      (3) create a throwaway worktree at base, check out the changed files from the candidate,
+      and run setup and the task's verify commands with a variant of Engine::checks that records
+      every command under role red_verify and returns the first failing command instead of
+      bailing; (4) if every command passes, fail with VerifyFailed explaining that the tests
+      pass without the implementation; (5) a command that cannot start stays an Action, as in
+      Engine::checks; (6) on success store red_proof {base, command, exit, output_tail} and pass
+      it to the review request as context.red_proof (declare it optional in
+      specs/request.schema.json). The check must run for both commit and worktree handoff, and
+      must not run again during integration. Always discard the RED worktree.
+    depends: [red-contract]
+    dependency_context:
+      - task_id: red-contract
+        needed_for: Task.red_tests in the typed plan.
+        refs: [src/plan.rs]
+    owns: [src/engine.rs, src/process.rs, src/failure.rs, src/context.rs, specs/request.schema.json, tests/system.rs, tests/support/mod.rs]
+    acceptance:
+      - id: AC-RE-PASS
+        text: "A builder whose tests fail on base and pass on the candidate reaches review with context.red_proof set; system test `red_tests_prove_failure_on_base` for commit handoff and `red_tests_prove_failure_on_base_worktree` for worktree handoff."
+      - id: AC-RE-GREEN
+        text: "A builder whose new tests already pass on base is sent back with feedback saying the tests pass without the implementation, and the task's gate or review counters follow the existing VerifyFailed path; system test `red_tests_reject_tests_that_pass_on_base`."
+      - id: AC-RE-UNCHANGED
+        text: "A candidate that does not change any red_tests file is rejected with a message saying so; covered by a test."
+      - id: AC-RE-SCOPE
+        text: "Tasks without red_tests run exactly the same checks as before (no red_verify attempts); integration never records red_verify attempts."
+      - id: AC-RE-CLEAN
+        text: "No RED worktree remains after success, failure or a check that cannot start."
+    verify:
+      - ["cargo", "test", "--locked"]
+
+  - id: red-prompts
+    title: Builder, reviewer and planner prompts for red_tests
+    goal: >-
+      Update specs/prompts/build.md: when task.red_tests is set, put the new or changed tests in
+      those paths; they must fail on the base without the implementation and pass with it.
+      Update specs/prompts/review.md: when context.red_proof is present, check from its command
+      and output_tail that the failure on base is caused by the missing behaviour and not by a
+      broken test, typo or unrelated error; otherwise report a high finding against the
+      acceptance criterion the tests are meant to prove. Update specs/prompts/plan.md: set
+      red_tests only when the user asks for test-first or TDD work, using test paths inside the
+      task's owns. Keep each prompt's existing style and adapter neutrality.
+    depends: [red-engine]
+    dependency_context:
+      - task_id: red-engine
+        needed_for: Shape of context.red_proof.
+        refs: [specs/request.schema.json]
+    owns: [specs/prompts/build.md, specs/prompts/review.md, specs/prompts/plan.md, src/contract.rs]
+    acceptance:
+      - id: AC-RP-TEXT
+        text: "Each of the three prompts contains the rule described in the goal and names red_tests or red_proof."
+      - id: AC-RP-LOAD
+        text: "The built-in roles profile loads; a contract test asserts the build and review instructions mention red_tests and red_proof."
+    verify:
+      - ["cargo", "test", "--locked"]
+
+  - id: red-docs
+    title: Document red_tests
+    goal: >-
+      Document red_tests in README.md (plan format table), README.vi.md, docs/guide.md (how the
+      RED check works, the base used, cost, compiled-language behaviour, that it is skipped at
+      integration), docs/vi/huong-dan.md and docs/glossary.md, with a short example task, and
+      add an Unreleased entry to CHANGELOG.md.
+    depends: [red-prompts]
+    owns: [README.md, README.vi.md, docs/guide.md, docs/vi/huong-dan.md, docs/glossary.md, CHANGELOG.md]
+    acceptance:
+      - id: AC-RD-DOC
+        text: "The documented behaviour matches src/engine.rs, including the merge-base rule and the failure messages."
+      - id: AC-RD-VI
+        text: "Vietnamese pages describe the same field and behaviour as the English pages."
+    verify:
+      - ["cargo", "test", "--locked"]
