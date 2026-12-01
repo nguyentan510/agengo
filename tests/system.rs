@@ -2,7 +2,7 @@ mod support;
 
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::{env, fs, os::unix::fs::PermissionsExt};
 use support::{plan, task, RepoFixture};
 
 type SystemCase = (&'static str, fn() -> Result<()>);
@@ -29,9 +29,29 @@ fn main() -> Result<()> {
             paused_handoff_resumes_same_candidate,
         ),
         (
-            "duplicate_gate_prevents_delivery",
-            duplicate_gate_prevents_delivery,
+            "duplicate_gate_warns_by_default",
+            duplicate_gate_warns_by_default,
         ),
+        (
+            "duplicate_gate_blocks_at_integration",
+            duplicate_gate_blocks_at_integration,
+        ),
+        (
+            "commit_mode_delivers_and_cleans_up",
+            commit_mode_delivers_and_cleans_up,
+        ),
+        (
+            "commit_mode_verifies_before_review",
+            commit_mode_verifies_before_review,
+        ),
+        ("review_findings_round_trip", review_findings_round_trip),
+        ("decision_b_amends_plan", decision_b_amends_plan),
+        (
+            "incident_is_answerable_by_code",
+            incident_is_answerable_by_code,
+        ),
+        ("clean_keeps_unfinished_refs", clean_keeps_unfinished_refs),
+        ("claude_code_end_to_end", claude_code_end_to_end),
     ];
     for (name, verify) in cases {
         verify().with_context(|| format!("system test {name} failed"))?;
@@ -196,28 +216,282 @@ fn paused_handoff_resumes_same_candidate() -> Result<()> {
     Ok(())
 }
 
-fn duplicate_gate_prevents_delivery() -> Result<()> {
+fn duplicate_audits(status: &Value) -> Vec<Value> {
+    status["attempts"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter(|attempt| {
+                    attempt["role"]
+                        .as_str()
+                        .is_some_and(|role| role.ends_with("_duplicates"))
+                })
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn duplicate_gate_warns_by_default() -> Result<()> {
     let repo = RepoFixture::new("python-duplicates")?;
-    repo.start(
+    let output = repo.start(
         &plan(vec![task("a", "out/a.py", &[]), task("b", "out/b.py", &[])]),
-        2,
+        0,
         &[],
     )?;
     let status = repo.status()?;
-    assert_eq!(status["run"]["state"], "final_failed");
-    assert_eq!(status["tasks"][0]["state"], "integrated");
-    assert_eq!(status["tasks"][1]["state"], "integrated");
-    let attempts = status["attempts"].as_array().context("missing attempts")?;
-    let audit = attempts
-        .iter()
-        .find(|attempt| attempt["role"] == "quality_duplicates")
-        .context("missing duplicate audit")?;
-    assert_eq!(audit["state"], "failed");
+    assert_eq!(status["run"]["state"], "done");
+    let audits = duplicate_audits(&status);
+    assert_eq!(audits.len(), 1, "{audits:?}");
+    assert_eq!(audits[0]["role"], "quality_duplicates");
+    assert_eq!(audits[0]["state"], "warning");
     assert_eq!(
-        audit["result"]["duplicates"][0]["locations"]
+        audits[0]["result"]["duplicates"][0]["locations"]
             .as_array()
             .map(Vec::len),
         Some(2)
     );
+    assert!(
+        output.contains("Cảnh báo: 1 nhóm hàm Python trùng"),
+        "{output}"
+    );
+    Ok(())
+}
+
+fn duplicate_gate_blocks_at_integration() -> Result<()> {
+    let repo = RepoFixture::new("python-duplicates")?;
+    let mut document = plan(vec![
+        task("a", "out/a.py", &[]),
+        task("b", "out/b.py", &["a"]),
+    ]);
+    document["quality"] = json!({"python_duplicates":"block"});
+    repo.start(&document, 2, &[])?;
+    let status = repo.status()?;
+    assert_eq!(status["tasks"][0]["state"], "integrated");
+    assert_eq!(status["tasks"][1]["state"], "blocked");
+    assert!(status["tasks"][1]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("nhóm hàm Python trùng"));
+    let audits = duplicate_audits(&status);
+    assert!(audits
+        .iter()
+        .all(|audit| audit["role"] == "integration_duplicates"));
+    assert_eq!(
+        audits
+            .iter()
+            .filter(|audit| audit["state"] == "failed")
+            .count(),
+        2,
+        "gate_limit 2 gives the Builder one retry"
+    );
+    assert_eq!(status["requests"][0]["kind"], "decision");
+    Ok(())
+}
+
+fn commit_mode_delivers_and_cleans_up() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let mut document = plan(vec![
+        task("a", "out/a.txt", &[]),
+        task("b", "out/b.txt", &["a"]),
+    ]);
+    document["final_verify"] = json!([["test", "-s", "out/a.txt"], ["test", "-s", "out/b.txt"]]);
+    let output = repo.launch(&document, 0, "commit", &["--jobs", "2"])?;
+    assert!(output.contains("Dọn dẹp"), "{output}");
+
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    assert_eq!(status["run"]["builder_handoff"], "commit");
+    let roles: Vec<_> = status["attempts"]
+        .as_array()
+        .context("missing attempts")?
+        .iter()
+        .filter(|attempt| attempt["task_id"] == "a")
+        .map(|attempt| attempt["role"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    let verify = roles.iter().position(|role| role == "build_verify");
+    let review = roles.iter().position(|role| role == "review");
+    assert!(verify.is_some() && verify < review, "{roles:?}");
+
+    assert_eq!(repo.extra_worktrees()?, 0);
+    assert_eq!(repo.refs("refs/heads/af-work/")?, 0);
+    assert_eq!(repo.refs("refs/heads/af/demo")?, 1);
+    let leftovers = fs::read_dir(repo.worktrees())?
+        .flatten()
+        .flat_map(|entry| fs::read_dir(entry.path()).into_iter().flatten())
+        .count();
+    assert_eq!(leftovers, 0, "run worktree directories should be gone");
+    Ok(())
+}
+
+fn commit_mode_verifies_before_review() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let mut item = task("a", "out/a.txt", &[]);
+    item["verify"] = json!([["grep", "-q", "never-written", "out/a.txt"]]);
+    repo.launch(&plan(vec![item]), 2, "commit", &[])?;
+    let status = repo.status()?;
+    assert_eq!(status["tasks"][0]["state"], "blocked");
+    let attempts = status["attempts"].as_array().context("missing attempts")?;
+    assert!(attempts.iter().all(|attempt| attempt["role"] != "review"));
+    assert!(attempts
+        .iter()
+        .any(|attempt| attempt["role"] == "build_verify" && attempt["state"] == "failed"));
+    assert_eq!(status["requests"][0]["kind"], "decision");
+    assert_eq!(status["requests"][0]["checkpoint"]["phase"], "build");
+    Ok(())
+}
+
+fn review_findings_round_trip() -> Result<()> {
+    let repo = RepoFixture::new("review-cycle")?;
+    repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 0, "commit", &[])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    assert_eq!(status["findings"][0]["id"], "F-01");
+    assert_eq!(status["findings"][0]["state"], "resolved");
+    let builds: Vec<_> = status["attempts"]
+        .as_array()
+        .context("missing attempts")?
+        .iter()
+        .filter(|attempt| attempt["role"] == "build")
+        .collect();
+    assert_eq!(builds.len(), 2);
+    assert_eq!(
+        builds[1]["request"]["context"]["open_findings"][0]["id"], "F-01",
+        "the second Builder receives the open finding"
+    );
+
+    let metrics: Value = serde_json::from_str(&repo.cli(0, &["metrics", "demo", "--json"])?)?;
+    assert_eq!(metrics["additional_task_attempts"], 2);
+    let review = metrics["roles"]
+        .as_array()
+        .context("missing roles")?
+        .iter()
+        .find(|row| row["role"] == "review")
+        .context("missing review metrics")?;
+    assert_eq!(review["attempt_count"], 2);
+    assert_eq!(review["timed_count"], 2);
+    assert!(repo
+        .cli(0, &["metrics", "demo"])?
+        .contains("[SỐ LIỆU] demo"));
+    Ok(())
+}
+
+fn decision_b_amends_plan() -> Result<()> {
+    let repo = RepoFixture::new("decide-first")?;
+    repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 2, "commit", &[])?;
+    let inbox: Value = serde_json::from_str(&repo.cli(0, &["inbox", "demo", "--json"])?)?;
+    let entry = inbox["at_milestone"][0].clone();
+    assert_eq!(entry["kind"], "decision");
+    let code = entry["code"].as_str().context("missing code")?;
+    assert!(entry["command"]
+        .as_str()
+        .unwrap_or_default()
+        .contains(&format!("respond demo {code}")));
+
+    let mut revised = plan(vec![task("a", "out/a.txt", &[])]);
+    revised["tasks"][0]["goal"] = json!("Create out/a.txt with the revised layout");
+    let path = repo.write_plan("revised.json", &revised)?;
+    let error = repo.cli(
+        1,
+        &["respond", "demo", code, "--choice", "b", "--note", "x"],
+    )?;
+    assert!(error.contains("requires --plan"), "{error}");
+    repo.cli(
+        0,
+        &[
+            "respond",
+            "demo",
+            code,
+            "--choice",
+            "b",
+            "--note",
+            "Use the new layout",
+            "--plan",
+            &path,
+        ],
+    )?;
+    repo.cli(0, &["resume", "demo"])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    assert_eq!(status["run"]["revision"], 2);
+    assert_eq!(
+        status["plan"]["tasks"][0]["goal"],
+        revised["tasks"][0]["goal"]
+    );
+    assert_eq!(status["decisions"][0]["note"], "Use the new layout");
+    Ok(())
+}
+
+fn incident_is_answerable_by_code() -> Result<()> {
+    let repo = RepoFixture::new("crash-once")?;
+    repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 2, "commit", &[])?;
+    let status = repo.status()?;
+    assert_eq!(status["tasks"][0]["state"], "blocked");
+    let request = &status["requests"][0];
+    assert_eq!(request["kind"], "decision");
+    assert_eq!(request["state"], "open");
+    assert!(request["respond_command"].is_string());
+    let code = request["code"].as_str().context("missing code")?;
+    let text = repo.cli(0, &["inbox", "demo"])?;
+    assert!(text.contains(code) && text.contains("Lệnh:"), "{text}");
+
+    repo.cli(
+        0,
+        &[
+            "respond",
+            "demo",
+            code,
+            "--choice",
+            "A",
+            "--note",
+            "Agent restarted",
+        ],
+    )?;
+    repo.cli(0, &["resume", "demo"])?;
+    assert_eq!(repo.status()?["run"]["state"], "done");
+    Ok(())
+}
+
+fn clean_keeps_unfinished_refs() -> Result<()> {
+    let repo = RepoFixture::new("out-of-scope")?;
+    repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 2, "commit", &[])?;
+    assert_eq!(
+        repo.extra_worktrees()?,
+        1,
+        "a blocked build keeps its worktree"
+    );
+    assert_eq!(repo.refs("refs/heads/af-work/")?, 1);
+    let output = repo.cli(0, &["clean", "demo"])?;
+    assert!(output.contains("Đã xoá 1 worktree"), "{output}");
+    assert_eq!(repo.extra_worktrees()?, 0);
+    assert_eq!(
+        repo.refs("refs/heads/af-work/")?,
+        1,
+        "unfinished runs keep their commits"
+    );
+    Ok(())
+}
+
+/// Runs only with AGENGO_CLAUDE_E2E=1 because it calls the Claude API.
+fn claude_code_end_to_end() -> Result<()> {
+    if env::var("AGENGO_CLAUDE_E2E").as_deref() != Ok("1") {
+        println!("(skipped: set AGENGO_CLAUDE_E2E=1 to call Claude Code)");
+        return Ok(());
+    }
+    let repo = RepoFixture::new("")?;
+    let mut document = plan(vec![json!({
+        "id":"hello", "goal":"Create hello.txt containing exactly the line \"hello world\".",
+        "owns":["hello.txt"], "acceptance":["hello.txt contains the line hello world"],
+        "verify":[["grep","-qx","hello world","hello.txt"]]
+    })]);
+    document["final_verify"] = json!([["grep", "-qx", "hello world", "hello.txt"]]);
+    document["quality"] = json!({"python_duplicates":"off"});
+    let path = repo.write_plan("plan.json", &document)?;
+    repo.cli_without_fixture(0, &["run", &path, "--id", "demo", "--timeout", "600"])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    assert_eq!(repo.git(&["show", "af/demo:hello.txt"])?, "hello world");
+    assert_eq!(repo.extra_worktrees()?, 0);
     Ok(())
 }

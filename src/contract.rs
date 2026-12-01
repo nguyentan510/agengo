@@ -463,3 +463,56 @@ pub fn load_plan(path: &Path) -> Result<Value> {
     };
     validate_plan(raw)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_mode_defaults_to_warn_and_maps_legacy_booleans() -> Result<()> {
+        assert_eq!(quality(&json!({}))?["python_duplicates"], "warn");
+        for (input, expected) in [
+            (json!(true), "block"),
+            (json!(false), "off"),
+            (json!("warn"), "warn"),
+            (json!("block"), "block"),
+            (json!("off"), "off"),
+        ] {
+            let policy = quality(&json!({"quality":{"python_duplicates":input}}))?;
+            assert_eq!(policy["python_duplicates"], expected);
+        }
+        assert!(quality(&json!({"quality":{"python_duplicates":"maybe"}})).is_err());
+        assert!(quality(&json!({"quality":{"unknown":true}})).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn scope_paths_stay_inside_the_repository() {
+        for good in ["src", "src/a.txt", "docs/guide.md"] {
+            assert!(scope_path(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "",
+            "/etc",
+            "../x",
+            "a/../b",
+            "./a",
+            ".git",
+            "sub/.git/config",
+            "a\\b",
+            "a//b",
+        ] {
+            assert!(scope_path(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn ownership_uses_path_boundaries() {
+        let scope = json!(["src/app"]);
+        assert!(owns("src/app", &scope));
+        assert!(owns("src/app/main.rs", &scope));
+        assert!(!owns("src/application.rs", &scope));
+        assert!(overlaps(&json!(["src"]), &json!(["src/a.txt"])));
+        assert!(!overlaps(&json!(["src/a"]), &json!(["src/b"])));
+    }
+}

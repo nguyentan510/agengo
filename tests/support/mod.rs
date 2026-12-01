@@ -42,22 +42,56 @@ impl RepoFixture {
         Ok(output_text(output, 0, args)?.trim_end_matches('\n').into())
     }
 
+    /// Directory that holds this fixture's agent worktrees.
+    pub fn worktrees(&self) -> PathBuf {
+        self.path("worktrees")
+    }
+
     pub fn cli(&self, expected: i32, args: &[&str]) -> Result<String> {
         let output = command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
             .args(args)
             .env(FIXTURE_FLAG, "1")
             .env(FIXTURE_SCENARIO, self.scenario)
+            .env("AGENGO_WORKTREES", self.worktrees())
             .output()?;
         output_text(output, expected, args)
     }
 
-    pub fn start(&self, plan: &Value, expected: i32, extra: &[&str]) -> Result<String> {
-        let plan_path = self.path("plan.json");
+    /// Run the CLI with the real agent (no fixture adapter variables).
+    pub fn cli_without_fixture(&self, expected: i32, args: &[&str]) -> Result<String> {
+        let output = command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
+            .args(args)
+            .env("AGENGO_WORKTREES", self.worktrees())
+            .output()?;
+        output_text(output, expected, args)
+    }
+
+    pub fn write_plan(&self, name: &str, plan: &Value) -> Result<String> {
+        let plan_path = self.path(name);
         fs::write(&plan_path, serde_json::to_vec(plan)?)?;
+        Ok(plan_path
+            .to_str()
+            .context("plan path is not UTF-8")?
+            .to_owned())
+    }
+
+    /// Start run `demo` with the fixture adapter in worktree handoff mode.
+    pub fn start(&self, plan: &Value, expected: i32, extra: &[&str]) -> Result<String> {
+        self.launch(plan, expected, "worktree", extra)
+    }
+
+    pub fn launch(
+        &self,
+        plan: &Value,
+        expected: i32,
+        handoff: &str,
+        extra: &[&str],
+    ) -> Result<String> {
+        let plan_path = self.write_plan("plan.json", plan)?;
         let adapter = env::current_exe()?;
         let mut args = vec![
             "run",
-            plan_path.to_str().context("plan path is not UTF-8")?,
+            &plan_path,
             "--id",
             "demo",
             "--agent",
@@ -65,10 +99,28 @@ impl RepoFixture {
                 .to_str()
                 .context("test executable path is not UTF-8")?,
             "--builder-handoff",
-            "worktree",
+            handoff,
         ];
         args.extend_from_slice(extra);
         self.cli(expected, &args)
+    }
+
+    /// Worktrees registered in the fixture repository besides the main one.
+    pub fn extra_worktrees(&self) -> Result<usize> {
+        Ok(self
+            .git(&["worktree", "list", "--porcelain"])?
+            .lines()
+            .filter(|line| line.starts_with("worktree "))
+            .count()
+            - 1)
+    }
+
+    pub fn refs(&self, prefix: &str) -> Result<usize> {
+        Ok(self
+            .git(&["for-each-ref", "--format=%(refname)", prefix])?
+            .lines()
+            .filter(|line| !line.is_empty())
+            .count())
     }
 
     pub fn status(&self) -> Result<Value> {
@@ -125,11 +177,37 @@ pub fn is_adapter() -> bool {
     env::var(FIXTURE_FLAG).is_ok_and(|value| value == "1")
 }
 
+fn git_here(args: &[&str]) -> Result<String> {
+    let output = Command::new("git").args(args).output()?;
+    ensure!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+/// Scenarios that fail until a person has answered: the next assignment
+/// then carries the recorded decision.
+fn answered(request: &Value) -> bool {
+    request["decisions"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty())
+}
+
 pub fn adapter() -> Result<()> {
     let request: Value = serde_json::from_reader(io::stdin().lock())?;
     let scenario = env::var(FIXTURE_SCENARIO).unwrap_or_default();
     let head = &request["head"];
+    if scenario == "crash-once" && !answered(&request) {
+        bail!("simulated agent crash");
+    }
     let response = match request["role"].as_str() {
+        Some("build") if scenario == "decide-first" && !answered(&request) => json!({
+            "status":"blocked", "head":head, "summary":"Two valid approaches",
+            "blocker":{"kind":"decision","recommendation":"Keep the plan","reason":"Smaller change",
+                "recommended_choice":"A","alternative":"Change the file layout"}
+        }),
         Some("build") => {
             let path = Path::new(
                 request["task"]["owns"][0]
@@ -148,13 +226,41 @@ pub fn adapter() -> Result<()> {
                         "sanitize"
                     }
                 ),
-                _ => format!("Output for {}\n", request["task"]["id"]),
+                // The attempt id makes every retry a real change.
+                _ => format!(
+                    "Output for {} ({})\n",
+                    request["task"]["id"], request["attempt_id"]
+                ),
             };
             fs::write(path, contents)?;
             if scenario == "out-of-scope" {
                 fs::write("outside.txt", "Unowned change\n")?;
             }
-            json!({"status":"ready", "head":head, "summary":"Worktree updated"})
+            if request["builder_handoff"] == "commit" {
+                git_here(&["add", "--all"])?;
+                git_here(&["commit", "--quiet", "-m", "Fixture build"])?;
+                json!({"status":"done", "head":git_here(&["rev-parse", "HEAD"])?, "summary":"Committed"})
+            } else {
+                json!({"status":"ready", "head":head, "summary":"Worktree updated"})
+            }
+        }
+        Some("review") if scenario == "review-cycle" => {
+            let open = request["context"]["open_findings"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            if open.is_empty() {
+                json!({"status":"changes_requested", "head":head, "summary":"Needs work",
+                    "findings":[{"acceptance_id":"AC-1","location":request["task"]["owns"][0],
+                        "evidence":"First draft","required_outcome":"Revise the file"}],
+                    "finding_resolutions":[]})
+            } else {
+                let resolved: Vec<_> = open
+                    .iter()
+                    .map(|item| json!({"id":item["id"],"status":"resolved","evidence":"Revised"}))
+                    .collect();
+                json!({"status":"pass", "head":head, "summary":"Fixed", "findings":[], "finding_resolutions":resolved})
+            }
         }
         Some("review") => {
             let reviewed = if scenario == "wrong-review-sha" {

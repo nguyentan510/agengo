@@ -1,9 +1,9 @@
 use crate::{
     adapter::{invoke, Action},
-    failure::DuplicatesFound,
     context,
     contract::{array_or_empty, criteria, owns, quality, string_or_empty, text},
     engine::{id, verify_reply, Engine},
+    failure::DuplicatesFound,
     process::{run_with_limit, Repo},
 };
 use anyhow::{bail, Context, Result};
@@ -62,7 +62,7 @@ pub fn duplicate_audit(
 ) -> Result<()> {
     let attempt = id();
     let request = json!({"attempt_id":attempt,"base":base,"head":head,"ignore_paths":ignore,
-        "plan_revision":engine.run["revision"],"mode":if block {"block"} else {"warn"}});
+        "plan_revision":engine.settings.revision,"mode":if block {"block"} else {"warn"}});
     engine.attempt(&attempt, task, role, &request)?;
     let started = Instant::now();
     let outcome = duplicates(engine.repo, base, head, ignore, engine.timeout());
@@ -72,14 +72,22 @@ pub fn duplicate_audit(
         Ok(groups) if groups.is_empty() => engine.result(&attempt, "ok", &json!({"duplicates":[]})),
         Ok(groups) => {
             let error = describe(&groups);
-            engine.result(&attempt, problem, &json!({"duplicates":groups,"error":error}))?;
+            engine.result(
+                &attempt,
+                problem,
+                &json!({"duplicates":groups,"error":error}),
+            )?;
             if block {
                 return Err(DuplicatesFound(error).into());
             }
             Ok(())
         }
         Err(error) => {
-            engine.result(&attempt, problem, &json!({"duplicates":[],"error":format!("{error:#}")}))?;
+            engine.result(
+                &attempt,
+                problem,
+                &json!({"duplicates":[],"error":format!("{error:#}")}),
+            )?;
             if block {
                 return Err(error);
             }
@@ -141,7 +149,7 @@ fn review(
         Ok(json!({"id":task["id"],"goal":task["goal"],"owns":task["owns"],"acceptance":criteria(task)?})))
         .collect::<Result<Vec<Value>>>()?);
     let request = json!({"schema_version":1,"message_id":attempt,"attempt_id":attempt,"run_id":engine.id,
-        "plan_revision":engine.run["revision"],"role":"review","review_scope":"integrated",
+        "plan_revision":engine.settings.revision,"role":"review","review_scope":"integrated",
         "project_goal":engine.plan["goal"],"base":engine.run["base"],"head":commit,"integration_sha":commit,
         "worktree":path,"feedback":null,"decisions":[],"task":task,"context":packet});
     engine.attempt(&attempt, None, "quality_review", &request)?;
@@ -151,7 +159,7 @@ fn review(
     let outcome = (|| -> Result<()> {
         engine.repo.worktree(&path, commit, None)?;
         let result = invoke(
-            engine.run["agent"].as_str(),
+            engine.settings.agent.as_deref(),
             &request,
             &path,
             engine.timeout(),
@@ -521,8 +529,7 @@ fn field_store(statement: Node<'_>) -> bool {
                     | "dictionary"
                     | "tuple"
                     | "set"
-            ) && (right.named_child_count() == 0
-                || matches!(right.kind(), "attribute" | "string"))
+            ) && (right.named_child_count() == 0 || matches!(right.kind(), "attribute" | "string"))
         })
 }
 
@@ -576,7 +583,8 @@ fn fingerprint_node(node: Node<'_>, source: &[u8], output: &mut String, renamer:
                 .map(|byte| if *byte == b'\'' { b'"' } else { *byte })
                 .collect();
             output.push_str(&format!("{normalized:?}"));
-        } else if node.kind() == "identifier" && is_local_use(node) && renamer.bound.contains(token) {
+        } else if node.kind() == "identifier" && is_local_use(node) && renamer.bound.contains(token)
+        {
             let next = renamer.order.len();
             let index = *renamer.order.entry(token.to_vec()).or_insert(next);
             output.push_str(&format!("${index}"));
@@ -619,7 +627,11 @@ mod tests {
 
     fn same(left: &str, right: &str) -> bool {
         let (left, right) = (functions(left), functions(right));
-        assert_eq!((left.len(), right.len()), (1, 1), "each sample has one checked function");
+        assert_eq!(
+            (left.len(), right.len()),
+            (1, 1),
+            "each sample has one checked function"
+        );
         left[0].fingerprint == right[0].fingerprint
     }
 
@@ -633,9 +645,18 @@ mod tests {
 
     #[test]
     fn different_calls_attributes_and_keywords_differ() {
-        assert!(!same("def a(x):\n    return load(x)\n", "def b(x):\n    return save(x)\n"));
-        assert!(!same("def a(self):\n    return self.w * 2\n", "def b(self):\n    return self.h * 2\n"));
-        assert!(!same("def a(x):\n    return f(x, mode=x)\n", "def b(x):\n    return f(x, kind=x)\n"));
+        assert!(!same(
+            "def a(x):\n    return load(x)\n",
+            "def b(x):\n    return save(x)\n"
+        ));
+        assert!(!same(
+            "def a(self):\n    return self.w * 2\n",
+            "def b(self):\n    return self.h * 2\n"
+        ));
+        assert!(!same(
+            "def a(x):\n    return f(x, mode=x)\n",
+            "def b(x):\n    return f(x, kind=x)\n"
+        ));
     }
 
     #[test]
@@ -646,9 +667,18 @@ mod tests {
 
     #[test]
     fn nested_scopes_keep_their_own_names() {
-        assert!(!same(
-            "def a(x):\n    def inner(y):\n        return y + 1\n    return inner(x)\n",
-            "def b(x):\n    def inner(y):\n        return y + 2\n    return inner(x)\n",
-        ));
+        let left =
+            functions("def a(x):\n    def inner(y):\n        return y + 1\n    return inner(x)\n");
+        let right =
+            functions("def b(x):\n    def inner(y):\n        return y + 2\n    return inner(x)\n");
+        assert_eq!((left.len(), right.len()), (2, 2));
+        assert_ne!(
+            left[0].fingerprint, right[0].fingerprint,
+            "outer bodies differ"
+        );
+        assert_ne!(
+            left[1].fingerprint, right[1].fingerprint,
+            "inner bodies differ"
+        );
     }
 }

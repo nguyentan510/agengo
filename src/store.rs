@@ -22,6 +22,37 @@ pub fn lock(data: &Path, id: &str) -> Result<File> {
 
 pub struct Store(pub Connection);
 
+/// Typed view of the per-run settings stored in the `runs` table.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Settings {
+    pub timeout: u64,
+    pub jobs: usize,
+    pub review_limit: i64,
+    pub gate_limit: i64,
+    pub revision: i64,
+    /// Custom adapter executable; `None` means Claude Code.
+    pub agent: Option<String>,
+}
+
+impl Settings {
+    pub fn from_row(run: &Value) -> Result<Self> {
+        let number = |key: &str| {
+            run[key]
+                .as_i64()
+                .filter(|value| *value > 0)
+                .with_context(|| format!("run setting {key} is missing or not positive"))
+        };
+        Ok(Self {
+            timeout: number("timeout")?.unsigned_abs(),
+            jobs: usize::try_from(number("jobs")?)?,
+            review_limit: number("review_limit")?,
+            gate_limit: number("gate_limit")?,
+            revision: number("revision")?,
+            agent: run["agent"].as_str().map(str::to_owned),
+        })
+    }
+}
+
 pub fn parse(value: &Value) -> Result<Value> {
     value
         .as_str()
@@ -315,4 +346,32 @@ pub fn show(row: &Value) -> Result<()> {
 
 pub fn line(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_read_from_a_run_row() -> Result<()> {
+        let row = json!({"timeout":900,"jobs":2,"review_limit":3,"gate_limit":2,"revision":4,"agent":null});
+        let settings = Settings::from_row(&row)?;
+        assert_eq!(
+            settings,
+            Settings {
+                timeout: 900,
+                jobs: 2,
+                review_limit: 3,
+                gate_limit: 2,
+                revision: 4,
+                agent: None
+            }
+        );
+        let mut broken = row.clone();
+        broken["jobs"] = json!(0);
+        assert!(Settings::from_row(&broken).is_err());
+        broken["jobs"] = Value::Null;
+        assert!(Settings::from_row(&broken).is_err());
+        Ok(())
+    }
 }

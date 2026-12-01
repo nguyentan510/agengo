@@ -1,3 +1,4 @@
+use crate::failure::{DependencyMissing, DuplicatesFound, VerifyFailed};
 use crate::process::CANCEL_ASSIGNMENTS;
 use crate::{
     adapter::{invoke, Action},
@@ -5,9 +6,8 @@ use crate::{
     contract::{array_or_empty, overlaps, string_or_empty, text},
     handoff, inbox,
     process::{argv, checked, run, Repo, INTERRUPTED},
-    store::{code, parse, request_kind, show, Store, HANDOFFS},
+    store::{code, parse, request_kind, show, Settings, Store, HANDOFFS},
 };
-use crate::failure::{DependencyMissing, DuplicatesFound, VerifyFailed};
 use anyhow::{bail, Context, Result};
 use rusqlite::params;
 use serde_json::{json, Value};
@@ -166,6 +166,7 @@ pub struct Engine<'a> {
     pub repo: &'a Repo,
     pub store: &'a Store,
     pub run: Value,
+    pub settings: Settings,
     pub plan: Value,
     pub profile: Value,
     pub id: &'a str,
@@ -185,6 +186,7 @@ impl<'a> Engine<'a> {
         Ok(Self {
             repo,
             store,
+            settings: Settings::from_row(&run)?,
             run,
             plan,
             profile,
@@ -209,14 +211,10 @@ impl<'a> Engine<'a> {
         Ok(string_or_empty(&self.store.run(self.id)?["tip"]).into())
     }
     pub fn workspace(&self, phase: &str, key: &str) -> PathBuf {
-        self.repo
-            .worktrees
-            .join(self.id)
-            .join(phase)
-            .join(key)
+        self.repo.worktrees.join(self.id).join(phase).join(key)
     }
     pub fn timeout(&self) -> u64 {
-        self.run["timeout"].as_u64().unwrap_or(900)
+        self.settings.timeout
     }
     fn notice(
         &self,
@@ -572,7 +570,7 @@ impl<'a> Engine<'a> {
             match last {
                 Some(last)
                     if last["state"] == "failed"
-                        && parse(&last["request"])?["plan_revision"] == self.run["revision"] =>
+                        && parse(&last["request"])?["plan_revision"] == self.settings.revision =>
                 {
                     last["candidate"].as_str().map(str::to_owned)
                 }
@@ -585,7 +583,7 @@ impl<'a> Engine<'a> {
             .as_deref()
             .or_else(|| row["head"].as_str())
             .unwrap_or(&tip);
-        let mut request = json!({"schema_version":1,"message_id":attempt,"attempt_id":attempt,"plan_revision":self.run["revision"],
+        let mut request = json!({"schema_version":1,"message_id":attempt,"attempt_id":attempt,"plan_revision":self.settings.revision,
             "role":role,"run_id":self.id,"task":task,"project_goal":self.plan["goal"],"feedback":row["message"],
             "integration_sha":tip,"head":start,"base":if role == "review" {row["review_base"].clone()} else {json!(tip)},
             "worktree":path});
@@ -653,7 +651,10 @@ impl<'a> Engine<'a> {
             if error.is::<Action>() || INTERRUPTED.load(Ordering::Relaxed) {
                 error
             } else {
-                VerifyFailed(format!("Bản build chưa qua kiểm tra của đầu việc. {error:#}")).into()
+                VerifyFailed(format!(
+                    "Bản build chưa qua kiểm tra của đầu việc. {error:#}"
+                ))
+                .into()
             }
         })
     }
@@ -664,7 +665,7 @@ impl<'a> Engine<'a> {
             return Ok(());
         }
         let request = parse(&record["request"])?;
-        if request["plan_revision"] != self.run["revision"] {
+        if request["plan_revision"] != self.settings.revision {
             bail!("handoff belongs to a superseded plan revision");
         }
         let key = string_or_empty(&record["attempt_id"]);
@@ -908,7 +909,7 @@ impl<'a> Engine<'a> {
         let mut failures = row["review_failures"].as_i64().unwrap_or(0);
         if role == "review" && status == "changes_requested" {
             failures += 1;
-            if failures >= self.run["review_limit"].as_i64().unwrap_or(3) {
+            if failures >= self.settings.review_limit {
                 state = "blocked";
                 retry = "pending";
                 message = format!("review limit reached: {message}");
@@ -1021,8 +1022,7 @@ impl<'a> Engine<'a> {
                 let prerequisite = blocker.is_some();
                 let failures =
                     row["gate_failures"].as_i64().unwrap_or(0) + i64::from(!prerequisite);
-                let blocked =
-                    prerequisite || failures >= self.run["gate_limit"].as_i64().unwrap_or(2);
+                let blocked = prerequisite || failures >= self.settings.gate_limit;
                 let message = format!("integration failed against {previous}: {error}");
                 let notice = self.store.atomic(|| {
                     self.store.0.execute("UPDATE tasks SET state=?,gate_failures=?,message=?,retry_state=? WHERE run_id=? AND id=?",
@@ -1099,7 +1099,7 @@ impl<'a> Engine<'a> {
         let quality = self.store.one("SELECT request FROM attempts WHERE run_id=? AND role='quality_review' AND state='ok' ORDER BY rowid DESC LIMIT 1",
             &[&self.id])?.map(|row| parse(&row["request"])).transpose()?.unwrap_or(Value::Null);
         let quality_note =
-            if quality["head"] == commit && quality["plan_revision"] == self.run["revision"] {
+            if quality["head"] == commit && quality["plan_revision"] == self.settings.revision {
                 " Review toàn nhánh đạt."
             } else {
                 ""
@@ -1113,7 +1113,10 @@ impl<'a> Engine<'a> {
                 if groups > 0 {
                     format!(" Cảnh báo: {groups} nhóm hàm Python trùng (xem status --json, vai trò quality_duplicates).")
                 } else {
-                    format!(" Cảnh báo: chưa kiểm tra được trùng lặp Python ({}).", string_or_empty(&result["error"]))
+                    format!(
+                        " Cảnh báo: chưa kiểm tra được trùng lặp Python ({}).",
+                        string_or_empty(&result["error"])
+                    )
                 }
             }
             _ => String::new(),
@@ -1300,7 +1303,7 @@ impl<'a> Engine<'a> {
                 }
                 for (role, state) in [("review", "ready_review"), ("build", "pending")] {
                     for task in array_or_empty(&self.plan["tasks"]) {
-                        if active.len() >= self.run["jobs"].as_u64().unwrap_or(1) as usize {
+                        if active.len() >= self.settings.jobs {
                             break;
                         }
                         let task_id = string_or_empty(&task["id"]);
@@ -1337,7 +1340,7 @@ impl<'a> Engine<'a> {
                         active.insert(key.clone(), request.clone());
                         let sender = send.clone();
                         let (repo, settings, plan, profile) =
-                            (self.repo, &self.run, &self.plan, &self.profile);
+                            (self.repo, &self.settings, &self.plan, &self.profile);
                         scope.spawn(move || {
                             let started = Instant::now();
                             let reply = run_assignment(repo, settings, plan, profile, &request);
@@ -1375,7 +1378,7 @@ impl<'a> Engine<'a> {
 
 fn run_assignment(
     repo: &Repo,
-    settings: &Value,
+    settings: &Settings,
     plan: &Value,
     profile: &Value,
     request: &Value,
@@ -1383,7 +1386,7 @@ fn run_assignment(
     let path = Path::new(string_or_empty(&request["worktree"]));
     let start = string_or_empty(&request["head"]);
     let task = &request["task"];
-    let timeout = settings["timeout"].as_u64().unwrap_or(900);
+    let timeout = settings.timeout;
     let is_build = request["role"] == "build";
     let worktree = request["builder_handoff"] == "worktree";
     let branch = if is_build {
@@ -1414,7 +1417,7 @@ fn run_assignment(
     } else {
         None
     };
-    let output = invoke(settings["agent"].as_str(), request, path, timeout, profile)?;
+    let output = invoke(settings.agent.as_deref(), request, path, timeout, profile)?;
     if let Some(index) = index {
         if matches!(string_or_empty(&output["status"]), "ready" | "done")
             && repo.git_at(&["ls-files", "--stage", "-z"], path)? != index

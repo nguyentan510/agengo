@@ -62,7 +62,11 @@ pub fn invoke(
         // the builder edits files and runs tests, the reviewer runs checks.
         let (tools, mode, allowed) = match role {
             "plan" => ("Read,Grep,Glob", "default", None),
-            "build" => ("Read,Grep,Glob,Edit,Write,Bash", "acceptEdits", Some("Bash")),
+            "build" => (
+                "Read,Grep,Glob,Edit,Write,Bash",
+                "acceptEdits",
+                Some("Bash"),
+            ),
             "review" => ("Read,Grep,Glob,Bash", "default", Some("Bash")),
             _ => bail!("unknown role: {role}"),
         };

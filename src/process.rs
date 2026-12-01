@@ -240,7 +240,13 @@ fn worktree_root(data: &Path, root: &Path) -> Result<PathBuf> {
         .and_then(|name| name.to_str())
         .unwrap_or("repo")
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .take(40)
         .collect();
     let unique = uuid::Uuid::new_v4().simple().to_string();
