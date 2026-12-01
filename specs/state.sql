@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS attempts (
 CREATE TABLE IF NOT EXISTS attempt_timings (
     attempt_id TEXT PRIMARY KEY, duration_ms INTEGER NOT NULL CHECK (duration_ms >= 0)
 );
+CREATE TABLE IF NOT EXISTS attempt_usage (
+    attempt_id TEXT PRIMARY KEY,
+    input_tokens INTEGER CHECK (input_tokens >= 0),
+    output_tokens INTEGER CHECK (output_tokens >= 0),
+    cache_read_tokens INTEGER CHECK (cache_read_tokens >= 0),
+    cache_write_tokens INTEGER CHECK (cache_write_tokens >= 0),
+    cost_usd REAL CHECK (cost_usd >= 0),
+    model TEXT
+);
 CREATE TABLE IF NOT EXISTS run_handoff (
     run_id TEXT PRIMARY KEY, mode TEXT NOT NULL
 );

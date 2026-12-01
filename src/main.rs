@@ -10,6 +10,7 @@ mod metrics;
 mod process;
 mod quality;
 mod store;
+mod usage;
 
 use anyhow::{bail, Result};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
@@ -203,13 +204,17 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
             let goal = json!(args.goal);
             request["goal"] = json!(text(&goal, "goal")?);
         }
-        let draft = adapter::invoke(
+        let invocation = adapter::invoke_measured(
             agent.as_deref(),
             &request,
             &repo.root,
             args.timeout,
             &profile,
-        )?;
+        );
+        if let Some(summary) = invocation.usage.as_ref().and_then(usage::describe) {
+            eprintln!("agengo: lượt soạn kế hoạch dùng {summary}");
+        }
+        let draft = invocation.reply?;
         contract::validate_version(&draft)?;
         if let Some(questions) = draft.get("questions") {
             if !questions.is_array() {

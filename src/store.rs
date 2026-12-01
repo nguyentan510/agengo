@@ -228,6 +228,28 @@ impl Store {
         Ok(rows)
     }
 
+    /// Store normalized usage for an attempt. A `None` usage records nothing.
+    pub fn record_usage(&self, attempt: &str, usage: Option<&Value>) -> Result<()> {
+        let Some(usage) = usage else {
+            return Ok(());
+        };
+        self.0.execute(
+            "INSERT OR REPLACE INTO attempt_usage
+             (attempt_id,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,model)
+             VALUES (?,?,?,?,?,?,?)",
+            params![
+                attempt,
+                usage["input_tokens"].as_i64(),
+                usage["output_tokens"].as_i64(),
+                usage["cache_read_tokens"].as_i64(),
+                usage["cache_write_tokens"].as_i64(),
+                usage["cost_usd"].as_f64(),
+                usage["model"].as_str()
+            ],
+        )?;
+        Ok(())
+    }
+
     pub fn record_duration(&self, attempt: &str, elapsed: Duration) -> Result<()> {
         let millis = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
         self.0.execute(

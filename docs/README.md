@@ -14,6 +14,7 @@
 | [specs/plan.schema.json](../specs/plan.schema.json) | JSON Schema của kế hoạch |
 | [specs/request.schema.json](../specs/request.schema.json) | Yêu cầu agengo gửi cho adapter (stdin) |
 | [specs/outcome.schema.json](../specs/outcome.schema.json) | Kết quả Builder và Reviewer trả về (stdout) |
+| [specs/usage.schema.json](../specs/usage.schema.json) | Số liệu token và chi phí (tuỳ chọn) adapter báo kèm kết quả |
 | [specs/planner-output.schema.json](../specs/planner-output.schema.json) | Kế hoạch nháp do vai trò `plan` trả về |
 | [specs/roles.yaml](../specs/roles.yaml), [specs/prompts/](../specs/prompts) | Vai trò và prompt mặc định; thay bằng `--roles` |
 | [specs/state.sql](../specs/state.sql) | Lược đồ SQLite lưu trạng thái run |

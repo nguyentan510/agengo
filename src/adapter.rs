@@ -44,12 +44,33 @@ impl std::fmt::Display for Action {
 }
 impl std::error::Error for Action {}
 
-pub fn invoke(
+/// An agent reply together with the token and cost usage it reported.
+pub struct Invocation {
+    pub reply: Result<Value>,
+    /// Normalized usage (see `crate::usage`); `None` when not reported or
+    /// when the process never produced output, for example on a timeout.
+    pub usage: Option<Value>,
+}
+
+pub fn invoke_measured(
     agent: Option<&str>,
     request: &Value,
     cwd: &Path,
     timeout: u64,
     profile: &Value,
+) -> Invocation {
+    let mut usage = None;
+    let reply = call(agent, request, cwd, timeout, profile, &mut usage);
+    Invocation { reply, usage }
+}
+
+fn call(
+    agent: Option<&str>,
+    request: &Value,
+    cwd: &Path,
+    timeout: u64,
+    profile: &Value,
+    usage: &mut Option<Value>,
 ) -> Result<Value> {
     let mut command = Command::new(agent.unwrap_or("claude"));
     command.current_dir(cwd);
@@ -100,6 +121,15 @@ pub fn invoke(
     }
     let output = run(&mut command, Some(payload.as_bytes()), Some(timeout))?;
     let mut result: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+    // Read usage before any error check: failed attempts are billed too.
+    *usage = if agent.is_none() {
+        crate::usage::from_claude(&result)
+    } else {
+        result
+            .as_object_mut()
+            .and_then(|object| object.remove("usage"))
+            .and_then(|raw| crate::usage::from_adapter(&raw))
+    };
     if agent.is_none() && result["is_error"] == true {
         let message = result["result"]
             .as_str()

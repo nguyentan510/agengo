@@ -42,7 +42,7 @@ Chạy một agent AI trực tiếp trên repo thì nhanh, nhưng khó kiểm so
 - 🧑‍⚖️ **Con người giữ quyết định:** duyệt kế hoạch trước khi chạy, chọn hướng A/B, sửa kế hoạch có phiên bản (`amend`), tạm dừng hoặc tiếp tục từng việc.
 - 🧬 **Cổng chất lượng:** phát hiện hàm Python trùng lặp bằng tree-sitter (`off`/`warn`/`block`), cộng với các lệnh lint hoặc test bạn khai báo thêm.
 - 💾 **Bền vững khi có sự cố:** trạng thái giao dịch trong SQLite, khoá chống hai tiến trình cùng chạy một run, timeout và giới hạn output cho agent.
-- 📊 **Minh bạch:** `status --json` ghi lại từng lượt (request, kết quả, thời gian); `metrics` thống kê thời gian và số lần làm lại.
+- 📊 **Minh bạch chi phí:** `status --json` ghi lại từng lượt (request, kết quả, thời gian, token, chi phí); `agengo metrics` cộng dồn token và chi phí theo vai trò và theo đầu việc, với Claude Code hoặc bất kỳ adapter nào báo [`usage`](docs/huong-dan.md#số-liệu-token-và-chi-phí-tuỳ-chọn).
 
 ## Cách hoạt động
 
@@ -127,7 +127,7 @@ agengo kiểm tra phạm vi file, commit SHA, index và nhánh sau mỗi lượt
 Chưa. agengo dùng process group và API POSIX nên hiện hỗ trợ Linux và macOS. Trên Windows có thể dùng qua WSL.
 
 **Chi phí bao nhiêu?**
-Bản thân agengo miễn phí. Chi phí phát sinh từ agent bạn dùng, ví dụ lượt gọi Claude Code. Mỗi việc tốn ít nhất một lượt build và một lượt review; `agengo metrics` cho biết số lượt đã chạy.
+Bản thân agengo miễn phí. Chi phí phát sinh từ agent bạn dùng, ví dụ lượt gọi Claude Code. Mỗi việc tốn ít nhất một lượt build và một lượt review; với việc nhỏ, lượt review có thể tốn gần bằng lượt build. `agengo metrics` cho biết số token và chi phí thực tế theo từng vai trò và từng đầu việc. Việc ghi số liệu này thêm khoảng 1 ms mỗi lượt và không phát sinh lệnh gọi API nào.
 
 ## Tài liệu
 

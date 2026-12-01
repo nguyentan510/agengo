@@ -51,6 +51,10 @@ fn main() -> Result<()> {
             incident_is_answerable_by_code,
         ),
         ("clean_keeps_unfinished_refs", clean_keeps_unfinished_refs),
+        (
+            "usage_is_recorded_per_attempt",
+            usage_is_recorded_per_attempt,
+        ),
         ("claude_code_end_to_end", claude_code_end_to_end),
     ];
     for (name, verify) in cases {
@@ -473,6 +477,62 @@ fn clean_keeps_unfinished_refs() -> Result<()> {
     Ok(())
 }
 
+fn usage_is_recorded_per_attempt() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    repo.start(
+        &plan(vec![
+            task("a", "out/a.txt", &[]),
+            task("b", "out/b.txt", &[]),
+        ]),
+        0,
+        &["--jobs", "2"],
+    )?;
+    let status = repo.status()?;
+    let attempts = status["attempts"].as_array().context("missing attempts")?;
+    let build = attempts
+        .iter()
+        .find(|attempt| attempt["role"] == "build")
+        .context("missing build")?;
+    assert_eq!(
+        build["usage"],
+        json!({"input_tokens":100,"output_tokens":20,"cache_read_tokens":5,
+            "cost_usd":0.25,"model":"fixture-model"})
+    );
+    assert!(
+        build["result"].get("usage").is_none(),
+        "usage is kept out of the result"
+    );
+    let review = attempts
+        .iter()
+        .find(|attempt| attempt["role"] == "review")
+        .context("missing review")?;
+    assert!(
+        review.get("usage").is_none(),
+        "unreported usage stays absent"
+    );
+
+    let metrics: Value = serde_json::from_str(&repo.cli(0, &["metrics", "demo", "--json"])?)?;
+    let role = |name: &str| {
+        metrics["roles"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["role"] == name).cloned())
+            .unwrap_or_default()
+    };
+    assert_eq!(role("build")["input_tokens"], 200);
+    assert_eq!(role("build")["metered_count"], 2);
+    assert_eq!(role("review")["metered_count"], 0);
+    assert!(role("review").get("input_tokens").is_none());
+    assert_eq!(metrics["usage_total"]["output_tokens"], 40);
+    assert_eq!(metrics["usage_total"]["cost_usd"], 0.5);
+    assert_eq!(metrics["tasks"][0]["input_tokens"], 100);
+    let text = repo.cli(0, &["metrics", "demo"])?;
+    assert!(
+        text.contains("- Tổng · token vào 200, ra 40, cache đọc 10 · $0.5000"),
+        "{text}"
+    );
+    Ok(())
+}
+
 /// Runs only with AGENGO_CLAUDE_E2E=1 because it calls the Claude API.
 fn claude_code_end_to_end() -> Result<()> {
     if env::var("AGENGO_CLAUDE_E2E").as_deref() != Ok("1") {
@@ -492,6 +552,18 @@ fn claude_code_end_to_end() -> Result<()> {
     let status = repo.status()?;
     assert_eq!(status["run"]["state"], "done");
     assert_eq!(repo.git(&["show", "af/demo:hello.txt"])?, "hello world");
+    let metered = status["attempts"]
+        .as_array()
+        .context("missing attempts")?
+        .iter()
+        .filter(|attempt| matches!(attempt["role"].as_str(), Some("build" | "review")))
+        .all(|attempt| {
+            attempt["usage"]["output_tokens"]
+                .as_u64()
+                .is_some_and(|tokens| tokens > 0)
+                && attempt["usage"]["cost_usd"].is_number()
+        });
+    assert!(metered, "Claude Code attempts report tokens and cost");
     assert_eq!(repo.extra_worktrees()?, 0);
     Ok(())
 }

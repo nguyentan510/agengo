@@ -1,5 +1,5 @@
 use crate::{
-    adapter::{invoke, Action},
+    adapter::{invoke_measured, Action},
     context,
     contract::{array_or_empty, criteria, owns, quality, string_or_empty, text},
     engine::{id, verify_reply, Engine},
@@ -156,15 +156,18 @@ fn review(
     let mut report = json!({});
     let mut changes = (Vec::new(), Vec::new());
     let started = Instant::now();
+    let mut usage = None;
     let outcome = (|| -> Result<()> {
         engine.repo.worktree(&path, commit, None)?;
-        let result = invoke(
+        let invocation = invoke_measured(
             engine.settings.agent.as_deref(),
             &request,
             &path,
             engine.timeout(),
             &engine.profile,
-        )?;
+        );
+        usage = invocation.usage;
+        let result = invocation.reply?;
         report["review"] = result.clone();
         verify_reply(&request, &result)?;
         let status = text(&result["status"], "integrated review status")?;
@@ -234,6 +237,7 @@ fn review(
     }
     engine.store.atomic(|| {
         engine.store.record_duration(&attempt, elapsed)?;
+        engine.store.record_usage(&attempt, usage.as_ref())?;
         context::save(engine.store, &request, changes.0, changes.1)?;
         engine.result(
             &attempt,

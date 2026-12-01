@@ -37,7 +37,10 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
             .collect::<Result<Vec<_>>>()?;
         let attempts = store
             .rows(
-                "SELECT a.*, t.duration_ms FROM attempts a LEFT JOIN attempt_timings t ON t.attempt_id=a.id
+                "SELECT a.*, t.duration_ms, u.attempt_id AS usage_attempt, u.input_tokens, u.output_tokens,
+                 u.cache_read_tokens, u.cache_write_tokens, u.cost_usd, u.model
+                 FROM attempts a LEFT JOIN attempt_timings t ON t.attempt_id=a.id
+                 LEFT JOIN attempt_usage u ON u.attempt_id=a.id
                  WHERE a.run_id=? ORDER BY a.rowid",
                 &[&id],
             )?
@@ -47,6 +50,18 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
                 row["result"] = parse(&row["result"])?;
                 if row["duration_ms"].is_null() {
                     row.as_object_mut().unwrap().remove("duration_ms");
+                }
+                // Fold usage columns into one object; absent means "not reported".
+                let object = row.as_object_mut().unwrap();
+                let metered = !object.remove("usage_attempt").unwrap_or(Value::Null).is_null();
+                let mut usage = serde_json::Map::new();
+                for field in crate::usage::TOKEN_FIELDS.iter().chain(&["cost_usd", "model"]) {
+                    if let Some(value) = object.remove(*field).filter(|value| !value.is_null()) {
+                        usage.insert((*field).into(), value);
+                    }
+                }
+                if metered {
+                    object.insert("usage".into(), Value::Object(usage));
                 }
                 Ok(row)
             })

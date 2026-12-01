@@ -49,7 +49,7 @@ Running an agent directly on your repository is fast but hard to control. It may
 - 🧑‍⚖️ **Human in the loop:** approve plans before they run, choose between options A and B, amend the plan as a new revision, and pause or resume individual tasks.
 - 🧬 **Quality gates:** tree-sitter–based detection of duplicated Python functions (`off`/`warn`/`block`), plus any lint or test commands you add.
 - 💾 **Crash-safe:** transactional SQLite state, a per-run lock, and timeouts and output limits for agent processes.
-- 📊 **Auditable:** `status --json` records every attempt's request, result and duration; `metrics` summarizes time spent and rework.
+- 📊 **Cost transparency:** `status --json` records every attempt's request, result, duration, tokens and cost; `agengo metrics` totals tokens and cost per role and per task, for Claude Code or any adapter that reports [`usage`](#token-and-cost-usage).
 
 ## How it works
 
@@ -135,7 +135,7 @@ Commands are argv arrays and never go through a shell. Use `["sh", "-c", "..."]`
 | `plan --file F` / `--goal G` / `--from F` | Validate a plan, or have the agent draft one |
 | `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run (`--review-limit`, `--gate-limit`, `--timeout`, `--builder-handoff worktree\|commit`, `--agent`, `--await-approval`) |
 | `resume ID` / `resume ID --task T` / `pause ID --task T` | Continue a run, unpause a task, pause a task |
-| `status ID [--json]` · `inbox ID [--json]` · `metrics ID [--json]` | Progress, pending requests, timing |
+| `status ID [--json]` · `inbox ID [--json]` · `metrics ID [--json]` | Progress, pending requests, timing, tokens and cost |
 | `respond ID Y-xx --choice A\|B\|approve\|reject --note N [--plan F]` | Answer a request |
 | `resolve ID TASK --note N` · `amend ID PLAN --note N` | Reopen a blocked task · approve a new plan revision |
 | `clean ID` | Remove the run's worktrees (and its temporary refs once delivered) |
@@ -151,6 +151,10 @@ With `--agent <exe>`, agengo runs the executable once per assignment, inside the
 {"status": "done", "head": "<sha>", "summary": "…", "blocker": null,
  "findings": [], "finding_resolutions": [], "resolved_conflicts": []}
 ```
+
+### Token and cost usage
+
+An adapter may add an optional top-level `usage` object, following [specs/usage.schema.json](specs/usage.schema.json): `input_tokens` (uncached input), `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd` and `model`. Malformed fields are dropped and never fail an attempt. agengo does not price tokens itself. For Claude Code, usage and `total_cost_usd` are read automatically. Mappings for the Anthropic, OpenAI, Gemini and Ollama APIs are in the [user guide](docs/huong-dan.md#số-liệu-token-và-chi-phí-tuỳ-chọn).
 
 The Builder returns `done` (commit handoff) or `ready` (worktree handoff). The Reviewer returns `pass` or `changes_requested`. Any role may return `blocked` with a `blocker` (`action`, `decision` or `information`). A non-zero exit, output that is not JSON, or a timeout becomes a `Y-xx` decision. A complete reference adapter lives in [tests/support/mod.rs](tests/support/mod.rs).
 
@@ -172,7 +176,7 @@ State is kept in `.git/agent-flow/state.sqlite3`. Temporary worktrees live under
 No. agengo checks file scope, commit SHAs, the index and branches after every attempt, but agents can run Bash. For untrusted code or agents, run agengo inside a container or VM.
 
 **What does it cost?**
-agengo itself is free. You pay for the agent you use, such as Claude Code. Every task needs at least one build attempt and one review attempt; `agengo metrics` shows how many ran.
+agengo itself is free. You pay for the agent you use, such as Claude Code. Every task needs at least one build attempt and one review attempt, and on small tasks the review can cost nearly as much as the build. `agengo metrics` reports real tokens and cost per role and per task. Recording them adds about 1 ms per attempt and makes no extra API calls.
 
 ## Documentation
 

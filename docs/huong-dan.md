@@ -84,7 +84,7 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 | `respond ID Y-xx ...` | Trả lời yêu cầu (xem dưới) |
 | `resolve ID T --note N` | Ghi hướng xử lý và mở lại việc đang bị chặn |
 | `amend ID PLAN --note N` | Duyệt bản kế hoạch mới (chỉ được đổi các việc chưa bắt đầu hoặc đang bị chặn) |
-| `metrics ID [--json]` | Thời gian các lượt và số lượt làm lại |
+| `metrics ID [--json]` | Thời gian, token và chi phí theo vai trò, theo đầu việc và tổng; số lượt làm lại |
 | `clean ID` | Xoá worktree của run. Với run đã bàn giao thì xoá cả các ref tạm |
 | `roles [--file F]` | Kiểm tra bộ vai trò và prompt tuỳ chỉnh |
 
@@ -165,6 +165,35 @@ Kết quả:
 - Thoát với mã khác 0, in ra dữ liệu không phải JSON, hoặc quá `--timeout` đều được coi là sự cố. Việc đó bị chặn và sinh yêu cầu `decision`.
 
 Ví dụ adapter đầy đủ: [`tests/support/mod.rs`](../tests/support/mod.rs) (hàm `adapter`).
+
+### Số liệu token và chi phí (tuỳ chọn)
+
+Adapter có thể thêm một object `usage` ở cấp ngoài cùng của kết quả, bên cạnh `status`, theo [specs/usage.schema.json](../specs/usage.schema.json). agengo lưu số liệu này cho từng lượt, hiển thị trong `status --json` và cộng dồn trong `agengo metrics` theo vai trò, theo đầu việc và cho cả run.
+
+```json
+{"status": "done", "head": "<sha>", "summary": "…", "blocker": null,
+ "findings": [], "finding_resolutions": [], "resolved_conflicts": [],
+ "usage": {"input_tokens": 1200, "output_tokens": 300, "cache_read_tokens": 0,
+           "cache_write_tokens": 0, "cost_usd": 0.012, "model": "my-model"}}
+```
+
+- Mọi trường đều không bắt buộc. Trường sai kiểu hoặc âm bị bỏ qua; lượt chạy không bao giờ thất bại chỉ vì số liệu này.
+- `input_tokens` là phần input **không** đọc từ cache.
+- agengo không tự tính giá. Nếu biết chi phí, adapter tự điền `cost_usd`.
+- Lượt không báo `usage` được ghi là "chưa có số liệu", không phải 0. Lượt bị huỷ vì quá thời gian không có số liệu.
+- Với Claude Code, agengo tự đọc `usage`, `total_cost_usd` và `modelUsage` từ JSON của `claude -p`.
+
+Ánh xạ từ các nhà cung cấp phổ biến (tên trường theo API của từng bên):
+
+| Trường agengo | Anthropic API | OpenAI Chat Completions | OpenAI Responses | Gemini (`usageMetadata`) | Ollama |
+|---|---|---|---|---|---|
+| `input_tokens` | `input_tokens` | `prompt_tokens − prompt_tokens_details.cached_tokens` | `input_tokens − input_tokens_details.cached_tokens` | `promptTokenCount − cachedContentTokenCount` | `prompt_eval_count` |
+| `output_tokens` | `output_tokens` | `completion_tokens` | `output_tokens` | `candidatesTokenCount + thoughtsTokenCount` | `eval_count` |
+| `cache_read_tokens` | `cache_read_input_tokens` | `prompt_tokens_details.cached_tokens` | `input_tokens_details.cached_tokens` | `cachedContentTokenCount` | — |
+| `cache_write_tokens` | `cache_creation_input_tokens` | — | — | — | — |
+
+Nếu agent của bạn gọi model nhiều lần trong một lượt, hãy cộng dồn trước khi trả về.
+
 
 ### Claude Code
 

@@ -16,6 +16,7 @@
 - Khi nhánh `af/<run>` bị sửa từ bên ngoài, thông báo lỗi kèm lệnh `git update-ref` để khôi phục.
 
 ### Thêm mới
+- **Ghi token và chi phí cho từng lượt agent.** Với Claude Code, agengo tự đọc `usage`, `total_cost_usd` và `modelUsage`. Adapter riêng có thể báo object `usage` trung lập theo [specs/usage.schema.json](specs/usage.schema.json). `status --json` hiển thị số liệu của từng lượt; `metrics` cộng dồn theo vai trò, theo đầu việc và cho cả run. Bảng mới `attempt_usage` được thêm vào cơ sở dữ liệu cũ, không cần migrate. Chi phí ghi khoảng 1 ms mỗi lượt.
 - Lệnh `agengo clean <run>`.
 - System test cho chế độ commit, vòng finding của review, lựa chọn B (sửa kế hoạch), yêu cầu từ sự cố, `clean`, `metrics`, hai chế độ của cổng trùng lặp, và một test chạy Claude Code thật khi bật `AGENGO_CLAUDE_E2E=1`.
 - Kiểu dữ liệu `Settings` cho cấu hình run, và kiểu lỗi `DependencyMissing`, `VerifyFailed`, `DuplicatesFound` thay cho việc so khớp chuỗi lỗi.

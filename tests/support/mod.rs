@@ -236,12 +236,15 @@ pub fn adapter() -> Result<()> {
             if scenario == "out-of-scope" {
                 fs::write("outside.txt", "Unowned change\n")?;
             }
+            // Builders report usage; reviewers do not, so tests cover both.
+            let usage = json!({"input_tokens":100, "output_tokens":20, "cache_read_tokens":5,
+                "cost_usd":0.25, "model":"fixture-model", "unknown_field":true});
             if request["builder_handoff"] == "commit" {
                 git_here(&["add", "--all"])?;
                 git_here(&["commit", "--quiet", "-m", "Fixture build"])?;
-                json!({"status":"done", "head":git_here(&["rev-parse", "HEAD"])?, "summary":"Committed"})
+                json!({"status":"done", "head":git_here(&["rev-parse", "HEAD"])?, "summary":"Committed", "usage":usage})
             } else {
-                json!({"status":"ready", "head":head, "summary":"Worktree updated"})
+                json!({"status":"ready", "head":head, "summary":"Worktree updated", "usage":usage})
             }
         }
         Some("review") if scenario == "review-cycle" => {

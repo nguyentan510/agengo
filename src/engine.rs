@@ -1,7 +1,7 @@
 use crate::failure::{DependencyMissing, DuplicatesFound, VerifyFailed};
 use crate::process::CANCEL_ASSIGNMENTS;
 use crate::{
-    adapter::{invoke, Action},
+    adapter::{invoke_measured, Action},
     context,
     contract::{array_or_empty, overlaps, string_or_empty, text},
     handoff, inbox,
@@ -1343,8 +1343,9 @@ impl<'a> Engine<'a> {
                             (self.repo, &self.settings, &self.plan, &self.profile);
                         scope.spawn(move || {
                             let started = Instant::now();
-                            let reply = run_assignment(repo, settings, plan, profile, &request);
-                            let _ = sender.send((key, started.elapsed(), reply));
+                            let (usage, reply) =
+                                run_assignment(repo, settings, plan, profile, &request);
+                            let _ = sender.send((key, started.elapsed(), usage, reply));
                         });
                     }
                 }
@@ -1357,19 +1358,21 @@ impl<'a> Engine<'a> {
                     return Ok(false);
                 }
                 integrated = now_integrated;
-                if let Ok((key, elapsed, reply)) =
+                if let Ok((key, elapsed, usage, reply)) =
                     receive.recv_timeout(std::time::Duration::from_millis(250))
                 {
                     self.store.record_duration(&key, elapsed)?;
+                    self.store.record_usage(&key, usage.as_ref())?;
                     let request = active.remove(&key).context("unknown completed attempt")?;
                     self.complete(&request, reply)?;
                 }
             }
         });
         CANCEL_ASSIGNMENTS.store(false, Ordering::Relaxed);
-        let timings = receive
-            .try_iter()
-            .try_for_each(|(key, elapsed, _)| self.store.record_duration(&key, elapsed));
+        let timings = receive.try_iter().try_for_each(|(key, elapsed, usage, _)| {
+            self.store.record_duration(&key, elapsed)?;
+            self.store.record_usage(&key, usage.as_ref())
+        });
         let completed = result?;
         timings?;
         Ok(completed)
@@ -1382,6 +1385,19 @@ fn run_assignment(
     plan: &Value,
     profile: &Value,
     request: &Value,
+) -> (Option<Value>, Result<AssignmentOutput>) {
+    let mut usage = None;
+    let result = prepare_and_invoke(repo, settings, plan, profile, request, &mut usage);
+    (usage, result)
+}
+
+fn prepare_and_invoke(
+    repo: &Repo,
+    settings: &Settings,
+    plan: &Value,
+    profile: &Value,
+    request: &Value,
+    usage: &mut Option<Value>,
 ) -> Result<AssignmentOutput> {
     let path = Path::new(string_or_empty(&request["worktree"]));
     let start = string_or_empty(&request["head"]);
@@ -1417,7 +1433,9 @@ fn run_assignment(
     } else {
         None
     };
-    let output = invoke(settings.agent.as_deref(), request, path, timeout, profile)?;
+    let invocation = invoke_measured(settings.agent.as_deref(), request, path, timeout, profile);
+    *usage = invocation.usage;
+    let output = invocation.reply?;
     if let Some(index) = index {
         if matches!(string_or_empty(&output["status"]), "ready" | "done")
             && repo.git_at(&["ls-files", "--stage", "-z"], path)? != index
