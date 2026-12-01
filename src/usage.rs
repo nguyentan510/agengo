@@ -81,6 +81,47 @@ pub fn from_claude(envelope: &Value) -> Option<Value> {
     finish(usage)
 }
 
+/// Usage of two calls billed to one attempt, such as a review and the
+/// verification of its findings. A field is the sum of what either reported;
+/// models are listed once each.
+pub fn combine(first: Option<Value>, second: Option<Value>) -> Option<Value> {
+    let (first, second) = match (first, second) {
+        (Some(first), Some(second)) => (first, second),
+        (only, None) | (None, only) => return only,
+    };
+    let mut usage = Map::new();
+    for field in TOKEN_FIELDS {
+        let values: Vec<_> = [&first, &second]
+            .iter()
+            .filter_map(|usage| usage[field].as_u64())
+            .collect();
+        if !values.is_empty() {
+            usage.insert(field.into(), json!(values.iter().sum::<u64>()));
+        }
+    }
+    let costs: Vec<_> = [&first, &second]
+        .iter()
+        .filter_map(|usage| usage["cost_usd"].as_f64())
+        .collect();
+    if !costs.is_empty() {
+        usage.insert("cost_usd".into(), json!(costs.iter().sum::<f64>()));
+    }
+    let mut models: Vec<&str> = Vec::new();
+    for name in [&first, &second]
+        .iter()
+        .filter_map(|usage| usage["model"].as_str())
+        .flat_map(|names| names.split(','))
+    {
+        if !models.contains(&name) {
+            models.push(name);
+        }
+    }
+    if !models.is_empty() {
+        usage.insert("model".into(), json!(models.join(",")));
+    }
+    finish(usage)
+}
+
 /// One-line human summary, or `None` when nothing was reported.
 pub fn describe(usage: &Value) -> Option<String> {
     let mut parts = Vec::new();
@@ -150,5 +191,21 @@ mod tests {
             Some("tokens in 10, out 5 · $0.5000")
         );
         assert_eq!(describe(&json!({"model":"m"})), None);
+    }
+
+    #[test]
+    fn combined_usage_adds_fields_and_lists_models_once() {
+        let review = json!({"input_tokens":10,"output_tokens":5,"cost_usd":0.5,"model":"a,b"});
+        let verify = json!({"input_tokens":3,"cache_read_tokens":7,"cost_usd":0.25,"model":"b"});
+        assert_eq!(
+            combine(Some(review.clone()), Some(verify)),
+            Some(
+                json!({"input_tokens":13,"output_tokens":5,"cache_read_tokens":7,
+                "cost_usd":0.75,"model":"a,b"})
+            )
+        );
+        assert_eq!(combine(Some(review.clone()), None), Some(review.clone()));
+        assert_eq!(combine(None, Some(review.clone())), Some(review));
+        assert_eq!(combine(None, None), None);
     }
 }

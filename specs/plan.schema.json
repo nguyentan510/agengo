@@ -183,6 +183,9 @@
         },
         "review": {
           "type": "boolean"
+        },
+        "verify_findings": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false

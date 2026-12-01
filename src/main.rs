@@ -15,6 +15,7 @@ mod process;
 mod quality;
 mod store;
 mod usage;
+mod verification;
 
 use anyhow::{bail, Result};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
