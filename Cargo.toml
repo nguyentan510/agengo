@@ -7,6 +7,10 @@ description = "Orchestrate AI coding agents (Claude Code) to build, verify, revi
 keywords = ["ai-agent", "claude-code", "git-worktree", "code-review", "orchestration"]
 categories = ["command-line-utilities", "development-tools"]
 readme = "README.md"
+license = "MIT"
+repository = "https://github.com/nguyentan510/agengo"
+homepage = "https://github.com/nguyentan510/agengo"
+documentation = "https://github.com/nguyentan510/agengo/blob/main/docs/guide.md"
 include = [
     "/src/**",
     "/specs/**",
@@ -16,6 +20,7 @@ include = [
     "/README.vi.md",
     "/docs/**",
     "/CHANGELOG.md",
+    "/LICENSE",
 ]
 
 [[test]]
@@ -36,3 +41,8 @@ libc = "0.2"
 ctrlc = "3"
 tree-sitter = "0.25"
 tree-sitter-python = "0.25"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"
