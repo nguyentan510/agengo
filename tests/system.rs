@@ -1462,9 +1462,11 @@ fn principles_reach_the_agents() -> Result<()> {
 
     fs::write(
         &path,
-        template.replace(
-            "## Commands\n",
+        // Line endings depend on the checkout, so match the heading alone.
+        template.replacen(
+            "## Commands",
             "## Commands\n\nRun the tests with python3 -m unittest.\n",
+            1,
         ),
     )?;
     let again = repo.cli(0, &["init"])?;
