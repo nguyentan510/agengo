@@ -10,6 +10,7 @@
 - **A check that left a background process running was reported as a timeout.** A command such as `sh -c "server & run-tests"` succeeded, but agengo waited for the background process to close its output and failed the check after `--timeout` (15 minutes by default). agengo now waits 2 seconds after the command exits, then stops what is left in its process group.
 
 ### Changed
+- **Build candidates are pinned under `refs/agengo/builds/<run>/<attempt>`** instead of `refs/agent-flow/builds/…`, matching the project name. Refs left by 0.3.x are moved automatically by the next command that works on runs (`run`, `resume`, `respond`, `status`, `clean`, …), so paused runs resume with the same candidates. The state directory `.git/agent-flow/` keeps its name.
 - Repository hooks no longer run during agengo's own merges and worktree operations. Hooks still run for Git commands the agents themselves execute.
 - A setup command that installs hooks or changes Git configuration (for example husky or pre-commit) stops the run once with an `action` request; resuming accepts the change.
 

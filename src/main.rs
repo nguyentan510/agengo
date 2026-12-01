@@ -354,6 +354,7 @@ fn execution(cli: Cli) -> Result<i32> {
         return Ok(0);
     }
     let repo = Repo::open(&cli.repo)?;
+    handoff::migrate_legacy_refs(&repo)?;
     if let Command::Run(args) = cli.command {
         return Ok(if start(&repo, args)? { 0 } else { 2 });
     }

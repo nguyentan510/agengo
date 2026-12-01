@@ -59,7 +59,7 @@ pub fn cleanup(repo: &Repo, id: &str, refs: bool) -> Result<String> {
     let deleted = if refs {
         repo.delete_refs(&[
             &format!("refs/heads/af-work/{id}/"),
-            &format!("refs/agent-flow/builds/{id}/"),
+            &format!("{}/{id}/", handoff::BUILD_REFS),
         ])?
         .len()
     } else {

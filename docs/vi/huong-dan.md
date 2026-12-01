@@ -104,7 +104,7 @@ pending → building → [verifying] → ready_review → reviewing → passed �
 ```
 
 1. **Build.** Builder làm việc trong worktree mới, trên nhánh `af-work/<run>/<task>/<attempt>`. Có hai chế độ bàn giao:
-   - `worktree` (mặc định với Claude Code): Builder chỉ sửa file. agengo tự ghi lại thay đổi thành commit và ghim nó tại `refs/agent-flow/builds/...`.
+   - `worktree` (mặc định với Claude Code): Builder chỉ sửa file. agengo tự ghi lại thay đổi thành commit và ghim nó tại `refs/agengo/builds/...`.
    - `commit` (mặc định với `--agent`): Builder tự commit lên nhánh được giao.
 2. **Kiểm tra bản build.** `setup` và `verify` của việc chạy trên commit ứng viên, trong worktree sạch. Reviewer chỉ nhận commit đã đạt bước này.
 3. **Review.** Reviewer phải trả lời đúng SHA được giao. Nếu yêu cầu sửa, các finding (`F-01`…) được chuyển cho Builder ở lượt sau. Quá `--review-limit` lượt thì run hỏi ý bạn.
@@ -148,7 +148,7 @@ quality:
 | Trạng thái, bằng chứng | `.git/agent-flow/state.sqlite3` (dùng chung giữa các worktree của repo) |
 | Worktree của agent | `~/.cache/agengo/worktrees/<repo>-<id>/<run>/<bước>/<lượt>`. Thứ tự ưu tiên: `$AGENGO_WORKTREES`, rồi `$XDG_CACHE_HOME/agengo/worktrees`. Vị trí được chọn lần đầu sẽ ghi vào `.git/agent-flow/worktree-root` |
 | Nhánh kết quả | `refs/heads/af/<run>` |
-| Ref tạm | `refs/heads/af-work/<run>/…`, `refs/agent-flow/builds/<run>/…` |
+| Ref tạm | `refs/heads/af-work/<run>/…`, `refs/agengo/builds/<run>/…` |
 
 Worktree nằm **ngoài `.git`**, vì Claude Code từ chối ghi file dưới thư mục `.git/`. Worktree của từng bước được xoá ngay khi bước đó xong. Riêng worktree của Builder bị chặn được giữ lại để bạn xem. Khi bàn giao, agengo xoá mọi worktree và ref tạm của run. `agengo clean ID` dọn thủ công. Với run chưa bàn giao, lệnh này giữ lại các ref tạm vì commit của các việc dở dang vẫn cần chúng.
 

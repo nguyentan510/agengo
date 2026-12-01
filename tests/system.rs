@@ -22,6 +22,10 @@ fn main() -> Result<()> {
         ("builder_scope_is_enforced", builder_scope_is_enforced),
         ("planted_git_hook_blocks_run", planted_git_hook_blocks_run),
         (
+            "legacy_build_refs_are_migrated",
+            legacy_build_refs_are_migrated,
+        ),
+        (
             "review_must_attest_candidate_sha",
             review_must_attest_candidate_sha,
         ),
@@ -193,6 +197,49 @@ fn planted_git_hook_blocks_run() -> Result<()> {
         !repo.path("repo/.git/hook-ran").exists(),
         "agengo ran a planted hook"
     );
+    Ok(())
+}
+
+/// A run paused by a version that pinned candidates under refs/agent-flow
+/// resumes with the same candidate under refs/agengo.
+fn legacy_build_refs_are_migrated() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let checker = repo.path("verify-output");
+    let mut item = task("a", "out/a.txt", &[]);
+    item["verify"] = json!([[checker]]);
+    repo.start(&plan(vec![item]), 2, &[])?;
+
+    let before = repo.status()?;
+    let candidate = before["build_handoffs"][0]["candidate"]
+        .as_str()
+        .context("missing candidate")?
+        .to_owned();
+    let attempt = before["build_handoffs"][0]["attempt_id"]
+        .as_str()
+        .context("missing attempt id")?
+        .to_owned();
+    let current = format!("refs/agengo/builds/demo/{attempt}");
+    let legacy = format!("refs/agent-flow/builds/demo/{attempt}");
+    assert_eq!(repo.git(&["rev-parse", &current])?, candidate);
+    // Simulate the layout left by agengo 0.3.
+    repo.git(&["update-ref", &legacy, &candidate])?;
+    repo.git(&["update-ref", "-d", &current])?;
+
+    let code = before["requests"][0]["code"]
+        .as_str()
+        .context("missing action request")?;
+    fs::write(&checker, "#!/bin/sh\ntest -s out/a.txt\n")?;
+    fs::set_permissions(&checker, fs::Permissions::from_mode(0o755))?;
+    repo.cli(0, &["respond", "demo", code, "--note", "Verifier ready"])?;
+    assert_eq!(repo.refs("refs/agent-flow/")?, 0);
+    assert_eq!(repo.git(&["rev-parse", &current])?, candidate);
+    repo.cli(0, &["resume", "demo"])?;
+
+    let after = repo.status()?;
+    assert_eq!(after["run"]["state"], "done");
+    assert_eq!(after["build_handoffs"][0]["candidate"], candidate.as_str());
+    // Delivery removes the run's temporary refs from the new namespace.
+    assert_eq!(repo.refs("refs/agengo/")?, 0);
     Ok(())
 }
 
