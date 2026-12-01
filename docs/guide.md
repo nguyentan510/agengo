@@ -169,6 +169,7 @@ Result:
 - Reviewer: `pass` or `changes_requested`, with `head` equal to the SHA it was given. New findings go in `findings` with an `acceptance_id`; existing findings are answered in `finding_resolutions`.
 - Any role may return `blocked` with a `blocker` (`action`/`decision`/`information`). agengo turns it into a `Y-xx` request.
 - A non-zero exit, output that is not JSON, or exceeding `--timeout` is an incident: the task is blocked with a `decision` request.
+- agengo checks the result when it arrives: `status`, `blocker.kind`, `blocker.recommended_choice` and `finding_resolutions[].status` must be one of the listed values, `summary` must be a non-empty string, and every field must have the type in the schema. A result that breaks these rules is an incident whose message names the field, for example `invalid agent reply: unknown variant "finished"`. Missing lists count as empty, and unknown fields are ignored, so an adapter may add its own data. If the result echoes `attempt_id`, `run_id`, `plan_revision` or `task_id`, they must match the request.
 
 A complete reference adapter lives in [`tests/support/mod.rs`](../tests/support/mod.rs) (function `adapter`).
 

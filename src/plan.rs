@@ -171,16 +171,6 @@ impl Task {
     pub fn depends_on(&self, id: &str) -> bool {
         self.depends.iter().any(|dep| dep == id)
     }
-
-    /// Read the task copied into an agent request.
-    pub fn from_value(value: &Value) -> Result<Self> {
-        Self::deserialize(value).context("request does not carry a valid task")
-    }
-
-    /// The task as it travels in agent requests and status output.
-    pub fn to_value(&self) -> Value {
-        serde_json::to_value(self).expect("a task always serializes to JSON")
-    }
 }
 
 #[cfg(test)]

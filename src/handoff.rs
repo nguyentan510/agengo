@@ -1,9 +1,10 @@
 use crate::{
-    contract::{array_or_empty, owns, string_list, string_or_empty},
+    agent::{Assignment, Outcome},
+    contract::{array_or_empty, owns, string_or_empty},
     process::{checked, git_command, run, Repo},
     store::parse,
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path};
 
@@ -12,12 +13,8 @@ pub const BUILD_REFS: &str = "refs/agengo/builds";
 /// Namespace used for build candidates by agengo 0.3.x and earlier.
 const LEGACY_BUILD_REFS: &str = "refs/agent-flow/builds";
 
-pub fn reference(request: &Value) -> String {
-    format!(
-        "{BUILD_REFS}/{}/{}",
-        string_or_empty(&request["run_id"]),
-        string_or_empty(&request["attempt_id"])
-    )
+pub fn reference(request: &Assignment) -> String {
+    format!("{BUILD_REFS}/{}/{}", request.run_id, request.attempt_id)
 }
 
 /// Move build candidates pinned by older versions to `BUILD_REFS`, so that
@@ -57,8 +54,8 @@ fn conflicts(repo: &Repo, path: &Path) -> Result<BTreeSet<String>> {
         .collect())
 }
 
-pub fn prepare(repo: &Repo, request: &Value, path: &Path) -> Result<()> {
-    if let Some(parent) = request["merge_parent"].as_str() {
+pub fn prepare(repo: &Repo, request: &Assignment, path: &Path) -> Result<()> {
+    if let Some(parent) = request.merge_parent.as_deref() {
         let output = repo.raw(
             &["merge", "--no-ff", "--no-commit", "--no-edit", parent],
             path,
@@ -68,10 +65,9 @@ pub fn prepare(repo: &Repo, request: &Value, path: &Path) -> Result<()> {
             if unresolved.is_empty() {
                 checked(output, "could not prepare the integration merge")?;
             }
-            let scopes = string_list(&request["task"]["owns"]);
             let outside: Vec<_> = unresolved
                 .iter()
-                .filter(|name| !owns(name, &scopes))
+                .filter(|name| !owns(name, &request.task.owns))
                 .cloned()
                 .collect();
             if !outside.is_empty() {
@@ -97,22 +93,22 @@ pub fn scope(repo: &Repo, base: &str, head: &str, owns_paths: &[String]) -> Resu
 
 pub fn capture(
     repo: &Repo,
-    request: &Value,
-    output: &Value,
+    request: &Assignment,
+    output: &Outcome,
     setup_artifacts: &BTreeSet<String>,
 ) -> Result<Value> {
-    let path = Path::new(string_or_empty(&request["worktree"]));
-    let start = string_or_empty(&request["head"]);
+    let path = request.worktree.as_path();
+    let start = request.head.as_str();
     if repo.git_at(&["branch", "--show-current"], path)?.trim()
-        != string_or_empty(&request["branch"])
+        != request.branch.as_deref().unwrap_or_default()
         || repo.sha_at("HEAD", path)? != start
     {
         bail!("builder changed its assigned branch or HEAD during worktree handoff");
     }
-    if !output["head"].is_null() && output["head"] != start {
+    if output.head.as_deref().is_some_and(|head| head != start) {
         bail!("builder reported a head different from its assigned starting commit");
     }
-    let parent = string_or_empty(&request["merge_parent"]);
+    let parent = request.merge_parent.as_deref().unwrap_or_default();
     let merge_head = repo.raw(&["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], path)?;
     if std::str::from_utf8(&merge_head.stdout)?.trim() != parent {
         bail!("builder changed the prepared merge state");
@@ -167,20 +163,16 @@ pub fn capture(
                 bail!("unresolved merge markers in {name}");
             }
         }
-        let resolved = array_or_empty(&output["resolved_conflicts"])
-            .iter()
-            .map(Value::as_str)
-            .collect::<Option<BTreeSet<_>>>()
-            .context("resolved_conflicts must be a list of paths")?;
-        if resolved != conflicts.iter().map(String::as_str).collect() {
+        let resolved: BTreeSet<_> = output.resolved_conflicts.iter().collect();
+        if resolved != conflicts.iter().collect() {
             bail!(
                 "builder must confirm resolution of each merge conflict: {}",
                 conflicts.iter().cloned().collect::<Vec<_>>().join(", ")
             );
         }
     }
-    let base = string_or_empty(&request["integration_sha"]);
-    let paths = scope(repo, base, &tree, &string_list(&request["task"]["owns"]))?;
+    let base = request.integration_sha.as_str();
+    let paths = scope(repo, base, &tree, &request.task.owns)?;
     let parents = if parent.is_empty() {
         vec![start]
     } else {
@@ -198,7 +190,7 @@ fn conflict_marker(line: &str) -> bool {
     len >= 7 && (line.len() == len || (mark != '=' && line.as_bytes()[len] == b' '))
 }
 
-pub fn pin(repo: &Repo, request: &Value, record: &Value) -> Result<String> {
+pub fn pin(repo: &Repo, request: &Assignment, record: &Value) -> Result<String> {
     let reference = reference(request);
     let parents = parse(&record["parents"])?;
     let parents: Vec<_> = array_or_empty(&parents)
@@ -224,11 +216,7 @@ pub fn pin(repo: &Repo, request: &Value, record: &Value) -> Result<String> {
         let candidate = if unchanged {
             parents[0].to_owned()
         } else {
-            let subject = format!(
-                "Build {}/{}",
-                string_or_empty(&request["run_id"]),
-                string_or_empty(&request["task"]["id"])
-            );
+            let subject = format!("Build {}/{}", request.run_id, request.task.id);
             let mut args = vec!["commit-tree", tree];
             for parent in &parents {
                 args.extend(["-p", parent]);

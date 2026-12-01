@@ -169,6 +169,7 @@ Kết quả:
 - Reviewer: `pass` hoặc `changes_requested`, `head` phải là SHA được giao. Finding mới ghi vào `findings` với `acceptance_id`. Finding cũ trả lời qua `finding_resolutions`.
 - Mọi vai trò đều có thể trả về `blocked` cùng `blocker` (`action`/`decision`/`information`). agengo sẽ chuyển nó thành yêu cầu `Y-xx`.
 - Thoát với mã khác 0, in ra dữ liệu không phải JSON, hoặc quá `--timeout` đều được coi là sự cố. Việc đó bị chặn và sinh yêu cầu `decision`.
+- agengo kiểm tra kết quả ngay khi nhận: `status`, `blocker.kind`, `blocker.recommended_choice` và `finding_resolutions[].status` phải là một trong các giá trị đã liệt kê, `summary` phải là chuỗi không rỗng, và mọi trường phải đúng kiểu trong schema. Kết quả vi phạm được coi là sự cố, với thông báo nêu rõ trường sai, ví dụ `invalid agent reply: unknown variant "finished"`. Danh sách bị thiếu được coi là rỗng, trường lạ bị bỏ qua nên adapter có thể thêm dữ liệu riêng. Nếu kết quả có lặp lại `attempt_id`, `run_id`, `plan_revision` hoặc `task_id` thì phải khớp với request.
 
 Ví dụ adapter đầy đủ: [`tests/support/mod.rs`](../../tests/support/mod.rs) (hàm `adapter`).
 

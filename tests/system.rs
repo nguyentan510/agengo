@@ -55,6 +55,10 @@ fn main() -> Result<()> {
             "incident_is_answerable_by_code",
             incident_is_answerable_by_code,
         ),
+        (
+            "invalid_reply_is_rejected_with_its_field",
+            invalid_reply_is_rejected_with_its_field,
+        ),
         ("clean_keeps_unfinished_refs", clean_keeps_unfinished_refs),
         (
             "usage_is_recorded_per_attempt",
@@ -528,6 +532,36 @@ fn incident_is_answerable_by_code() -> Result<()> {
             "A",
             "--note",
             "Agent restarted",
+        ],
+    )?;
+    repo.cli(0, &["resume", "demo"])?;
+    assert_eq!(repo.status()?["run"]["state"], "done");
+    Ok(())
+}
+
+fn invalid_reply_is_rejected_with_its_field() -> Result<()> {
+    let repo = RepoFixture::new("invalid-reply")?;
+    repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 2, &[])?;
+    let status = repo.status()?;
+    assert_eq!(status["tasks"][0]["state"], "blocked");
+    let message = status["tasks"][0]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("invalid agent reply") && message.contains("finished"),
+        "{message}"
+    );
+    let request = &status["requests"][0];
+    assert_eq!(request["kind"], "decision");
+    let code = request["code"].as_str().context("missing code")?;
+    repo.cli(
+        0,
+        &[
+            "respond",
+            "demo",
+            code,
+            "--choice",
+            "A",
+            "--note",
+            "Adapter fixed",
         ],
     )?;
     repo.cli(0, &["resume", "demo"])?;

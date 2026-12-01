@@ -202,6 +202,14 @@ pub fn adapter() -> Result<()> {
     if scenario == "crash-once" && !answered(&request) {
         bail!("simulated agent crash");
     }
+    if scenario == "invalid-reply" && !answered(&request) {
+        // A status outside the outcome schema.
+        serde_json::to_writer(
+            io::stdout().lock(),
+            &json!({"status":"finished", "head":request["head"], "summary":"Done"}),
+        )?;
+        return Ok(());
+    }
     let response = match request["role"].as_str() {
         Some("build") if scenario == "decide-first" && !answered(&request) => json!({
             "status":"blocked", "head":head, "summary":"Two valid approaches",
