@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- **Finding verification** (`quality.verify_findings: true`). When a Reviewer requests changes, a verifier agent tries to refute each new `critical` or `high` finding at the same commit. Only a refutation with confidence of at least 0.8 clears a finding, which is then kept as `advisory` with the verifier's reasoning; an unsure verdict or a verifier failure keeps it blocking. When every blocking finding is refuted, the review counts as a pass and the task does not go back to the Builder. Applies to task reviews and the whole-branch review. Custom adapters receive a new `verify` role only when the option is on; a roles file without a `verify` role uses the built-in verifier. Adapted from the adversarial verification step in the MIT-licensed [ECC](https://github.com/affaan-m/ECC) review workflow.
+
 ### Changed
 - **Review findings have a severity, and only `critical` and `high` findings block.** The Reviewer now rates each finding `critical`, `high`, `medium` or `low`. `medium` and `low` findings are stored as `advisory`, shown in `status --json`, and no longer send the task back to the Builder, so a review can pass with them. Adapters that omit `severity` keep the old behavior: their findings count as `high`. This also applies to the whole-branch review, where reuse findings that only suggest sharing code are now `medium`.
 - **Sharper review instructions.** The Reviewer reads the code around each change, reports only findings it is confident about with evidence, merges repeats of one root cause into one finding, skips style and unchanged code, and checks for silent failures (swallowed errors, fallbacks that hide failures) and security problems. The guidance is adapted from the MIT-licensed [ECC](https://github.com/affaan-m/ECC) reviewer agents.

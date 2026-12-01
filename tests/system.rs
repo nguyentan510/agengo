@@ -50,6 +50,14 @@ fn main() -> Result<()> {
             commit_mode_verifies_before_review,
         ),
         ("review_findings_round_trip", review_findings_round_trip),
+        (
+            "refuted_findings_let_the_review_pass",
+            refuted_findings_let_the_review_pass,
+        ),
+        (
+            "unsure_verifier_keeps_findings_blocking",
+            unsure_verifier_keeps_findings_blocking,
+        ),
         ("decision_b_amends_plan", decision_b_amends_plan),
         (
             "incident_is_answerable_by_code",
@@ -487,6 +495,83 @@ fn review_findings_round_trip() -> Result<()> {
     assert!(repo
         .cli(0, &["metrics", "demo"])?
         .contains("[METRICS] demo"));
+    Ok(())
+}
+
+fn verified_plan() -> Value {
+    let mut plan = plan(vec![task("a", "out/a.txt", &[])]);
+    plan["quality"] = json!({"verify_findings": true});
+    plan
+}
+
+fn attempts<'a>(status: &'a Value, role: &str) -> Result<Vec<&'a Value>> {
+    Ok(status["attempts"]
+        .as_array()
+        .context("missing attempts")?
+        .iter()
+        .filter(|attempt| attempt["role"] == role)
+        .collect())
+}
+
+fn refuted_findings_let_the_review_pass() -> Result<()> {
+    let repo = RepoFixture::new("verify-refutes")?;
+    repo.launch(&verified_plan(), 0, "commit", &[])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    let findings: Vec<_> = status["findings"]
+        .as_array()
+        .context("missing findings")?
+        .iter()
+        .map(|item| {
+            (
+                item["id"].clone(),
+                item["state"].clone(),
+                item["refuted"]["confidence"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        findings,
+        [
+            (json!("F-01"), json!("advisory"), json!(0.9)),
+            (json!("F-02"), json!("advisory"), Value::Null),
+        ],
+        "the refuted finding is advisory; the low one was never sent to the verifier"
+    );
+    assert_eq!(attempts(&status, "build")?.len(), 1, "no second build");
+    let reviews = attempts(&status, "review")?;
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(reviews[0]["state"], "pass");
+    assert_eq!(
+        reviews[0]["result"]["verification"]["verdicts"][0]["finding"],
+        0
+    );
+    assert_eq!(
+        reviews[0]["usage"],
+        json!({"input_tokens":7, "cost_usd":0.5}),
+        "the verifier's usage is billed to the review attempt"
+    );
+    Ok(())
+}
+
+fn unsure_verifier_keeps_findings_blocking() -> Result<()> {
+    let repo = RepoFixture::new("verify-unsure")?;
+    repo.launch(&verified_plan(), 0, "commit", &[])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    assert_eq!(status["findings"][0]["state"], "resolved");
+    assert!(status["findings"][0]["refuted"].is_null());
+    assert_eq!(attempts(&status, "build")?.len(), 2);
+    let reviews = attempts(&status, "review")?;
+    assert_eq!(reviews[0]["state"], "changes_requested");
+    assert_eq!(
+        reviews[0]["result"]["verification"]["verdicts"][0]["confidence"],
+        0.5
+    );
+    assert!(
+        reviews[1]["result"].get("verification").is_none(),
+        "a passing review is not verified"
+    );
     Ok(())
 }
 

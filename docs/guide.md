@@ -134,7 +134,10 @@ quality:
   ignore_paths: [vendor]    # skipped by the duplicate search
   checks: [["ruff", "check", "."]]   # extra commands for the final checks
   review: false             # true: add a whole-branch review
+  verify_findings: false    # true: try to refute blocking review findings first
 ```
+
+**Finding verification** (`verify_findings: true`). When a Reviewer requests changes, a verifier agent (role `verify`) checks out the same commit and tries to prove each new `critical` or `high` finding wrong. A finding is cleared only when the verifier refutes it with a confidence of at least 0.8; it is then stored as `advisory` with a `refuted` object (`confidence`, `reasoning`). An unsure verdict, a missing verdict or a verifier failure keeps the finding blocking. If every blocking finding is refuted and no earlier finding is still open, the review counts as a pass, so the task does not go back to the Builder or use up a `--review-limit` round. The same applies to the whole-branch review. The verifier's tokens and cost are added to the review attempt, and its verdicts are kept in that attempt's `result.verification`.
 
 **Python duplicates** compares syntax fingerprints (tree-sitter) of functions. Parameter and local variable names are normalized, so a copied function with renamed variables is still found. Functions that only store values into attributes (`self.x = x` boilerplate in `__init__`) are ignored. Only new duplicates, or more copies than at `base`, count.
 - `warn`: records the result in the `quality_duplicates` attempt and still delivers, with a warning.
@@ -156,7 +159,7 @@ Worktrees live **outside `.git`**, because Claude Code refuses to write below `.
 
 With `--agent <exe>`, agengo runs `<exe>` once per attempt, with the assigned worktree as the working directory. The request is one JSON document on **stdin**, following [specs/request.schema.json](../specs/request.schema.json). The adapter prints exactly one JSON document on **stdout**, following [specs/outcome.schema.json](../specs/outcome.schema.json) (the `plan` role follows [specs/planner-output.schema.json](../specs/planner-output.schema.json)). Environment variables are inherited from agengo.
 
-Main request fields: `role` (`plan`/`build`/`review`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify, …), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (when present), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`) and `relationships`.
+Main request fields: `role` (`plan`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify, …), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (when present), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`) and `relationships`.
 
 Result:
 
@@ -167,7 +170,8 @@ Result:
 
 - Builder, `commit` mode: `done` with the new HEAD SHA (clean worktree, unchanged branch). `worktree` mode: `ready` with `head` set to the starting commit, and the index untouched.
 - Reviewer: `pass` or `changes_requested`, with `head` equal to the SHA it was given. New findings go in `findings` with an `acceptance_id` and a `severity` (`critical`, `high`, `medium` or `low`; `high` when omitted). `pass` allows only `medium` and `low` new findings, and `changes_requested` needs at least one `critical` or `high` finding, new or still open. Existing findings are answered in `finding_resolutions`.
-- Any role may return `blocked` with a `blocker` (`action`/`decision`/`information`). agengo turns it into a `Y-xx` request.
+- Verifier (only with `quality.verify_findings: true`): the request is the review request with `role` set to `verify` and a `findings` list holding the Reviewer's blocking findings, each with its position in the Reviewer's reply as `finding`. The adapter returns `{"verdicts": [{"finding": 0, "refuted": true, "confidence": 0.9, "reasoning": "…"}]}`, following [specs/verification.schema.json](../specs/verification.schema.json), and may add `usage`. It must not change the worktree.
+- Any role except the verifier may return `blocked` with a `blocker` (`action`/`decision`/`information`). agengo turns it into a `Y-xx` request.
 - A non-zero exit, output that is not JSON, or exceeding `--timeout` is an incident: the task is blocked with a `decision` request.
 - agengo checks the result when it arrives: `status`, `blocker.kind`, `blocker.recommended_choice` and `finding_resolutions[].status` must be one of the listed values, `summary` must be a non-empty string, and every field must have the type in the schema. A result that breaks these rules is an incident whose message names the field, for example `invalid agent reply: unknown variant "finished"`. Missing lists count as empty, and unknown fields are ignored, so an adapter may add its own data. If the result echoes `attempt_id`, `run_id`, `plan_revision` or `task_id`, they must match the request.
 

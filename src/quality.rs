@@ -7,6 +7,7 @@ use crate::{
     failure::DuplicatesFound,
     plan::{Acceptance, DuplicateMode, Quality, Task},
     process::{git_command, run_with_limit, Repo},
+    verification,
 };
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -190,6 +191,24 @@ fn review(
         usage = invocation.usage;
         let result = invocation.reply?;
         report["review"] = result.clone();
+        let verified = policy
+            .verify_findings
+            .then(|| {
+                verification::verify(
+                    &request,
+                    &result,
+                    &path,
+                    engine.settings.agent.as_deref(),
+                    engine.timeout(),
+                    &engine.profile,
+                )
+            })
+            .flatten()
+            .map(|(spent, verdicts)| {
+                usage = crate::usage::combine(usage.take(), spent);
+                report["verification"] = verdicts.clone();
+                verdicts
+            });
         let outcome = Outcome::parse(&result, &request)?;
         let summary = outcome.summary.as_str();
         if outcome.head.as_deref() != Some(commit)
@@ -218,8 +237,14 @@ fn review(
         if !matches!(outcome.status, Status::Pass | Status::ChangesRequested) {
             bail!("invalid integrated review verdict");
         }
-        let (findings, resolutions) = context::changes(&request, &outcome)?;
-        if outcome.status == Status::ChangesRequested {
+        let (mut findings, resolutions) = context::changes(&request, &outcome)?;
+        let cleared = verified
+            .as_ref()
+            .map_or(0, |verdicts| verification::apply(&mut findings, verdicts));
+        // A change request whose blocking findings were all refuted passes.
+        if outcome.status == Status::ChangesRequested
+            && (cleared == 0 || context::blocks(&request, &findings, &resolutions))
+        {
             let remaining = array_or_empty(&request.context["open_findings"])
                 .iter()
                 .filter(|item| {

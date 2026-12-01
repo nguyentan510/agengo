@@ -174,9 +174,20 @@ fn severity(finding: &Value) -> Severity {
     Severity::deserialize(&finding["severity"]).unwrap_or_default()
 }
 
-/// Whether a stored or newly reported finding blocks the review.
+/// Whether a stored or newly reported finding blocks the review. A finding the
+/// verifier refuted does not.
 pub fn is_blocking(finding: &Value) -> bool {
-    severity(finding).is_blocking()
+    severity(finding).is_blocking() && finding["refuted"].is_null()
+}
+
+/// Whether a review's changes still block the task: an open finding was not
+/// resolved, or a new finding blocks.
+pub fn blocks(request: &Assignment, additions: &[Value], resolutions: &[Value]) -> bool {
+    let resolved = resolutions
+        .iter()
+        .filter(|item| item["status"] == "resolved")
+        .count();
+    resolved < request.context_ids("open_findings").len() || additions.iter().any(is_blocking)
 }
 
 pub fn changes(request: &Assignment, result: &Outcome) -> Result<(Vec<Value>, Vec<Value>)> {

@@ -94,6 +94,10 @@ pub struct Quality {
     pub checks: Vec<Argv>,
     #[serde(default)]
     pub review: bool,
+    /// Have a verifier try to refute each blocking review finding before the
+    /// task goes back to the Builder.
+    #[serde(default)]
+    pub verify_findings: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

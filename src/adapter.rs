@@ -88,7 +88,7 @@ fn call(
                 "acceptEdits",
                 Some("Bash"),
             ),
-            "review" => ("Read,Grep,Glob,Bash", "default", Some("Bash")),
+            "review" | "verify" => ("Read,Grep,Glob,Bash", "default", Some("Bash")),
             _ => bail!("unknown role: {role}"),
         };
         command.args([
