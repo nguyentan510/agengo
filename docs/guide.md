@@ -104,7 +104,7 @@ pending → building → [verifying] → ready_review → reviewing → passed �
 ```
 
 1. **Build.** The Builder works in a fresh worktree on branch `af-work/<run>/<task>/<attempt>`. There are two handoff modes:
-   - `worktree` (default with Claude Code): the Builder only edits files. agengo captures the changes as a commit and pins it at `refs/agent-flow/builds/...`.
+   - `worktree` (default with Claude Code): the Builder only edits files. agengo captures the changes as a commit and pins it at `refs/agengo/builds/...`.
    - `commit` (default with `--agent`): the Builder commits to its assigned branch.
 2. **Verify.** The task's `setup` and `verify` commands run on the candidate commit in a clean worktree. The Reviewer only sees commits that pass.
 3. **Review.** The Reviewer must report on exactly the SHA it was given. Requested changes become findings (`F-01`, …) that the next Builder attempt receives. After `--review-limit` rounds, the run asks you.
@@ -148,7 +148,7 @@ quality:
 | State and evidence | `.git/agent-flow/state.sqlite3` (shared by all worktrees of the repository) |
 | Agent worktrees | `~/.cache/agengo/worktrees/<repo>-<id>/<run>/<step>/<attempt>`. Precedence: `$AGENGO_WORKTREES`, then `$XDG_CACHE_HOME/agengo/worktrees`. The location chosen first is recorded in `.git/agent-flow/worktree-root` |
 | Result branch | `refs/heads/af/<run>` |
-| Temporary refs | `refs/heads/af-work/<run>/…`, `refs/agent-flow/builds/<run>/…` |
+| Temporary refs | `refs/heads/af-work/<run>/…`, `refs/agengo/builds/<run>/…` |
 
 Worktrees live **outside `.git`**, because Claude Code refuses to write below `.git/`. Each step's worktree is removed as soon as the step finishes, except a blocked Builder's worktree, which is kept for inspection. On delivery, agengo removes all of the run's worktrees and temporary refs. `agengo clean ID` cleans up manually; for a run that is not delivered it keeps the temporary refs, because unfinished tasks still need those commits.
 

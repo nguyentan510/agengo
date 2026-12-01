@@ -7,12 +7,46 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path};
 
+/// Namespace for pinned build candidates: `<BUILD_REFS>/<run>/<attempt>`.
+pub const BUILD_REFS: &str = "refs/agengo/builds";
+/// Namespace used for build candidates by agengo 0.3.x and earlier.
+const LEGACY_BUILD_REFS: &str = "refs/agent-flow/builds";
+
 pub fn reference(request: &Value) -> String {
     format!(
-        "refs/agent-flow/builds/{}/{}",
+        "{BUILD_REFS}/{}/{}",
         string_or_empty(&request["run_id"]),
         string_or_empty(&request["attempt_id"])
     )
+}
+
+/// Move build candidates pinned by older versions to `BUILD_REFS`, so that
+/// runs started before the rename can still be resumed and cleaned.
+/// Returns how many refs were moved.
+pub fn migrate_legacy_refs(repo: &Repo) -> Result<usize> {
+    let legacy = repo.git(&[
+        "for-each-ref",
+        "--format=%(refname) %(objectname)",
+        &format!("{LEGACY_BUILD_REFS}/"),
+    ])?;
+    let mut moved = 0;
+    for (name, sha) in legacy.lines().filter_map(|line| line.split_once(' ')) {
+        let Some(suffix) = name.strip_prefix(LEGACY_BUILD_REFS) else {
+            continue;
+        };
+        let target = format!("{BUILD_REFS}{suffix}");
+        match repo.current(&target)? {
+            None => repo.set_ref(&target, sha, None)?,
+            Some(current) if current == sha => {}
+            Some(current) => {
+                bail!("cannot move {name} to {target}: {target} already points to {current}")
+            }
+        }
+        // Delete only if the legacy ref still points where it did.
+        repo.git(&["update-ref", "-d", name, sha])?;
+        moved += 1;
+    }
+    Ok(moved)
 }
 
 fn conflicts(repo: &Repo, path: &Path) -> Result<BTreeSet<String>> {
