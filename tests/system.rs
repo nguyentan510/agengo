@@ -97,11 +97,86 @@ fn main() -> Result<()> {
         ),
         ("claude_code_end_to_end", claude_code_end_to_end),
     ];
-    for (name, verify) in cases {
-        verify().with_context(|| format!("system test {name} failed"))?;
-        println!("test {name} ... ok");
+    run_cases(cases)
+}
+
+/// Run the cases on several threads. Each case works in its own temporary
+/// repository and passes its settings to the processes it starts, never
+/// through this process's environment, so cases do not share state.
+/// `AGENGO_TEST_THREADS` sets the thread count (1 runs them in order).
+fn run_cases(cases: &[SystemCase]) -> Result<()> {
+    use std::{
+        panic::{catch_unwind, AssertUnwindSafe},
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Mutex,
+        },
+        thread,
+        time::Instant,
+    };
+    let threads = env::var("AGENGO_TEST_THREADS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|&count| count > 0)
+        .unwrap_or_else(|| thread::available_parallelism().map_or(1, |count| count.get()))
+        .min(cases.len());
+    let next = AtomicUsize::new(0);
+    let failures = Mutex::new(Vec::new());
+    let started = Instant::now();
+    thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                let Some(&(name, verify)) = cases.get(index) else {
+                    return;
+                };
+                let case_started = Instant::now();
+                let outcome = match catch_unwind(AssertUnwindSafe(verify)) {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(error)) => Err(format!("{error:?}")),
+                    Err(panic) => Err(panic
+                        .downcast_ref::<String>()
+                        .cloned()
+                        .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
+                        .unwrap_or_else(|| "panicked".into())),
+                };
+                let seconds = case_started.elapsed().as_secs_f32();
+                match outcome {
+                    Ok(()) => println!("test {name} ... ok ({seconds:.1}s)"),
+                    Err(error) => {
+                        println!("test {name} ... FAILED ({seconds:.1}s)");
+                        failures
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .push((index, name, error));
+                    }
+                }
+            });
+        }
+    });
+    let mut failures = failures
+        .into_inner()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    failures.sort_by_key(|(index, ..)| *index);
+    for (_, name, error) in &failures {
+        eprintln!("\n---- system test {name} failed ----\n{error}");
     }
-    println!("{} system tests passed", cases.len());
+    ensure!(
+        failures.is_empty(),
+        "{} of {} system tests failed: {}",
+        failures.len(),
+        cases.len(),
+        failures
+            .iter()
+            .map(|(_, name, _)| *name)
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    println!(
+        "{} system tests passed in {:.1}s on {threads} threads",
+        cases.len(),
+        started.elapsed().as_secs_f32()
+    );
     Ok(())
 }
 

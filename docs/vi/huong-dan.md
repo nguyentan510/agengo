@@ -357,4 +357,4 @@ cargo test --locked                  # unit test + system test với adapter gi�
 AGENGO_CLAUDE_E2E=1 cargo test --locked --test system   # thêm một run thật với Claude Code (tốn phí API)
 ```
 
-`tests/support/mod.rs` dựng repo Git tạm và một adapter giả lập. Các kịch bản được chọn qua biến `AGENGO_SYSTEM_TEST_SCENARIO`. Lịch sử thay đổi xem trong [CHANGELOG.md](../../CHANGELOG.md).
+`tests/support/mod.rs` dựng repo Git tạm và một adapter giả lập. Các kịch bản được chọn qua biến `AGENGO_SYSTEM_TEST_SCENARIO`. System test chạy song song, mỗi CPU một luồng; đặt `AGENGO_TEST_THREADS=1` để chạy lần lượt từng ca. Lịch sử thay đổi xem trong [CHANGELOG.md](../../CHANGELOG.md).

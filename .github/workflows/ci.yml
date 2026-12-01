@@ -1,21 +1,74 @@
 name: CI
 
 on:
+  # Branches are tested through their pull request; pushing to main tests
+  # what was merged. Running on both for a PR branch doubled every run.
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new push to a pull request cancels its older run. Every commit on main
+# is still tested in full.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Decide which jobs a pull request needs. Pushes to main and manual runs
+  # run everything.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      platform: ${{ steps.filter.outputs.platform }}
+    steps:
+      - id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        with:
+          # A file counts only if it matches every pattern, so the
+          # exclusions remove documentation from "code". Prompts and the
+          # skill under specs/ are compiled into the binary, so they count.
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '**'
+              - '!docs/**'
+              - '!assets/**'
+              - '!*.md'
+              - '!LICENSE'
+            platform:
+              - '**'
+              - '!docs/**'
+              - '!assets/**'
+              - '!*.md'
+              - '!LICENSE'
+              - '!specs/**'
+              - '!tests/**'
+
   test:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
       - name: Configure Git identity for system tests
         run: |
           git config --global user.name "agengo CI"
@@ -26,11 +79,30 @@ jobs:
 
   # Releases do not ship Windows on ARM yet; this checks that the C code
   # (bundled SQLite, tree-sitter) cross-compiles before the target is added.
+  # Pull requests run it only when Rust code, dependencies or CI change.
   build-windows-arm64:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.platform == 'true'
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
       - run: cargo build --locked --release --target aarch64-pc-windows-msvc
+
+  # The one check to require in branch protection. It passes when every job
+  # passed or was skipped on purpose, so jobs can be added or renamed
+  # without touching the protection rules.
+  ci-ok:
+    needs: [changes, test, build-windows-arm64]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail if a required job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "Every job passed or was not needed for this change."

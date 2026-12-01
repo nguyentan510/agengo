@@ -373,4 +373,4 @@ cargo test --locked                                       # unit tests + system 
 AGENGO_CLAUDE_E2E=1 cargo test --locked --test system     # plus one real Claude Code run (uses API credits)
 ```
 
-`tests/support/mod.rs` builds temporary Git repositories and a simulated adapter; scenarios are selected with `AGENGO_SYSTEM_TEST_SCENARIO`. See [CHANGELOG.md](../CHANGELOG.md) for release history.
+`tests/support/mod.rs` builds temporary Git repositories and a simulated adapter; scenarios are selected with `AGENGO_SYSTEM_TEST_SCENARIO`. System tests run in parallel, one thread per CPU; set `AGENGO_TEST_THREADS=1` to run them one at a time. See [CHANGELOG.md](../CHANGELOG.md) for release history.
