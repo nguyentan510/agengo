@@ -768,7 +768,34 @@ fn execution(cli: Cli) -> Result<i32> {
     Ok(0)
 }
 
+/// Whether a panic came from printing to a closed stdout or stderr, as when
+/// output is piped into `head`.
+fn closed_output(message: &str) -> bool {
+    message.starts_with("failed printing to stdout")
+        || message.starts_with("failed printing to stderr")
+}
+
+/// Exit quietly when the reader of agengo's output went away, instead of
+/// printing a panic. 141 is the status shells report for a closed pipe. Any
+/// open transaction rolls back, and an interrupted run continues with resume.
+fn quiet_closed_output() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = info.payload();
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or_default();
+        if closed_output(message) {
+            std::process::exit(141);
+        }
+        default(info);
+    }));
+}
+
 fn main() {
+    quiet_closed_output();
     let cli = Cli::parse();
     let result = ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))
         .map_err(anyhow::Error::from)
@@ -786,4 +813,20 @@ fn main() {
         }
     };
     std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::closed_output;
+
+    #[test]
+    fn only_printing_to_a_closed_stream_exits_quietly() {
+        assert!(closed_output(
+            "failed printing to stdout: Broken pipe (os error 32)"
+        ));
+        assert!(closed_output(
+            "failed printing to stderr: The pipe is being closed. (os error 232)"
+        ));
+        assert!(!closed_output("index out of bounds"));
+    }
 }
