@@ -17,6 +17,8 @@
 - When `af/<run>` is changed outside agengo, the error message includes the `git update-ref` command that restores it.
 
 ### Added
+- **Distribution.** Prebuilt binaries for Linux and macOS (x64 and arm64) on GitHub Releases, an npm package (`npm install -g agengo`, `npx agengo`), a shell installer, and the `agengo` crate on crates.io. Releases are built by [cargo-dist](https://github.com/axodotdev/cargo-dist) when a `v*` tag is pushed.
+- MIT license.
 - **Per-attempt token usage and cost.** For Claude Code, agengo reads `usage`, `total_cost_usd` and `modelUsage`. Custom adapters can report a provider-neutral `usage` object, following [specs/usage.schema.json](specs/usage.schema.json). `status --json` shows each attempt's usage; `metrics` totals it per role, per task and per run. The new `attempt_usage` table is added to existing databases without a migration. Recording costs about 1 ms per attempt.
 - `agengo clean <run>`.
 - Brand assets in [assets/](assets/): logo (light and dark), favicon, workflow diagrams, social preview image and a demo screenshot from a real run.

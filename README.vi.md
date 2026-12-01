@@ -61,10 +61,18 @@ Mỗi đầu việc đi qua các trạng thái `pending → building → ready_r
 
 ## Bắt đầu nhanh
 
-**Yêu cầu:** Linux hoặc macOS, Rust 1.90+, Git 2.31+, và [Claude Code](https://claude.com/claude-code) đã đăng nhập (hoặc agent riêng qua `--agent`).
+**Yêu cầu:** Linux hoặc macOS, Git 2.31+, và [Claude Code](https://claude.com/claude-code) đã đăng nhập (hoặc agent riêng qua `--agent`). Có binary build sẵn cho Linux và macOS (x64, arm64); chọn một trong ba cách cài:
 
 ```bash
-cargo install --path . --locked
+npm install -g agengo          # hoặc dùng thử không cần cài: npx agengo --help
+```
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/nguyentan510/agengo/releases/latest/download/agengo-installer.sh | sh
+```
+
+```bash
+cargo install agengo --locked  # build từ mã nguồn, cần Rust 1.90+ và trình biên dịch C
 ```
 
 Viết kế hoạch `plan.yaml`:

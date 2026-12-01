@@ -59,10 +59,10 @@ keywords = ["ai-agent", "claude-code", "git-worktree", "code-review", "orchestra
 categories = ["command-line-utilities", "development-tools"]
 ```
 
-To fill in before `cargo publish`:
+Also set:
 
 ```toml
-license = "…"                                       # required by crates.io; the owner chooses
+license = "MIT"
 repository = "https://github.com/nguyentan510/agengo"
 homepage = "https://github.com/nguyentan510/agengo"
 documentation = "https://github.com/nguyentan510/agengo/blob/main/docs/guide.md"
@@ -152,10 +152,10 @@ Rule: each page targets one group. The main keyword appears in the H1, the first
 - [x] English-first README, guide and glossary; Vietnamese translations.
 - [x] CI badge in the README (CI passes on Linux and macOS).
 - [x] Logo, favicon, workflow diagrams, social preview and demo screenshot in `assets/`.
-- [ ] Choose and add a `LICENSE`; set `license` in `Cargo.toml`.
-- [ ] Set `repository`, `homepage` and `documentation` in `Cargo.toml`.
+- [x] MIT `LICENSE`; `license`, `repository`, `homepage` and `documentation` set in `Cargo.toml`.
+- [x] Release pipeline (cargo-dist): GitHub Release, npm, shell installer, crates.io.
 - [ ] Set the GitHub About text, topics and social preview.
 - [ ] Tag `v0.3.0` and create a GitHub Release from the CHANGELOG.
 - [ ] (Optional) Record a terminal demo and add it to the README.
-- [ ] (Optional) `cargo publish`, then add a crates.io badge.
+- [ ] After the first release, add npm and crates.io badges to the README.
 - [ ] Check all links in the README and `docs/` (`lychee` or `markdown-link-check`).

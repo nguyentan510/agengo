@@ -7,17 +7,23 @@ This is the complete reference for agengo 0.3. It covers installation, the plan 
 ## Requirements
 
 - Linux or macOS. Windows is not supported natively, because agengo relies on process groups and POSIX APIs. Use WSL instead.
-- Rust/Cargo 1.90+ and a C compiler (for the bundled SQLite).
+- To build from source only: Rust/Cargo 1.90+ and a C compiler (for the bundled SQLite).
 - Git 2.31+ with `user.name` and `user.email` configured.
 - One of:
   - [Claude Code](https://claude.com/claude-code) on `PATH` and logged in; or
   - your own adapter passed with `--agent <executable>` (see [Adapter protocol](#adapter-protocol)).
 
+Install a prebuilt binary (Linux and macOS, x64 and arm64) with npm or the shell installer, or build from source:
+
 ```bash
-cargo build --locked --release
-cargo install --path . --locked
+npm install -g agengo            # Node.js 14.18+; or run without installing: npx agengo --help
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/nguyentan510/agengo/releases/latest/download/agengo-installer.sh | sh
+cargo install agengo --locked    # from crates.io, builds from source
+cargo install --path . --locked  # from a local checkout
 agengo --help
 ```
+
+npm and the shell installer download the binary for your platform from the GitHub Release of that version and check its SHA-256 checksum.
 
 ## Quick start
 

@@ -15,9 +15,13 @@ Bản dịch tiếng Việt của [docs/guide.md](../guide.md). Bản tiếng An
   - [Claude Code](https://claude.com/claude-code) trên `PATH`, đã đăng nhập; hoặc
   - Một adapter riêng, truyền vào bằng `--agent <executable>` (xem [Giao thức adapter](#giao-thức-adapter)).
 
+Cài binary build sẵn (Linux và macOS, x64 và arm64) bằng npm hoặc script shell, hoặc build từ mã nguồn:
+
 ```bash
-cargo build --locked --release
-cargo install --path . --locked
+npm install -g agengo            # Node.js 14.18+; hoặc chạy không cần cài: npx agengo --help
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/nguyentan510/agengo/releases/latest/download/agengo-installer.sh | sh
+cargo install agengo --locked    # từ crates.io, build từ mã nguồn
+cargo install --path . --locked  # từ bản checkout local
 agengo --help
 ```
 

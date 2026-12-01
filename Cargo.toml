@@ -41,3 +41,8 @@ libc = "0.2"
 ctrlc = "3"
 tree-sitter = "0.25"
 tree-sitter-python = "0.25"
+
+# The profile that 'dist' will build with
+[profile.dist]
+inherits = "release"
+lto = "thin"

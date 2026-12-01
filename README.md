@@ -67,15 +67,29 @@ Tasks move through `pending → building → ready_review → reviewing → pass
 ## Requirements
 
 - Linux or macOS. Windows is not supported natively; use WSL.
-- Rust/Cargo 1.90+ and a C compiler, for the bundled SQLite.
+- Node.js 14.18+ for the npm package, or Rust/Cargo 1.90+ and a C compiler to build from source. Prebuilt binaries need neither.
 - Git 2.31+ with `user.name` and `user.email` configured.
 - Either [Claude Code](https://claude.com/claude-code) on `PATH` and logged in, or your own adapter passed with `--agent <executable>`.
 
-## Quick start
+## Installation
+
+Prebuilt binaries are available for Linux and macOS (x64 and arm64).
 
 ```bash
-cargo install --path . --locked
+npm install -g agengo          # or try it without installing: npx agengo --help
 ```
+
+```bash
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/nguyentan510/agengo/releases/latest/download/agengo-installer.sh | sh
+```
+
+```bash
+cargo install agengo --locked  # builds from source
+```
+
+Binaries and checksums for each version are on the [Releases](https://github.com/nguyentan510/agengo/releases) page.
+
+## Quick start
 
 ```yaml
 # plan.yaml
