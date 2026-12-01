@@ -2,7 +2,7 @@ mod support;
 
 use anyhow::{ensure, Context, Result};
 use serde_json::{json, Value};
-use std::{env, fs, os::unix::fs::PermissionsExt};
+use std::{env, fs};
 use support::{plan, task, RepoFixture};
 
 type SystemCase = (&'static str, fn() -> Result<()>);
@@ -249,8 +249,7 @@ fn legacy_build_refs_are_migrated() -> Result<()> {
     let code = before["requests"][0]["code"]
         .as_str()
         .context("missing action request")?;
-    fs::write(&checker, "#!/bin/sh\ntest -s out/a.txt\n")?;
-    fs::set_permissions(&checker, fs::Permissions::from_mode(0o755))?;
+    write_output_checker(&checker)?;
     repo.cli(0, &["respond", "demo", code, "--note", "Verifier ready"])?;
     assert_eq!(repo.refs("refs/agent-flow/")?, 0);
     assert_eq!(repo.git(&["rev-parse", &current])?, candidate);
@@ -295,8 +294,7 @@ fn paused_handoff_resumes_same_candidate() -> Result<()> {
     assert!(candidate.is_string());
     assert_eq!(before["requests"][0]["checkpoint"]["phase"], "build_verify");
     assert_eq!(before["requests"][0]["checkpoint"]["head"], *candidate);
-    fs::write(&checker, "#!/bin/sh\ntest -s out/a.txt\n")?;
-    fs::set_permissions(&checker, fs::Permissions::from_mode(0o755))?;
+    write_output_checker(&checker)?;
     repo.cli(0, &["respond", "demo", code, "--note", "Verifier ready"])?;
     repo.cli(0, &["pause", "demo", "--task", "a"])?;
     repo.cli(2, &["resume", "demo"])?;
@@ -1053,5 +1051,24 @@ fn claude_code_end_to_end() -> Result<()> {
         });
     assert!(metered, "Claude Code attempts report tokens and cost");
     assert_eq!(repo.extra_worktrees()?, 0);
+    Ok(())
+}
+
+/// A verify command that passes once the builder wrote out/a.txt.
+fn write_output_checker(path: &std::path::Path) -> Result<()> {
+    if cfg!(windows) {
+        // Plans name the command without an extension; agengo finds the
+        // .cmd through PATHEXT.
+        let mut script = path.as_os_str().to_owned();
+        script.push(".cmd");
+        fs::write(
+            script,
+            "@for %%F in (out\\a.txt) do @if %%~zF GTR 0 exit /b 0\r\n@exit /b 1\r\n",
+        )?;
+        return Ok(());
+    }
+    fs::write(path, "#!/bin/sh\ntest -s out/a.txt\n")?;
+    #[cfg(unix)]
+    fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
     Ok(())
 }

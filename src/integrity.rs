@@ -11,7 +11,6 @@ use anyhow::{Context, Result};
 use std::{
     collections::BTreeMap,
     fs, io,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -125,7 +124,7 @@ fn record(common: &Path, name: &Path, found: &mut BTreeMap<String, Vec<u8>>) -> 
         }
         return Ok(());
     }
-    let mut value = format!("{:o}\n", info.permissions().mode()).into_bytes();
+    let mut value = format!("{}\n", mode(&info)).into_bytes();
     if info.file_type().is_symlink() {
         value.extend_from_slice(fs::read_link(&path)?.to_string_lossy().as_bytes());
     } else {
@@ -133,6 +132,23 @@ fn record(common: &Path, name: &Path, found: &mut BTreeMap<String, Vec<u8>>) -> 
     }
     found.insert(key, value);
     Ok(())
+}
+
+/// The permission bits Git cares about. Windows has only the read-only flag;
+/// Git for Windows runs hooks through its own shell whatever their mode.
+#[cfg(unix)]
+fn mode(info: &fs::Metadata) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    format!("{:o}", info.permissions().mode())
+}
+
+#[cfg(not(unix))]
+fn mode(info: &fs::Metadata) -> String {
+    if info.permissions().readonly() {
+        "readonly".into()
+    } else {
+        "writable".into()
+    }
 }
 
 fn refs(repo: &Repo) -> Result<BTreeMap<String, String>> {

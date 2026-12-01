@@ -1,34 +1,26 @@
 use crate::{contract::string_or_empty, process::run};
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
-use std::{env, os::unix::fs::PermissionsExt, path::Path, process::Command};
+use std::{env, ffi::OsStr, path::Path, process::Command};
 
 pub fn executable(agent: Option<&str>) -> Result<Option<String>> {
-    let program = Path::new(agent.unwrap_or("claude"));
-    let candidates: Vec<_> = if program.components().count() > 1 || program.is_absolute() {
-        vec![program.to_owned()]
-    } else {
-        env::split_paths(&env::var_os("PATH").unwrap_or_default())
-            .map(|dir| dir.join(program))
-            .collect()
-    };
-    for path in candidates {
-        if path
-            .metadata()
-            .is_ok_and(|info| info.is_file() && info.permissions().mode() & 0o111 != 0)
-        {
-            let absolute = if path.is_absolute() {
-                path
-            } else {
-                env::current_dir()?.join(path)
-            };
-            return Ok(agent.map(|_| absolute.to_string_lossy().into()));
-        }
+    let found =
+        crate::process::resolve(OsStr::new(agent.unwrap_or("claude")), &env::current_dir()?);
+    match (found, agent) {
+        (Some(path), Some(_)) => Ok(Some(path.to_string_lossy().into())),
+        (Some(_), None) => Ok(None),
+        (None, Some(agent)) => bail!("agent executable not found: {agent}"),
+        (None, None) => bail!("Claude Code is not on PATH; install it or pass --agent EXECUTABLE"),
     }
-    if let Some(agent) = agent {
-        bail!("agent executable not found: {agent}");
-    }
-    bail!("Claude Code is not on PATH; install it or pass --agent EXECUTABLE")
+}
+
+/// The program that runs Claude Code. On Windows `claude` is usually
+/// `claude.cmd` (npm) or `claude.exe`, which `Command` does not find by name.
+fn claude() -> std::ffi::OsString {
+    env::current_dir()
+        .ok()
+        .and_then(|cwd| crate::process::resolve(OsStr::new("claude"), &cwd))
+        .map_or_else(|| "claude".into(), |path| path.into_os_string())
 }
 
 #[derive(Debug)]
@@ -161,7 +153,10 @@ fn call(
     profile: &Value,
     usage: &mut Option<Value>,
 ) -> Result<Value> {
-    let mut command = Command::new(agent.unwrap_or("claude"));
+    let mut command = match agent {
+        Some(agent) => Command::new(agent),
+        None => Command::new(claude()),
+    };
     command.current_dir(cwd);
     if auth == Auth::Subscription {
         for variable in API_KEY_VARIABLES {
@@ -185,12 +180,17 @@ fn call(
             "review" | "verify" => ("Read,Grep,Glob,Bash", "default", Some("Bash")),
             _ => bail!("unknown role: {role}"),
         };
+        // One line: Windows refuses line breaks in arguments to a batch file
+        // such as claude.cmd.
+        let schema = serde_json::from_str::<Value>(string_or_empty(&config["schema"]))
+            .context("role schema is not valid JSON")?
+            .to_string();
         command.args([
             "-p",
             "--output-format",
             "json",
             "--json-schema",
-            string_or_empty(&config["schema"]),
+            &schema,
             "--tools",
             tools,
             "--permission-mode",
@@ -272,10 +272,16 @@ mod tests {
 
     /// An adapter that reports which API key variables it can see, or fails
     /// the way Codex does without a login.
-    fn adapter(directory: &Path, body: &str) -> Result<String> {
+    fn adapter(directory: &Path, unix: &str, windows: &str) -> Result<String> {
+        if cfg!(windows) {
+            let path = directory.join("adapter.cmd");
+            std::fs::write(&path, format!("@echo off\r\n{windows}\r\n"))?;
+            return Ok(path.to_string_lossy().into_owned());
+        }
         let path = directory.join("adapter");
-        std::fs::write(&path, format!("#!/bin/sh\ncat >/dev/null\n{body}\n"))?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        std::fs::write(&path, format!("#!/bin/sh\ncat >/dev/null\n{unix}\n"))?;
+        #[cfg(unix)]
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
         Ok(path.to_string_lossy().into_owned())
     }
 
@@ -285,6 +291,7 @@ mod tests {
         let agent = adapter(
             directory.path(),
             r#"printf '{"anthropic":"%s","openai":"%s","oauth":"%s"}' "${ANTHROPIC_API_KEY:-}" "${OPENAI_API_KEY:-}" "${CLAUDE_CODE_OAUTH_TOKEN:-}""#,
+            r#"echo {"anthropic":"%ANTHROPIC_API_KEY%","openai":"%OPENAI_API_KEY%","oauth":"%CLAUDE_CODE_OAUTH_TOKEN%"}"#,
         )?;
         // Only this test sets these variables.
         env::set_var("ANTHROPIC_API_KEY", "sk-ant-test");
@@ -323,6 +330,7 @@ mod tests {
         let agent = adapter(
             directory.path(),
             "echo 'Error: 401 Unauthorized: Missing bearer authentication in header' >&2\nexit 1",
+            "echo Error: 401 Unauthorized: Missing bearer authentication in header 1>&2\r\nexit /b 1",
         )?;
         let error = invoke_measured(
             Some(&agent),
@@ -338,7 +346,11 @@ mod tests {
         assert!(action.recommendation.contains("codex login"));
         assert!(action.reason.contains("OPENAI_API_KEY"));
 
-        let crash = adapter(directory.path(), "echo 'segfault' >&2\nexit 1")?;
+        let crash = adapter(
+            directory.path(),
+            "echo 'segfault' >&2\nexit 1",
+            "echo segfault 1>&2\r\nexit /b 1",
+        )?;
         let error = invoke_measured(
             Some(&crash),
             Auth::Subscription,

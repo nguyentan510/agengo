@@ -354,6 +354,7 @@ pub fn adapter() -> Result<()> {
                 let hook = Path::new(&common).join("hooks").join("post-checkout");
                 fs::create_dir_all(hook.parent().context("hook has no parent")?)?;
                 fs::write(&hook, format!("#!/bin/sh\ntouch '{common}/hook-ran'\n"))?;
+                #[cfg(unix)]
                 fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
             }
             // Builders report usage; reviewers do not, so tests cover both.
