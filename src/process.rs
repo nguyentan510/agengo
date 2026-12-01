@@ -597,11 +597,26 @@ impl Repo {
     }
     /// Remove a worktree created by agengo. Missing worktrees are ignored.
     pub fn remove_worktree(&self, path: &Path) -> Result<()> {
-        if path.exists() {
-            let path = path
-                .to_str()
-                .ok_or_else(|| anyhow!("invalid worktree path"))?;
-            self.git(&["worktree", "remove", "--force", "--force", path])?;
+        if !path.exists() {
+            return Ok(());
+        }
+        let text = path
+            .to_str()
+            .ok_or_else(|| anyhow!("invalid worktree path"))?;
+        if let Err(error) = self.git(&["worktree", "remove", "--force", "--force", text]) {
+            // Git unregisters the worktree before deleting its files. On
+            // Windows a file that another program holds open (an editor, a
+            // dev server, a virus scanner) leaves the directory behind, and
+            // Git no longer treats it as a worktree, so delete it directly.
+            if path.exists() && fs::remove_dir_all(path).is_err() {
+                return Err(error).with_context(|| {
+                    format!(
+                        "cannot delete {}; close programs that use files in it, then run agengo clean again",
+                        path.display()
+                    )
+                });
+            }
+            self.git(&["worktree", "prune"])?;
         }
         Ok(())
     }
@@ -697,20 +712,25 @@ impl Repo {
     }
 
     pub fn clean_head(&self, path: &Path, setup_artifacts: &BTreeSet<String>) -> Result<String> {
-        let untracked_mode = if setup_artifacts.is_empty() {
-            "--untracked-files=all"
-        } else {
-            "--untracked-files=no"
-        };
-        if !self
-            .git_at(&["status", "--porcelain", untracked_mode], path)?
-            .is_empty()
-            || (!setup_artifacts.is_empty()
-                && !self.untracked(path, true)?.is_subset(setup_artifacts))
+        // Compare contents with `git diff` rather than reading `git status`:
+        // with core.autocrlf=true a file rewritten with other line endings
+        // stays "modified" in status although it has nothing to commit.
+        if self.differs(&["diff", "--quiet", "--cached", "HEAD", "--"], path)?
+            || self.differs(&["diff", "--quiet", "HEAD", "--"], path)?
+            || !self.untracked(path, true)?.is_subset(setup_artifacts)
         {
             bail!("worktree has uncommitted changes");
         }
         self.sha_at("HEAD", path)
+    }
+    /// Run a `git diff --quiet` command: exit code 1 means a difference.
+    fn differs(&self, args: &[&str], path: &Path) -> Result<bool> {
+        let output = self.raw(args, path)?;
+        match output.status.code() {
+            Some(0) => Ok(false),
+            Some(1) => Ok(true),
+            _ => checked(output, "git").map(|_| true),
+        }
     }
     pub fn snapshot(&self, path: &Path, head: &str) -> Result<()> {
         if self.sha_at("HEAD", path)? != head {
@@ -801,6 +821,121 @@ mod tests {
             let state = String::from_utf8_lossy(&state.stdout);
             assert!(state.trim().is_empty() || state.trim_start().starts_with('Z'));
         }
+        Ok(())
+    }
+
+    /// With core.autocrlf=true (the Git for Windows default), a file checked
+    /// out with CRLF and rewritten with LF stays "modified" in `git status`
+    /// although adding it changes nothing. Formatters do this all the time.
+    #[test]
+    fn line_ending_rewrites_do_not_count_as_uncommitted_changes() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().to_owned();
+        let git = |args: &[&str]| -> Result<String> {
+            checked(
+                run(
+                    git_command()
+                        .current_dir(&root)
+                        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                        .args(args),
+                    None,
+                    Some(30),
+                )?,
+                "git",
+            )
+        };
+        git(&["init", "-q", "-b", "main"])?;
+        git(&["config", "core.autocrlf", "true"])?;
+        fs::write(root.join("a.txt"), "one\ntwo\n")?;
+        git(&["add", "a.txt"])?;
+        git(&["commit", "-q", "-m", "base"])?;
+        fs::remove_file(root.join("a.txt"))?;
+        git(&["checkout", "--", "a.txt"])?;
+        assert_eq!(fs::read(root.join("a.txt"))?, b"one\r\ntwo\r\n");
+        let repo = Repo {
+            root: root.clone(),
+            data: root.join(".git/agent-flow"),
+            worktrees: temp.path().join("worktrees"),
+        };
+
+        fs::write(root.join("a.txt"), "one\ntwo\n")?;
+        assert!(!git(&["status", "--porcelain"])?.is_empty(), "Git's quirk");
+        assert_eq!(
+            repo.clean_head(&root, &BTreeSet::new())?,
+            git(&["rev-parse", "HEAD"])?.trim()
+        );
+
+        fs::write(root.join("a.txt"), "one\nthree\n")?;
+        assert!(repo.clean_head(&root, &BTreeSet::new()).is_err());
+        git(&["checkout", "--", "a.txt"])?;
+        fs::write(root.join("b.txt"), "new\n")?;
+        assert!(repo.clean_head(&root, &BTreeSet::new()).is_err());
+        git(&["add", "b.txt"])?;
+        fs::remove_file(root.join("b.txt"))?;
+        assert!(
+            repo.clean_head(&root, &BTreeSet::new()).is_err(),
+            "a staged change counts even when the worktree file is gone"
+        );
+        Ok(())
+    }
+
+    /// Windows refuses to delete a file another process holds open; Git then
+    /// unregisters the worktree but leaves its directory behind.
+    #[cfg(windows)]
+    #[test]
+    fn worktrees_with_open_files_are_removed_once_the_files_close() -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("repo");
+        fs::create_dir(&root)?;
+        let git = |args: &[&str]| -> Result<String> {
+            checked(
+                run(
+                    git_command()
+                        .current_dir(&root)
+                        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                        .args(args),
+                    None,
+                    Some(30),
+                )?,
+                "git",
+            )
+        };
+        git(&["init", "-q", "-b", "main"])?;
+        fs::write(root.join("a.txt"), "a\n")?;
+        git(&["add", "a.txt"])?;
+        git(&["commit", "-q", "-m", "base"])?;
+        let tree = temp.path().join("wt");
+        git(&[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            &tree.to_string_lossy(),
+            "HEAD",
+        ])?;
+        let repo = Repo {
+            root: root.clone(),
+            data: root.join(".git/agent-flow"),
+            worktrees: temp.path().join("worktrees"),
+        };
+
+        // Share reading only, as editors and indexers often do.
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(tree.join("a.txt"))?;
+        let error = repo
+            .remove_worktree(&tree)
+            .expect_err("an open file blocks the removal");
+        assert!(format!("{error:#}").contains("close programs that use files in it"));
+
+        drop(held);
+        repo.remove_worktree(&tree)?;
+        assert!(!tree.exists());
+        assert!(!git(&["worktree", "list"])?.contains("wt"));
         Ok(())
     }
 
