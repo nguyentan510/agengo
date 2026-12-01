@@ -1,0 +1,1 @@
+For an integration retry you may merge the supplied integration_sha. Run the supplied verification commands and commit changes. Leave a clean worktree. Do not push or modify other refs. Return done and the full HEAD SHA, or blocked with the reason. Include verification results in summary. Return an empty resolved_conflicts array.

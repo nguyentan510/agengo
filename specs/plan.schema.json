@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Executable agengo plan",
+  "description": "The CLI also validates Git paths, dependency graphs and unique task and criterion IDs.",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "goal": {
+      "$ref": "#/$defs/nonempty"
+    },
+    "tasks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "title": {
+            "$ref": "#/$defs/nonempty"
+          },
+          "goal": {
+            "$ref": "#/$defs/nonempty"
+          },
+          "depends": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/id"
+            }
+          },
+          "owns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/nonempty"
+            },
+            "minItems": 1
+          },
+          "acceptance": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/nonempty"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "$ref": "#/$defs/id"
+                    },
+                    "text": {
+                      "$ref": "#/$defs/nonempty"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "text"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "setup": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/command"
+            }
+          },
+          "verify": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/command"
+            },
+            "minItems": 1
+          },
+          "dependency_context": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "needed_for": {
+                  "$ref": "#/$defs/nonempty"
+                },
+                "refs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/nonempty"
+                  }
+                }
+              },
+              "required": [
+                "task_id",
+                "needed_for"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "related_to": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "task_id": {
+                  "$ref": "#/$defs/id"
+                },
+                "reason": {
+                  "$ref": "#/$defs/nonempty"
+                },
+                "refs": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/nonempty"
+                  }
+                }
+              },
+              "required": [
+                "task_id",
+                "reason"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "goal",
+          "owns",
+          "acceptance",
+          "verify"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "setup": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/command"
+      }
+    },
+    "integration_verify": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/command"
+      }
+    },
+    "final_verify": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/command"
+      },
+      "minItems": 1
+    },
+    "questions": {
+      "type": "array",
+      "maxItems": 0
+    },
+    "quality": {
+      "type": "object",
+      "properties": {
+        "python_duplicates": {
+          "type": "boolean"
+        },
+        "ignore_paths": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/nonempty"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/command"
+          }
+        },
+        "review": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "goal",
+    "tasks",
+    "final_verify"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "nonempty": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+    },
+    "command": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/nonempty"
+      }
+    }
+  }
+}

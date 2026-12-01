@@ -1,0 +1,21 @@
+schema_version: 1
+roles:
+  plan:
+    instructions: prompts/plan.md
+    output_schema: planner-output.schema.json
+    purpose: Draft a scoped and verifiable plan.
+    file_access: read_only
+  build:
+    instructions: prompts/build.md
+    output_schema: outcome.schema.json
+    purpose: Implement the assigned task.
+    file_access: assigned_scope
+    handoff_prompts:
+      worktree: prompts/build-worktree.md
+      commit: prompts/build-commit.md
+  review:
+    instructions: prompts/review.md
+    output_schema: outcome.schema.json
+    purpose: Review the assigned commit.
+    file_access: read_only
+    integrated_prompt: prompts/review-integrated.md

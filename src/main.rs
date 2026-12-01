@@ -1,0 +1,468 @@
+mod adapter;
+mod context;
+mod contract;
+mod control;
+mod engine;
+mod handoff;
+mod inbox;
+mod metrics;
+mod process;
+mod quality;
+mod store;
+
+use anyhow::{bail, Result};
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use contract::{array_or_empty, identifier, string_or_empty, text};
+use process::{Repo, INTERRUPTED};
+use rusqlite::params;
+use serde_json::{json, Value};
+use std::{path::PathBuf, sync::atomic::Ordering};
+use store::{show, Store};
+
+#[derive(Parser)]
+#[command(version, about = "Build, review and integrate a Git work plan")]
+struct Cli {
+    #[arg(short = 'C', long, global = true, default_value = ".")]
+    repo: PathBuf,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Validate a plan or draft one from a goal or existing plan.
+    Plan(Plan),
+    /// Start a run from a YAML or JSON plan.
+    Run(Run),
+    /// Recover or continue a run.
+    Resume {
+        run_id: String,
+        #[arg(long)]
+        task: Option<String>,
+    },
+    /// Show plan, tasks and evidence.
+    Status {
+        run_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List decisions and replies awaiting action.
+    Inbox {
+        run_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Summarize recorded attempt durations and repeated assignments.
+    Metrics {
+        run_id: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Record a decision and reopen a blocked task.
+    Resolve {
+        run_id: String,
+        task_id: String,
+        #[arg(long)]
+        note: String,
+    },
+    /// Answer a request by its Y- code.
+    Respond {
+        run_id: String,
+        code: String,
+        #[arg(long, value_enum, ignore_case = true)]
+        choice: Option<Choice>,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        plan: Option<PathBuf>,
+    },
+    /// Pause a task before its next workflow step.
+    Pause {
+        run_id: String,
+        #[arg(long)]
+        task: String,
+    },
+    /// Approve a new revision of the plan.
+    Amend {
+        run_id: String,
+        plan_file: PathBuf,
+        #[arg(long)]
+        note: String,
+    },
+    /// Validate a YAML role catalog and its prompt references.
+    Roles {
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+}
+
+#[derive(Args)]
+#[command(group(ArgGroup::new("source").required(true).args(["file", "source_plan", "goal"])))]
+struct Plan {
+    #[arg(long)]
+    file: Option<PathBuf>,
+    #[arg(long = "from")]
+    source_plan: Option<PathBuf>,
+    #[arg(long)]
+    goal: Option<String>,
+    #[arg(long)]
+    context: Option<String>,
+    #[arg(long)]
+    agent: Option<String>,
+    #[arg(long, default_value = "900", value_parser = positive)]
+    timeout: u64,
+    #[arg(long)]
+    brief: bool,
+    #[arg(long, value_enum, default_value = "json")]
+    format: Format,
+    #[arg(long)]
+    roles: Option<PathBuf>,
+}
+
+#[derive(ValueEnum, Clone)]
+enum Format {
+    Json,
+    Yaml,
+}
+
+#[derive(ValueEnum, Clone, Copy, PartialEq)]
+enum Choice {
+    A,
+    B,
+    Approve,
+    Reject,
+}
+impl Choice {
+    fn name(self) -> &'static str {
+        match self {
+            Self::A => "A",
+            Self::B => "B",
+            Self::Approve => "APPROVE",
+            Self::Reject => "REJECT",
+        }
+    }
+}
+
+#[derive(ValueEnum, Clone)]
+enum Handoff {
+    Worktree,
+    Commit,
+}
+
+#[derive(Args)]
+struct Run {
+    plan_file: PathBuf,
+    #[arg(long)]
+    id: Option<String>,
+    #[arg(long, default_value = "HEAD")]
+    base: String,
+    #[arg(long, default_value = "1", value_parser = positive)]
+    jobs: u64,
+    #[arg(long, default_value = "3", value_parser = positive)]
+    review_limit: u64,
+    #[arg(long, default_value = "2", value_parser = positive)]
+    gate_limit: u64,
+    #[arg(long)]
+    agent: Option<String>,
+    #[arg(long, value_enum)]
+    builder_handoff: Option<Handoff>,
+    #[arg(long, default_value = "900", value_parser = positive)]
+    timeout: u64,
+    #[arg(long)]
+    await_approval: bool,
+    #[arg(long)]
+    roles: Option<PathBuf>,
+}
+
+fn positive(value: &str) -> std::result::Result<u64, String> {
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|value| (1..=i64::MAX as u64).contains(value))
+        .ok_or("expected a positive integer".into())
+}
+
+fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
+    let plan = if let Some(file) = args.file {
+        if args.context.is_some() {
+            bail!("--context is only available with --goal or --from");
+        }
+        contract::load_plan(&file)?
+    } else {
+        let repo = Repo::open(cwd)?;
+        let profile = contract::profile(args.roles.as_deref())?;
+        let agent = adapter::executable(args.agent.as_deref())?;
+        let mut request = json!({"schema_version":1,"role":"plan","context":args.context});
+        if let Some(source) = &args.source_plan {
+            let existing = json!(adapter::existing_source(source)?);
+            request["existing_plan"] = json!(text(&existing, "existing plan")?);
+        } else {
+            let goal = json!(args.goal);
+            request["goal"] = json!(text(&goal, "goal")?);
+        }
+        let draft = adapter::invoke(
+            agent.as_deref(),
+            &request,
+            &repo.root,
+            args.timeout,
+            &profile,
+        )?;
+        contract::validate_version(&draft)?;
+        if let Some(questions) = draft.get("questions") {
+            if !questions.is_array() {
+                bail!("questions must be a list");
+            }
+            for question in array_or_empty(questions) {
+                text(question, "questions")?;
+            }
+        }
+        if array_or_empty(&draft["questions"]).is_empty() {
+            contract::validate_plan(draft)?
+        } else {
+            draft
+        }
+    };
+    if args.brief {
+        let questions = array_or_empty(&plan["questions"]);
+        let title = plan["goal"]
+            .as_str()
+            .or(args.goal.as_deref())
+            .map(str::to_owned)
+            .or_else(|| {
+                args.source_plan
+                    .as_ref()
+                    .map(|source| source.display().to_string())
+            })
+            .unwrap_or_else(|| "Kế hoạch".into());
+        let (kind, detail) = if questions.is_empty() {
+            (
+                "approval",
+                json!({"situation":format!("{} đầu việc có phạm vi và kiểm tra nghiệm thu.",array_or_empty(&plan["tasks"]).len()),
+                "recommendation":"Duyệt nếu kế hoạch phù hợp với mục tiêu và phạm vi.",
+                "reason":"Lệnh run sẽ thực thi các đầu việc và lệnh kiểm tra trong kế hoạch.",
+                "response":"Duyệt bằng lệnh run với tệp kế hoạch YAML hoặc JSON, hoặc chỉnh kế hoạch trước."}),
+            )
+        } else {
+            (
+                "information",
+                json!({"situation":format!("Cần làm rõ {}",questions.iter().map(string_or_empty).collect::<Vec<_>>().join(" ")),
+                "response":"Trả lời các câu hỏi và tạo lại kế hoạch với --context."}),
+            )
+        };
+        let message =
+            json!({"kind":kind,"run_id":"KẾ HOẠCH","title":title,"detail":detail.to_string()});
+        // This draft has no persisted request code.
+        show(&message)?;
+        for task in array_or_empty(&plan["tasks"])
+            .iter()
+            .filter(|_| questions.is_empty())
+        {
+            println!(
+                "- {} · {}",
+                string_or_empty(&task["id"]),
+                engine::title(task)
+            );
+        }
+    } else {
+        match args.format {
+            Format::Yaml => {
+                let mut document = plan;
+                document["schema_version"] = json!(1);
+                print!("{}", serde_yaml_ng::to_string(&document)?);
+            }
+            Format::Json => println!("{}", serde_json::to_string_pretty(&plan)?),
+        }
+    }
+    Ok(())
+}
+
+fn start(repo: &Repo, args: Run) -> Result<bool> {
+    let plan = contract::load_plan(&args.plan_file)?;
+    let profile = contract::profile(args.roles.as_deref())?;
+    let agent = adapter::executable(args.agent.as_deref())?;
+    let mode = match args.builder_handoff {
+        Some(Handoff::Commit) => "commit",
+        Some(Handoff::Worktree) => "worktree",
+        None if agent.is_some() => "commit",
+        None => "worktree",
+    };
+    let id = args.id.unwrap_or_else(|| engine::id()[..12].to_owned());
+    identifier(&id, "run id")?;
+    let _lock = store::lock(&repo.data, &id)?;
+    let store = Store::open(&repo.data)?;
+    if store
+        .one("SELECT 1 FROM runs WHERE id=?", &[&id])?
+        .is_some()
+    {
+        bail!("run already exists: {id}; use resume");
+    }
+    if repo.current(&engine::reference(&id))?.is_some() {
+        bail!("integration branch already exists: af/{id}");
+    }
+    let base = repo.sha(&args.base)?;
+    let notice = store.atomic(|| {
+        store.0.execute("INSERT INTO runs (id,base,tip,state,jobs,agent,timeout,review_limit,gate_limit) VALUES (?,?,?,?,?,?,?,?,?)",
+            params![id,base,base,if args.await_approval {"awaiting_approval"} else {"running"},args.jobs,agent,args.timeout,args.review_limit,args.gate_limit])?;
+        store.0.execute("INSERT INTO plans VALUES (?,1,?)",params![id,plan.to_string()])?;
+        store.0.execute("INSERT INTO run_handoff VALUES (?,?)",params![id,mode])?;
+        store.0.execute("INSERT INTO run_role_profiles VALUES (?,?)",params![id,profile.to_string()])?;
+        for task in array_or_empty(&plan["tasks"]) {
+            store.0.execute("INSERT INTO tasks (run_id,id) VALUES (?,?)",params![id,string_or_empty(&task["id"])])?;
+        }
+        let count = array_or_empty(&plan["tasks"]).len();
+        if args.await_approval {
+            store.notice(&id,None,"approval",string_or_empty(&plan["goal"]),json!({
+                "situation":format!("Kế hoạch v1 gồm {count} đầu việc, từ commit {base}."),
+                "recommendation":"Duyệt sau khi xác nhận phạm vi và tiêu chí nghiệm thu.",
+                "reason":"Lượt chạy sẽ thực thi các đầu việc và lệnh kiểm tra trong bản này.",
+                "response":"Duyệt hoặc từ chối bản kế hoạch.","impact":"Run chờ duyệt trước khi giao lượt đầu tiên."
+            }),Some(json!({"phase":"plan","head":base})))?;
+            Ok(None)
+        } else {
+            Ok(Some(store.notice(&id,None,"progress",string_or_empty(&plan["goal"]),json!({
+                "situation":format!("Bắt đầu kế hoạch v1 với {count} đầu việc, từ commit {base}.")}),None)?))
+        }
+    })?;
+    if let Some(notice) = notice {
+        show(&notice)?;
+    }
+    engine::Engine::new(repo, &store, &id)?.execute()
+}
+
+fn execution(cli: Cli) -> Result<i32> {
+    if let Command::Plan(args) = cli.command {
+        plan(args, &cli.repo)?;
+        return Ok(0);
+    }
+    if let Command::Roles { file } = cli.command {
+        let roles = contract::profile(file.as_deref())?;
+        let mut summary = json!({"schema_version":roles["schema_version"],"roles":{}});
+        for (name, role) in roles["roles"].as_object().unwrap() {
+            summary["roles"][name] =
+                json!({"purpose":role["purpose"],"file_access":role["file_access"]});
+        }
+        print!("{}", serde_yaml_ng::to_string(&summary)?);
+        return Ok(0);
+    }
+    let repo = Repo::open(&cli.repo)?;
+    if let Command::Run(args) = cli.command {
+        return Ok(if start(&repo, args)? { 0 } else { 2 });
+    }
+    let id = match &cli.command {
+        Command::Status { run_id, .. }
+        | Command::Inbox { run_id, .. }
+        | Command::Metrics { run_id, .. }
+        | Command::Resume { run_id, .. }
+        | Command::Pause { run_id, .. }
+        | Command::Resolve { run_id, .. }
+        | Command::Respond { run_id, .. }
+        | Command::Amend { run_id, .. } => run_id,
+        _ => unreachable!(),
+    };
+    identifier(id, "run id")?;
+    let store = Store::open(&repo.data)?;
+    match cli.command {
+        Command::Status { json, .. } => {
+            let transaction = store.0.unchecked_transaction()?;
+            control::status(&repo, &store, id, json)?;
+            transaction.commit()?;
+        }
+        Command::Inbox { json, .. } | Command::Metrics { json, .. } => {
+            let transaction = store.0.unchecked_transaction()?;
+            if matches!(cli.command, Command::Inbox { .. }) {
+                inbox::view(&store, id, json)?;
+            } else {
+                metrics::show(&store, id, json)?;
+            }
+            transaction.commit()?;
+        }
+        Command::Resume { task: None, .. } => {
+            let _lock = store::lock(&repo.data, id)?;
+            return Ok(if engine::Engine::new(&repo, &store, id)?.execute()? {
+                0
+            } else {
+                2
+            });
+        }
+        Command::Resume {
+            task: Some(ref task),
+            ..
+        }
+        | Command::Pause { ref task, .. } => {
+            identifier(task, "task id")?;
+            let paused = matches!(cli.command, Command::Pause { .. });
+            let notice = store.atomic(|| control::pause(&store, id, task, paused))?;
+            show(&notice)?;
+        }
+        Command::Resolve {
+            ref task_id,
+            ref note,
+            ..
+        } => {
+            identifier(task_id, "task id")?;
+            let _lock = store::lock(&repo.data, id)?;
+            let notice = store
+                .atomic(|| control::resolve_command(&store, &store.run(id)?, task_id, note))?;
+            show(&notice)?;
+        }
+        Command::Respond {
+            ref code,
+            choice,
+            ref note,
+            ref plan,
+            ..
+        } => {
+            let _lock = if choice == Some(Choice::B) {
+                Some(store::lock(&repo.data, id)?)
+            } else {
+                None
+            };
+            let replacement = plan.as_deref().map(contract::load_plan).transpose()?;
+            let notice = store.atomic(|| {
+                control::respond(
+                    &store,
+                    id,
+                    code,
+                    choice.map(Choice::name),
+                    note.as_deref(),
+                    replacement.as_ref(),
+                )
+            })?;
+            show(&notice)?;
+        }
+        Command::Amend {
+            ref plan_file,
+            ref note,
+            ..
+        } => {
+            let _lock = store::lock(&repo.data, id)?;
+            text(&Value::String(note.clone()), "decision note")?;
+            let replacement = contract::load_plan(plan_file)?;
+            let notice = store
+                .atomic(|| control::amend(&store, &store.run(id)?, &replacement, note, None))?;
+            show(&notice)?;
+        }
+        _ => unreachable!(),
+    }
+    Ok(0)
+}
+
+fn main() {
+    let cli = Cli::parse();
+    let result = ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))
+        .map_err(anyhow::Error::from)
+        .and_then(|()| execution(cli));
+    let code = if INTERRUPTED.load(Ordering::Relaxed) {
+        eprintln!("Run interrupted. Use status or resume with the same run ID.");
+        130
+    } else {
+        match result {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("agengo: {error:#}");
+                1
+            }
+        }
+    };
+    std::process::exit(code);
+}

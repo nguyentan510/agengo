@@ -1,0 +1,138 @@
+{
+  "type": "object",
+  "properties": {
+    "status": {
+      "type": "string",
+      "enum": [
+        "ready",
+        "done",
+        "blocked",
+        "pass",
+        "changes_requested"
+      ]
+    },
+    "head": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "resolved_conflicts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "acceptance_id": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "required_outcome": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "acceptance_id",
+          "location",
+          "evidence",
+          "required_outcome"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "finding_resolutions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "resolved"
+            ]
+          },
+          "evidence": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "evidence"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "blocker": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "action",
+            "decision",
+            "information"
+          ]
+        },
+        "recommendation": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "recommended_choice": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "A",
+            "B",
+            null
+          ]
+        },
+        "alternative": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "recommendation",
+        "reason",
+        "recommended_choice",
+        "alternative"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "status",
+    "head",
+    "summary",
+    "blocker",
+    "findings",
+    "finding_resolutions",
+    "resolved_conflicts"
+  ],
+  "additionalProperties": false
+}
