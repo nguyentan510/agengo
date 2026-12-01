@@ -71,6 +71,7 @@ agengo spec spec.yaml --approve                           # check readiness, loc
 - agengo, not the agent, enforces the limits. It drops questions that break these rules (for example a technology question or a single option), keeps at most **5** open questions (with the default depth), most important first, and numbers them `Q-n` without ever reusing a number. Round **3**, or `--proceed`, is final: remaining uncertainty becomes assumptions.
 - Answer with an option key, `yes` for the recommendation, or your own words (`--answer "Q-3=only on weekdays"`). Answers are kept under `clarifications` with their round and source.
 - `--depth quick|standard|deep` sets how much to ask: up to 3 questions per round over 2 rounds, 5 over 3 (the default), or 8 over 4. These are ceilings; the agent asks fewer when fewer matter. The depth is kept in the spec, and `agengo spec spec.yaml --depth …` changes it.
+- The recommended option favours results that can be checked automatically where the agents run, and `feasibility` says which part, if any, you will have to check by hand.
 - `agengo spec spec.yaml` shows the spec without calling the agent; `--json` prints the open questions and readiness for scripts and agents.
 - `--approve` requires: no open high-impact question, at least one P1 story, a scenario for every story, a requirement for every P1 story, a success criterion, a non-empty `out_of_scope`, and a stated problem and actors. It stores `approved: {digest, at}`; any later edit makes the digest stale, and the spec shows as not approved.
 
@@ -92,6 +93,16 @@ The planner sees only the chosen stories and their requirements, plus the succes
 | C2 | Every requirement of the chosen stories is in the refs of at least one acceptance criterion | error |
 | C3 | A ref names a requirement of another story | warning |
 | C4 | An acceptance criterion has no refs | warning |
+
+With a spec, the planner decides technical and verification matters itself. When part of the result cannot be checked where the agents run (a Windows program built on Linux, for example), the plan checks automatically what it can and the task's goal says what you must check by hand. It asks only when the answer would change what you get or how the success criteria are judged. If a draft still has `questions`, `plan --spec` prints the draft, lists the questions on stderr with the next step, and exits with code `2`; `agengo run` refuses such a draft. Record the answer in the spec, so the approved spec stays the one place where decisions live:
+
+```sh
+agengo spec spec.yaml --decision "Receipts are not printed"   # revise the spec with the decision
+agengo spec spec.yaml --approve                                # approve the revised spec
+agengo plan --spec spec.yaml --format yaml > plan.yaml        # draft again
+```
+
+`--decision` runs one more spec round with the decision as an answer (kept under `clarifications` with a fresh `Q-n` ID) and clears the approval. An answer that changes nothing you get can instead go to the planner directly with `--context "..."`.
 
 A run keeps a copy of the spec, so later edits to the file do not change what its agents read. Builders and Reviewers receive `context.spec`: the requirements their task's criteria refer to (every requirement of the run's stories for the whole-branch review), all success criteria and what is out of scope. `status` shows the spec, its digest and the stories.
 
@@ -122,8 +133,8 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 
 | Command | Purpose |
 |---|---|
-| `spec --idea I` / `spec FILE` | Turn an idea into a spec by answering questions (`--answer Q-n=…`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`). Exit `2` while questions are open |
-| `plan --file F` / `--goal G` / `--from F` / `--spec S` | Validate a plan, or have the agent draft one (`--brief`, `--format yaml`, `--context`; `--stories` with `--spec`) |
+| `spec --idea I` / `spec FILE` | Turn an idea into a spec by answering questions (`--answer Q-n=…`, `--decision`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`). Exit `2` while questions are open |
+| `plan --file F` / `--goal G` / `--from F` / `--spec S` | Validate a plan, or have the agent draft one (`--brief`, `--format yaml`, `--context`; `--stories` with `--spec`). Exit `2` when a `--spec` draft has questions |
 | `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run. Other options: `--review-limit` (default 3), `--gate-limit` (default 2), `--timeout` seconds per agent attempt (default 900), `--builder-handoff worktree\|commit`, `--agent`, `--auth subscription\|api` (default `subscription`, see [Authentication](#authentication)), `--roles`, `--await-approval` |
 | `resume ID` | Continue or recover a run |
 | `resume ID --task T` / `pause ID --task T` | Unpause / pause one task |
