@@ -9,7 +9,7 @@
 
 [![Rust 1.90+](https://img.shields.io/badge/rust-1.90%2B-orange?logo=rust)](https://www.rust-lang.org)
 [![CI](https://github.com/nguyentan510/agengo/actions/workflows/ci.yml/badge.svg)](https://github.com/nguyentan510/agengo/actions/workflows/ci.yml)
-[![Nền tảng: Linux · macOS](https://img.shields.io/badge/n%E1%BB%81n%20t%E1%BA%A3ng-Linux%20%C2%B7%20macOS-blue)](docs/vi/huong-dan.md#yêu-cầu)
+[![Nền tảng: Linux · macOS · Windows](https://img.shields.io/badge/n%E1%BB%81n%20t%E1%BA%A3ng-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-blue)](docs/vi/huong-dan.md#yêu-cầu)
 [![Claude Code](https://img.shields.io/badge/agent-Claude%20Code-d97757)](https://claude.com/claude-code)
 [![Phiên bản 0.3.0](https://img.shields.io/badge/phi%C3%AAn%20b%E1%BA%A3n-0.3.0-green)](CHANGELOG.md)
 
@@ -62,7 +62,7 @@ Mỗi đầu việc đi qua các trạng thái `pending → building → ready_r
 
 ## Bắt đầu nhanh
 
-**Yêu cầu:** Linux hoặc macOS, Git 2.31+, và [Claude Code](https://claude.com/claude-code) đã đăng nhập (hoặc agent riêng qua `--agent`). Có binary build sẵn cho Linux và macOS (x64, arm64); chọn một trong ba cách cài:
+**Yêu cầu:** Linux, macOS hoặc Windows 10/11, Git 2.31+, và [Claude Code](https://claude.com/claude-code) đã đăng nhập (hoặc agent riêng qua `--agent`). Có binary build sẵn cho Linux và macOS (x64, arm64) và Windows (x64); chọn một trong các cách cài:
 
 ```bash
 npm install -g agengo          # hoặc dùng thử không cần cài: npx agengo --help
@@ -70,6 +70,10 @@ npm install -g agengo          # hoặc dùng thử không cần cài: npx ageng
 
 ```bash
 curl --proto '=https' --tlsv1.2 -LsSf https://github.com/nguyentan510/agengo/releases/latest/download/agengo-installer.sh | sh
+```
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://github.com/nguyentan510/agengo/releases/latest/download/agengo-installer.ps1 | iex"  # Windows
 ```
 
 ```bash
@@ -132,13 +136,13 @@ Có. Truyền `--agent <executable>`: agengo gửi yêu cầu JSON qua stdin và
 Mỗi lượt có timeout (`--timeout`, mặc định 900 giây). Khi agent lỗi, quá thời gian hoặc trả lời sai định dạng, việc đó chuyển sang `blocked` kèm yêu cầu `Y-xx`. Bạn trả lời bằng `agengo respond`, rồi `agengo resume`.
 
 **Dữ liệu được lưu ở đâu?**
-Trạng thái nằm trong `.git/agent-flow/state.sqlite3` của repo. Worktree tạm nằm trong `~/.cache/agengo/worktrees` (đổi được qua `AGENGO_WORKTREES`) và được dọn sau khi bàn giao, hoặc bằng `agengo clean <run>`.
+Trạng thái nằm trong `.git/agent-flow/state.sqlite3` của repo. Worktree tạm nằm trong `~/.cache/agengo/worktrees` (trên Windows là `%LOCALAPPDATA%\agengo\worktrees`; đổi được qua `AGENGO_WORKTREES`) và được dọn sau khi bàn giao, hoặc bằng `agengo clean <run>`.
 
 **Có an toàn để chạy trên mã không tin cậy không?**
 agengo kiểm tra phạm vi file, commit SHA, index và nhánh sau mỗi lượt, bỏ qua Git hook trong các lệnh của chính nó và dừng run nếu agent sửa hook hoặc cấu hình Git của repo, nhưng **không phải sandbox**. Agent có quyền Bash. Với mã hoặc agent không tin cậy, hãy chạy trong container hoặc VM. Xem [giới hạn bảo mật](docs/vi/huong-dan.md#giới-hạn-bảo-mật).
 
 **Có chạy trên Windows không?**
-Chưa. agengo dùng process group và API POSIX nên hiện hỗ trợ Linux và macOS. Trên Windows có thể dùng qua WSL.
+Có, chạy native trên Windows 10/11 (x64), không cần WSL. Claude Code trên Windows cần [Git for Windows](https://git-scm.com/downloads/win). Adapter riêng (`--agent`) phải là file `.exe`, `.cmd` hoặc `.bat`.
 
 **Chi phí bao nhiêu?**
 Bản thân agengo miễn phí. Chi phí phát sinh từ agent bạn dùng, ví dụ lượt gọi Claude Code. Mỗi việc tốn ít nhất một lượt build và một lượt review; với việc nhỏ, lượt review có thể tốn gần bằng lượt build. `agengo metrics` cho biết số token và chi phí thực tế theo từng vai trò và từng đầu việc. Việc ghi số liệu này thêm khoảng 1 ms mỗi lượt và không phát sinh lệnh gọi API nào.
@@ -160,7 +164,7 @@ cargo test --locked                                       # unit test + system t
 AGENGO_CLAUDE_E2E=1 cargo test --locked --test system     # thêm một lần chạy thật với Claude Code (tốn phí API)
 ```
 
-Mọi đóng góp cần qua `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` và `cargo test --locked` (CI chạy tự động trên Linux và macOS).
+Mọi đóng góp cần qua `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` và `cargo test --locked` (CI chạy tự động trên Linux, macOS và Windows).
 
 ---
 

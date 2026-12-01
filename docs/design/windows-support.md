@@ -1,6 +1,6 @@
 # Thiết kế: chạy agengo native trên Windows
 
-Trạng thái: **giai đoạn 1 đã triển khai** (build và chạy native trên Windows); giai đoạn 2 (CI Windows) và 3 (phát hành) chưa làm · 2026-12-01
+Trạng thái: **đã triển khai cả 3 giai đoạn** (chạy native, CI trên `windows-latest`, bản phát hành Windows x64 kèm installer PowerShell). Chưa build `aarch64-pc-windows-msvc`; máy Windows ARM chạy được bản x64 nhờ giả lập · 2026-12-01
 
 Những điểm triển khai khác với bản nghiên cứu ban đầu:
 - Không dùng `process-wrap`, vì crate này kéo theo crate `windows` khá nặng và trên Unix còn kéo `nix`. Thay vào đó gọi `windows-sys` trực tiếp, khoảng 90 dòng trong `mod group` của `src/process.rs`. Unix giữ nguyên `process_group(0)` cùng `libc::kill`.
