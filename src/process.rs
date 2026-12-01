@@ -243,6 +243,46 @@ pub struct Repo {
 }
 
 /// Environment variable that overrides the base directory for worktrees.
+/// Directories that hold only tool output: Python bytecode, tool caches and
+/// installed npm packages.
+const ARTIFACT_DIRS: &[&str] = &[
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "node_modules",
+];
+/// File names and suffixes of tool output (`*.py[cod]`, Finder and Explorer metadata).
+const ARTIFACT_FILES: &[&str] = &[".DS_Store", "Thumbs.db"];
+const ARTIFACT_SUFFIXES: &[&str] = &[".pyc", ".pyo", ".pyd"];
+
+/// The leading part of the repository-relative `path` that makes it a
+/// well-known build artifact, such as `pkg/__pycache__` for
+/// `pkg/__pycache__/mod.cpython-312.pyc`, or `None` for ordinary files.
+/// Agents create these when they run tests, and repositories without an
+/// ignore file would otherwise see them as task output. agengo ignores them
+/// on top of the repository's own ignore rules, without touching
+/// `core.excludesFile` or `.git/info/exclude`.
+pub fn artifact_root(path: &str) -> Option<&str> {
+    let mut start = 0;
+    for part in path.split('/') {
+        let end = start + part.len();
+        let artifact = if end == path.len() {
+            ARTIFACT_FILES.contains(&part)
+                || ARTIFACT_SUFFIXES
+                    .iter()
+                    .any(|suffix| part.ends_with(suffix))
+        } else {
+            ARTIFACT_DIRS.contains(&part)
+        };
+        if artifact {
+            return Some(&path[..end]);
+        }
+        start = end + 1;
+    }
+    None
+}
+
 pub const WORKTREES_ENV: &str = "AGENGO_WORKTREES";
 
 fn worktree_base() -> Result<PathBuf> {
@@ -477,17 +517,16 @@ impl Repo {
             .collect())
     }
 
+    /// HEAD of a worktree with no changes besides setup output and
+    /// well-known build artifacts (see [`artifact_root`]).
     pub fn clean_head(&self, path: &Path, setup_artifacts: &BTreeSet<String>) -> Result<String> {
-        let untracked_mode = if setup_artifacts.is_empty() {
-            "--untracked-files=all"
-        } else {
-            "--untracked-files=no"
-        };
         if !self
-            .git_at(&["status", "--porcelain", untracked_mode], path)?
+            .git_at(&["status", "--porcelain", "--untracked-files=no"], path)?
             .is_empty()
-            || (!setup_artifacts.is_empty()
-                && !self.untracked(path, true)?.is_subset(setup_artifacts))
+            || self
+                .untracked(path, true)?
+                .iter()
+                .any(|name| !setup_artifacts.contains(name) && artifact_root(name).is_none())
         {
             bail!("worktree has uncommitted changes");
         }
@@ -521,6 +560,32 @@ pub fn argv(command: &[String], cwd: &Path) -> Result<Command> {
 mod tests {
     use super::*;
     use std::{thread, time::Duration};
+
+    #[test]
+    fn artifact_root_names_the_artifact_part() {
+        for (path, root) in [
+            (
+                "pkg/__pycache__/mod.cpython-312.pyc",
+                Some("pkg/__pycache__"),
+            ),
+            ("__pycache__/x.pyc", Some("__pycache__")),
+            (
+                "app/node_modules/left-pad/index.js",
+                Some("app/node_modules"),
+            ),
+            (".pytest_cache/v/cache/nodeids", Some(".pytest_cache")),
+            ("lib/fast.pyd", Some("lib/fast.pyd")),
+            ("docs/.DS_Store", Some("docs/.DS_Store")),
+            ("Thumbs.db", Some("Thumbs.db")),
+            ("src/main.py", None),
+            ("src/pyc", None),
+            ("node_modules", None),
+            ("build/out.o", None),
+            ("target/debug/agengo", None),
+        ] {
+            assert_eq!(artifact_root(path), root, "{path}");
+        }
+    }
 
     #[test]
     fn output_read_yields_when_a_pipe_still_has_a_writer() -> Result<()> {

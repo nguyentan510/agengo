@@ -312,6 +312,12 @@ pub fn adapter() -> Result<()> {
         )?;
         return Ok(());
     }
+    if scenario == "build-artifacts" && matches!(request["role"].as_str(), Some("build" | "review"))
+    {
+        // What running Python tests leaves in a repository without .gitignore.
+        fs::create_dir_all("__pycache__")?;
+        fs::write("__pycache__/x.pyc", request["role"].to_string())?;
+    }
     let response = match request["role"].as_str() {
         Some("specify") => specify(&request)?,
         Some("build") if scenario == "decide-first" && !answered(&request) => json!({

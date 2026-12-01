@@ -1,12 +1,15 @@
 use crate::{
     agent::{Assignment, Outcome},
     contract::{array_or_empty, owns, string_or_empty},
-    process::{checked, git_command, run, Repo},
+    process::{artifact_root, checked, git_command, run, Repo},
     store::parse,
 };
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 /// Namespace for pinned build candidates: `<BUILD_REFS>/<run>/<attempt>`.
 pub const BUILD_REFS: &str = "refs/agengo/builds";
@@ -130,13 +133,10 @@ pub fn capture(
     };
     git(&["read-tree", start], None)?;
     let mut exclusions = String::new();
-    if !setup_artifacts.is_empty() {
-        // Keep files tracked by the prepared merge. Exclude only setup paths still untracked.
-        for path in repo.untracked(path, true)?.intersection(setup_artifacts) {
-            exclusions.push_str(":(top,exclude,literal)");
-            exclusions.push_str(path);
-            exclusions.push('\0');
-        }
+    for excluded in leftovers(repo, path, setup_artifacts, &request.task.owns)? {
+        exclusions.push_str(":(top,exclude,literal)");
+        exclusions.push_str(&excluded);
+        exclusions.push('\0');
     }
     if exclusions.is_empty() {
         git(&["add", "--all"], None)?;
@@ -179,6 +179,54 @@ pub fn capture(
         vec![start, parent]
     };
     Ok(json!({"tree":tree,"parents":parents,"review_base":base,"paths":paths}))
+}
+
+/// Untracked paths in the worktree at `path` that are not task output: setup
+/// artifacts, and well-known build artifacts (see [`artifact_root`]) unless
+/// an `owns` entry names the artifact itself or a path inside it (owning
+/// `pkg` does not claim `pkg/__pycache__`). Files tracked by the prepared
+/// merge are never listed. An artifact directory is listed whole when it
+/// holds no tracked or owned files, which keeps the pathspec short for trees
+/// like `node_modules`.
+fn leftovers(
+    repo: &Repo,
+    path: &Path,
+    setup_artifacts: &BTreeSet<String>,
+    owns_paths: &[String],
+) -> Result<BTreeSet<String>> {
+    let mut excluded = BTreeSet::new();
+    let mut roots = BTreeMap::<String, Vec<String>>::new();
+    for name in repo.untracked(path, true)? {
+        if setup_artifacts.contains(&name) {
+            excluded.insert(name);
+        } else if let Some(root) = artifact_root(&name) {
+            roots.entry(root.to_owned()).or_default().push(name);
+        }
+    }
+    for (root, names) in roots {
+        let named: Vec<_> = owns_paths
+            .iter()
+            .filter(|scope| owns(scope, &[&root]))
+            .collect();
+        let names: Vec<_> = names
+            .into_iter()
+            .filter(|name| !owns(name, &named))
+            .collect();
+        let whole = names.len() > 1
+            && named.is_empty()
+            && repo
+                .git_at(
+                    &["ls-files", "-z", "--", &format!(":(top,literal){root}")],
+                    path,
+                )?
+                .is_empty();
+        if whole {
+            excluded.insert(root);
+        } else {
+            excluded.extend(names);
+        }
+    }
+    Ok(excluded)
 }
 
 fn conflict_marker(line: &str) -> bool {
