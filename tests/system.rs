@@ -20,6 +20,7 @@ fn main() -> Result<()> {
             delivery_records_dependency_and_review_sha,
         ),
         ("builder_scope_is_enforced", builder_scope_is_enforced),
+        ("planted_git_hook_blocks_run", planted_git_hook_blocks_run),
         (
             "review_must_attest_candidate_sha",
             review_must_attest_candidate_sha,
@@ -162,6 +163,36 @@ fn builder_scope_is_enforced() -> Result<()> {
         .contains("outside owns"));
     assert_eq!(status["build_handoffs"], json!([]));
     assert_eq!(status["branch_tip"], base);
+    Ok(())
+}
+
+fn planted_git_hook_blocks_run() -> Result<()> {
+    let repo = RepoFixture::new("plant-hook")?;
+    let base = repo.git(&["rev-parse", "main"])?;
+    repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 2, &[])?;
+
+    let status = repo.status()?;
+    assert_eq!(status["tasks"][0]["state"], "blocked");
+    assert!(status["tasks"][0]["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("Git hooks or configuration changed"));
+    assert_eq!(status["build_handoffs"], json!([]));
+    assert_eq!(status["branch_tip"], base);
+    let request = &status["requests"][0];
+    assert_eq!(request["kind"], "action");
+    let code = request["code"].as_str().context("missing action request")?;
+
+    // Once a person accepts the hook, resuming records it as the new
+    // baseline. The run then creates and merges worktrees, which would run a
+    // post-checkout hook if agengo did not disable hooks for its own commands.
+    repo.cli(0, &["respond", "demo", code, "--note", "Hook inspected"])?;
+    repo.cli(0, &["resume", "demo"])?;
+    assert_eq!(repo.status()?["run"]["state"], "done");
+    ensure!(
+        !repo.path("repo/.git/hook-ran").exists(),
+        "agengo ran a planted hook"
+    );
     Ok(())
 }
 

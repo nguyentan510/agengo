@@ -236,6 +236,15 @@ pub fn adapter() -> Result<()> {
             if scenario == "out-of-scope" {
                 fs::write("outside.txt", "Unowned change\n")?;
             }
+            if scenario == "plant-hook" {
+                // Worktrees share hooks with the repository.
+                let common =
+                    git_here(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+                let hook = Path::new(&common).join("hooks").join("post-checkout");
+                fs::create_dir_all(hook.parent().context("hook has no parent")?)?;
+                fs::write(&hook, format!("#!/bin/sh\ntouch '{common}/hook-ran'\n"))?;
+                fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+            }
             // Builders report usage; reviewers do not, so tests cover both.
             let usage = json!({"input_tokens":100, "output_tokens":20, "cache_read_tokens":5,
                 "cost_usd":0.25, "model":"fixture-model", "unknown_field":true});

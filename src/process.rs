@@ -7,15 +7,34 @@ use std::{
     os::fd::{AsRawFd, RawFd},
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
     sync::atomic::{AtomicBool, Ordering},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 pub static CANCEL_ASSIGNMENTS: AtomicBool = AtomicBool::new(false);
 
 const OUTPUT_LIMIT: usize = 16 * 1024 * 1024;
+
+/// How long a finished command's background processes may keep its output
+/// pipes open before agengo stops them. Waiting twice as long gives up on
+/// the pipes entirely, for processes that left the process group.
+const EXIT_GRACE: Duration = Duration::from_secs(2);
+
+/// A `git` command for agengo's own Git operations. Hooks and fsmonitor are
+/// disabled: worktrees share hooks and configuration with the repository, so
+/// an agent could otherwise make agengo run code outside its worktree.
+pub fn git_command() -> Command {
+    let mut command = Command::new("git");
+    command.args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+    ]);
+    command
+}
 
 pub fn run(command: &mut Command, input: Option<&[u8]>, timeout: Option<u64>) -> Result<Output> {
     run_with_limit(command, input, timeout, OUTPUT_LIMIT)
@@ -55,6 +74,8 @@ pub fn run_with_limit(
         let mut err = Vec::new();
         let start = Instant::now();
         let mut status = None;
+        let mut exited = None;
+        let mut stopped = false;
         loop {
             if INTERRUPTED.load(Ordering::Relaxed) {
                 bail!("run interrupted");
@@ -67,6 +88,9 @@ pub fn run_with_limit(
             }
             if status.is_none() {
                 status = child.try_wait()?;
+                if status.is_some() {
+                    exited = Some(Instant::now());
+                }
             }
             if status.is_some() {
                 stdin = None;
@@ -77,12 +101,19 @@ pub fn run_with_limit(
             read_output(&mut stderr, &mut err, limit)
                 .with_context(|| format!("{program:?} stderr"))?;
             if let Some(status) = status {
-                if stdout.is_none() && stderr.is_none() {
+                // Background processes started by the command can inherit
+                // its pipes and hold them open long after it exits.
+                let lingering = exited.map_or(Duration::ZERO, |time| time.elapsed());
+                if stdout.is_none() && stderr.is_none() || lingering >= EXIT_GRACE * 2 {
                     return Ok(Output {
                         status,
                         stdout: out,
                         stderr: err,
                     });
+                }
+                if lingering >= EXIT_GRACE && !stopped {
+                    kill_group(&child);
+                    stopped = true;
                 }
             }
             let mut fds = [
@@ -118,13 +149,18 @@ pub fn run_with_limit(
     })();
     if result.is_err() {
         drop((stdin, stdout, stderr));
-        // The coordinator created a private process group before spawn.
-        unsafe {
-            libc::kill(-(child.id() as i32), libc::SIGKILL);
-        }
+        kill_group(&child);
         let _ = child.wait();
     }
     result
+}
+
+/// Stop every process in the child's process group.
+fn kill_group(child: &Child) {
+    // The child was spawned with process_group(0), so its pid is the group id.
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
 }
 
 fn descriptor<T: AsRawFd>(pipe: &Option<T>) -> RawFd {
@@ -265,7 +301,7 @@ impl Repo {
     pub fn open(cwd: &Path) -> Result<Self> {
         let query = |args: &[&str]| {
             checked(
-                run(Command::new("git").current_dir(cwd).args(args), None, None)?,
+                run(git_command().current_dir(cwd).args(args), None, None)?,
                 "git",
             )
         };
@@ -288,7 +324,7 @@ impl Repo {
         ]
     }
     pub fn raw(&self, args: &[&str], cwd: &Path) -> Result<Output> {
-        run(Command::new("git").current_dir(cwd).args(args), None, None)
+        run(git_command().current_dir(cwd).args(args), None, None)
     }
     pub fn git_at(&self, args: &[&str], cwd: &Path) -> Result<String> {
         checked(
@@ -523,6 +559,55 @@ mod tests {
         let error = run_with_limit(&mut command, None, Some(5), 8)
             .expect_err("output larger than the limit should fail");
         assert!(format!("{error:#}").contains("output exceeded the 8-byte limit"));
+        Ok(())
+    }
+
+    #[test]
+    fn background_processes_do_not_turn_success_into_a_timeout() -> Result<()> {
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 30 & echo $!"]);
+        let started = Instant::now();
+        let output = run(&mut command, None, Some(30))?;
+        assert!(output.status.success());
+        assert!(started.elapsed() < Duration::from_secs(10));
+        // The background process that held the pipe was stopped. It may stay
+        // a zombie until whichever process adopted it reaps it.
+        let pid = String::from_utf8(output.stdout)?.trim().parse::<i32>()?;
+        let state = Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()?;
+        let state = String::from_utf8_lossy(&state.stdout);
+        assert!(state.trim().is_empty() || state.trim_start().starts_with('Z'));
+        Ok(())
+    }
+
+    #[test]
+    fn agengo_git_commands_ignore_hooks() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let marker = temp.path().join("hook-ran");
+        let git = |args: &[&str]| -> Result<String> {
+            checked(
+                run(
+                    git_command()
+                        .current_dir(temp.path())
+                        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                        .args(args),
+                    None,
+                    Some(30),
+                )?,
+                "git",
+            )
+        };
+        git(&["init", "-q", "-b", "main"])?;
+        git(&["commit", "-q", "--allow-empty", "-m", "base"])?;
+        let hook = temp.path().join(".git/hooks/post-checkout");
+        fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display()))?;
+        fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        git(&["worktree", "add", "-q", "--detach", "wt", "HEAD"])?;
+        assert!(temp.path().join("wt").exists());
+        assert!(!marker.exists(), "agengo must not run repository hooks");
         Ok(())
     }
 

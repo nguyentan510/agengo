@@ -1,11 +1,11 @@
 use crate::{
     contract::{array_or_empty, owns, string_or_empty},
-    process::{checked, run, Repo},
+    process::{checked, git_command, run, Repo},
     store::parse,
 };
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, path::Path, process::Command};
+use std::{collections::BTreeSet, path::Path};
 
 pub fn reference(request: &Value) -> String {
     format!(
@@ -87,7 +87,7 @@ pub fn capture(
     let git = |args: &[&str], input: Option<&[u8]>| {
         checked(
             run(
-                Command::new("git")
+                git_command()
                     .current_dir(path)
                     .env("GIT_INDEX_FILE", index.path().join("index"))
                     .args(args),
