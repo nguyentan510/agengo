@@ -359,13 +359,17 @@ impl Repo {
     /// Remove every registered worktree below `root`, then the directory itself.
     pub fn remove_worktrees_under(&self, root: &Path) -> Result<usize> {
         let mut removed = 0;
+        // Git may report resolved paths (for example /private/var on macOS).
+        let resolved = fs::canonicalize(root).ok();
         for field in self
             .git(&["worktree", "list", "--porcelain", "-z"])?
             .split('\0')
         {
             if let Some(path) = field.strip_prefix("worktree ") {
                 let path = Path::new(path);
-                if path.starts_with(root) {
+                if path.starts_with(root)
+                    || resolved.as_ref().is_some_and(|real| path.starts_with(real))
+                {
                     self.remove_worktree(path)?;
                     removed += 1;
                 }
