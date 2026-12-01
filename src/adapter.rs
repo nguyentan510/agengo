@@ -176,7 +176,7 @@ fn call(
         // is refused. Pre-approve what each role's instructions require:
         // the builder edits files and runs tests, the reviewer runs checks.
         let (tools, mode, allowed) = match role {
-            "plan" => ("Read,Grep,Glob", "default", None),
+            "plan" | "specify" => ("Read,Grep,Glob", "default", None),
             "build" => (
                 "Read,Grep,Glob,Edit,Write,Bash",
                 "acceptEdits",

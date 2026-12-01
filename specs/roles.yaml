@@ -19,6 +19,11 @@ roles:
     purpose: Review the assigned commit.
     file_access: read_only
     integrated_prompt: prompts/review-integrated.md
+  specify:
+    instructions: prompts/specify.md
+    output_schema: specify-output.schema.json
+    purpose: Turn a rough idea into a user-facing specification and ask the questions that change it.
+    file_access: read_only
   verify:
     instructions: prompts/verify.md
     output_schema: verification.schema.json

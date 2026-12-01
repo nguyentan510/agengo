@@ -1,0 +1,142 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "agengo spec",
+  "description": "A user-facing specification written by agengo spec. The CLI also checks unique IDs, story references, question rules and the approval digest.",
+  "type": "object",
+  "properties": {
+    "schema_version": {"const": 1},
+    "idea": {"$ref": "#/$defs/nonempty"},
+    "problem": {"type": "string"},
+    "actors": {"type": "array", "items": {"$ref": "#/$defs/nonempty"}},
+    "stories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "pattern": "^US-[0-9]{1,4}$"},
+          "priority": {"enum": ["P1", "P2", "P3"]},
+          "title": {"$ref": "#/$defs/nonempty"},
+          "scenarios": {"type": "array", "items": {"$ref": "#/$defs/nonempty"}}
+        },
+        "required": ["id", "priority", "title", "scenarios"],
+        "additionalProperties": false
+      }
+    },
+    "requirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "pattern": "^FR-[0-9]{1,4}$"},
+          "story": {"type": "string", "pattern": "^US-[0-9]{1,4}$"},
+          "text": {"$ref": "#/$defs/nonempty"}
+        },
+        "required": ["id", "story", "text"],
+        "additionalProperties": false
+      }
+    },
+    "success_criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "pattern": "^SC-[0-9]{1,4}$"},
+          "text": {"$ref": "#/$defs/nonempty"}
+        },
+        "required": ["id", "text"],
+        "additionalProperties": false
+      }
+    },
+    "out_of_scope": {"type": "array", "items": {"$ref": "#/$defs/nonempty"}},
+    "constraints": {"type": "array", "items": {"$ref": "#/$defs/nonempty"}},
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "pattern": "^A-[0-9]{1,4}$"},
+          "impact": {"$ref": "#/$defs/impact"},
+          "text": {"$ref": "#/$defs/nonempty"},
+          "if_wrong": {"$ref": "#/$defs/nonempty"}
+        },
+        "required": ["id", "impact", "text", "if_wrong"],
+        "additionalProperties": false
+      }
+    },
+    "feasibility": {"type": "array", "items": {"$ref": "#/$defs/nonempty"}},
+    "questions": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "pattern": "^Q-[0-9]{1,4}$"},
+          "category": {"enum": ["scope", "actors", "data", "flow", "quality", "integration", "edge_cases", "constraints", "terminology", "completion"]},
+          "impact": {"$ref": "#/$defs/impact"},
+          "question": {"$ref": "#/$defs/nonempty"},
+          "why": {"$ref": "#/$defs/nonempty"},
+          "options": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 4,
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {"$ref": "#/$defs/nonempty"},
+                "label": {"$ref": "#/$defs/nonempty"},
+                "implication": {"$ref": "#/$defs/nonempty"}
+              },
+              "required": ["key", "label", "implication"],
+              "additionalProperties": false
+            }
+          },
+          "recommended": {"$ref": "#/$defs/nonempty"}
+        },
+        "required": ["id", "category", "impact", "question", "why", "options", "recommended"],
+        "additionalProperties": false
+      }
+    },
+    "clarifications": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "round": {"type": "integer", "minimum": 1},
+          "id": {"type": "string", "pattern": "^Q-[0-9]{1,4}$"},
+          "question": {"$ref": "#/$defs/nonempty"},
+          "answer": {"$ref": "#/$defs/nonempty"},
+          "source": {"enum": ["option", "recommended", "free"]}
+        },
+        "required": ["round", "id", "question", "answer", "source"],
+        "additionalProperties": false
+      }
+    },
+    "depth": {"enum": ["quick", "standard", "deep"], "description": "Open questions per round and rounds: quick 3 and 2, standard 5 and 3, deep 8 and 4."},
+    "rounds": {"type": "integer", "minimum": 0},
+    "questions_issued": {"type": "integer", "minimum": 0},
+    "approved": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "properties": {
+            "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+            "at": {"$ref": "#/$defs/nonempty"}
+          },
+          "required": ["digest", "at"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version", "idea", "problem", "actors", "stories", "requirements",
+    "success_criteria", "out_of_scope", "constraints", "assumptions", "feasibility",
+    "questions", "clarifications", "depth", "rounds", "questions_issued", "approved"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "nonempty": {"type": "string", "pattern": "\\S"},
+    "impact": {"enum": ["high", "medium", "low"]}
+  }
+}

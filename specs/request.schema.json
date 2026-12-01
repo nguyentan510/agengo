@@ -5,7 +5,7 @@
   "required": ["role"],
   "properties": {
     "schema_version": {"const": 1},
-    "role": {"enum": ["plan", "build", "review"]},
+    "role": {"enum": ["plan", "specify", "build", "review", "verify"]},
     "message_id": {"type": "string", "minLength": 1},
     "attempt_id": {"type": "string", "minLength": 1},
     "run_id": {"$ref": "#/$defs/id"},
@@ -16,6 +16,14 @@
     "integration_sha": {"$ref": "#/$defs/sha"},
     "goal": {"type": "string", "minLength": 1},
     "existing_plan": {"type": "string", "minLength": 1},
+    "idea": {"type": "string", "minLength": 1},
+    "spec": {"type": ["object", "null"]},
+    "answers": {"type": "array", "items": {"type": "object", "required": ["id", "question", "answer"]}},
+    "round": {"type": "integer", "minimum": 1},
+    "finalize": {"type": "boolean"},
+    "depth": {"enum": ["quick", "standard", "deep"]},
+    "max_questions": {"type": "integer", "minimum": 0},
+    "principles": {"type": ["string", "null"]},
     "builder_handoff": {"enum": ["worktree", "commit"]},
     "review_scope": {"const": "integrated"},
     "human_request_id": {"type": "integer", "minimum": 1},
@@ -55,8 +63,15 @@
       "then": {
         "oneOf": [{"required": ["goal"]}, {"required": ["existing_plan"]}],
         "properties": {"context": {"type": ["string", "null"]}}
-      },
-      "else": {
+      }
+    },
+    {
+      "if": {"properties": {"role": {"const": "specify"}}},
+      "then": {"required": ["schema_version", "idea", "spec", "answers", "round", "finalize", "depth", "max_questions"]}
+    },
+    {
+      "if": {"properties": {"role": {"enum": ["build", "review"]}}},
+      "then": {
         "required": ["schema_version", "message_id", "attempt_id", "run_id", "plan_revision", "task", "worktree", "head", "base", "integration_sha", "context"],
         "properties": {"context": {
           "type": "object",

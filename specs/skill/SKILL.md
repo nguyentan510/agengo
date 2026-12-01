@@ -1,6 +1,6 @@
 ---
 name: agengo
-description: Hand multi-step coding work to agengo, which builds each task with a separate coding agent in its own Git worktree, runs the project's checks, has an independent reviewer approve it, and merges the result into a branch named af/<run-id>. Use when the user mentions agengo, a plan.yaml, or "run the plan"; when they ask to build a feature or change that splits into several tasks, to run work in parallel or in the background, or to have it reviewed before it lands; or when the work should be checked by tests before anyone sees it. Not for a one-line fix, a question, or reading code.
+description: Hand multi-step coding work to agengo, which builds each task with a separate coding agent in its own Git worktree, runs the project's checks, has an independent reviewer approve it, and merges the result into a branch named af/<run-id>. Use when the user mentions agengo, a plan.yaml, or "run the plan"; when they ask to build a feature or change that splits into several tasks, to run work in parallel or in the background, or to have it reviewed before it lands; or when the work should be checked by tests before anyone sees it; or when they describe a rough idea for an app or feature that needs clarifying before it can be built. Not for a one-line fix, a question, or reading code.
 ---
 
 # agengo
@@ -10,6 +10,60 @@ code itself: for every task in a plan it starts a coding agent (Claude Code by
 default), runs the plan's `verify` commands, starts a second agent to review
 the exact commit, and merges passing work into the local branch `af/<run-id>`.
 It never touches `main` and never pushes.
+
+## When the request is still a rough idea
+
+If the user describes an app or feature in a sentence or two, without saying
+who uses it, what is in and out of scope, or how to tell it is done (typical
+of someone who does not write code), settle the idea with `agengo spec`
+before writing a plan:
+
+```sh
+agengo spec --idea "<the user's idea, in their words>" --depth <depth> --json
+```
+
+Choose the depth from the conversation:
+- `quick` (up to 3 questions per round, 2 rounds): the user wants to move
+  fast or says not to ask much, or the idea is small and low-risk.
+- `deep` (up to 8 per round, 4 rounds): the user asks to be thorough, or the
+  idea handles money, payments, personal or health data, or several kinds of
+  users with different rights.
+- `standard` (up to 5 per round, 3 rounds) otherwise.
+
+These are ceilings; agengo asks fewer when fewer matter. If the user later
+says to ask more or less, change it with `agengo spec spec.yaml --depth …`.
+
+Exit code `2` means questions are open; `0` means none are left. The JSON
+lists each open question with `id`, `question`, `why`, `options` (`key`,
+`label`, `implication`) and `recommended`.
+
+1. **Ask the questions with your multiple-choice tool** if you have one (in
+   Claude Code: `AskUserQuestion`); otherwise ask them in chat, one option per
+   line. Up to 4 questions fit in one call; ask the rest in further calls. Per
+   question:
+   - `header`: the question ID, such as `Q-1`.
+   - `question`: the question followed by its `why`.
+   - `options`: one per spec option, the recommended one first with
+     " (Recommended)" after its label; `label` is the option's label and
+     `description` its implication. `multiSelect` is false.
+2. **Record the answers.** Map each chosen label back to its option `key`.
+   When the user writes their own answer instead, pass their words.
+   ```sh
+   agengo spec spec.yaml --answer Q-1=B --answer "Q-2=<their own words>" --json
+   ```
+   Repeat from step 1 while the exit code is `2`. Use `--proceed` (accept
+   every recommendation) only when the user asks you to stop asking.
+3. **Get the spec approved.** Run `agengo spec spec.yaml`, show the user the
+   problem, the P1 stories, what will not be built and every assumption
+   marked high or medium, and ask whether to approve. On yes, run
+   `agengo spec spec.yaml --approve`; if it lists unmet rules, fix them with
+   the user (answer or edit the spec) and try again.
+4. **Plan only the P1 stories** next, passing the approved spec as context:
+   ```sh
+   agengo plan --goal "<the P1 stories, in one sentence>" --context "$(cat spec.yaml)" --format yaml > plan.yaml
+   ```
+
+Never answer the spec's questions or approve the spec on the user's behalf.
 
 ## When the user's request fits
 

@@ -25,9 +25,12 @@ When the user asks for multi-step coding work, mentions agengo or a plan.yaml,
 or wants work built in parallel, tested and independently reviewed before it
 lands, hand it to agengo instead of building it in the chat: write a plan,
 validate it with `agengo plan --file plan.yaml --brief`, get the user's
-approval, then `agengo run plan.yaml --id <run-id>`. The full instructions are
-in `.agents/skills/agengo/SKILL.md`. If agengo fails, report the failure; do
-not build the tasks yourself instead.
+approval, then `agengo run plan.yaml --id <run-id>`. When the request is still
+a rough idea for an app or feature, settle it first with
+`agengo spec --idea \"...\"`: put each question to the user and let them
+approve the spec. The full instructions are in
+`.agents/skills/agengo/SKILL.md`. If agengo fails, report the failure; do not
+build the tasks yourself instead.
 ";
 
 /// What happened to one file.
