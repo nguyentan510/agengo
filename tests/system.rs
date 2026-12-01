@@ -433,8 +433,26 @@ fn review_findings_round_trip() -> Result<()> {
     repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 0, "commit", &[])?;
     let status = repo.status()?;
     assert_eq!(status["run"]["state"], "done");
-    assert_eq!(status["findings"][0]["id"], "F-01");
-    assert_eq!(status["findings"][0]["state"], "resolved");
+    let findings = status["findings"].as_array().context("missing findings")?;
+    let states: Vec<_> = findings
+        .iter()
+        .map(|item| {
+            (
+                item["id"].clone(),
+                item["state"].clone(),
+                item["severity"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        states,
+        [
+            (json!("F-01"), json!("resolved"), json!("high")),
+            (json!("F-02"), json!("advisory"), json!("low")),
+            (json!("F-03"), json!("advisory"), json!("medium")),
+        ],
+        "a finding without severity blocks as high; medium and low are advisory, even on a pass"
+    );
     let builds: Vec<_> = status["attempts"]
         .as_array()
         .context("missing attempts")?
@@ -443,8 +461,17 @@ fn review_findings_round_trip() -> Result<()> {
         .collect();
     assert_eq!(builds.len(), 2);
     assert_eq!(
-        builds[1]["request"]["context"]["open_findings"][0]["id"], "F-01",
-        "the second Builder receives the open finding"
+        builds[1]["request"]["context"]["open_findings"],
+        json!([builds[1]["request"]["context"]["open_findings"][0].clone()]),
+        "the second Builder receives only the blocking finding"
+    );
+    assert_eq!(
+        builds[1]["request"]["context"]["open_findings"][0]["id"],
+        "F-01"
+    );
+    assert_eq!(
+        builds[1]["request"]["context"]["open_findings"][0]["severity"],
+        "high"
     );
 
     let metrics: Value = serde_json::from_str(&repo.cli(0, &["metrics", "demo", "--json"])?)?;

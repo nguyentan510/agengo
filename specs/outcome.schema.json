@@ -31,6 +31,15 @@
           "acceptance_id": {
             "type": "string"
           },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          },
           "location": {
             "type": "string"
           },
@@ -43,6 +52,7 @@
         },
         "required": [
           "acceptance_id",
+          "severity",
           "location",
           "evidence",
           "required_outcome"
