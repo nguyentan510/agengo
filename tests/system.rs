@@ -87,6 +87,10 @@ fn main() -> Result<()> {
         ),
         ("spec_depth_sets_the_limits", spec_depth_sets_the_limits),
         ("plan_from_spec_is_traced", plan_from_spec_is_traced),
+        (
+            "plan_questions_go_back_to_the_spec",
+            plan_questions_go_back_to_the_spec,
+        ),
         ("claude_code_end_to_end", claude_code_end_to_end),
     ];
     for (name, verify) in cases {
@@ -1268,6 +1272,79 @@ fn plan_from_spec_is_traced() -> Result<()> {
         error.contains("acceptance refs need the plan's spec field"),
         "{error}"
     );
+    Ok(())
+}
+
+/// A planner question about a spec is answered in the spec, not in the plan.
+fn plan_questions_go_back_to_the_spec() -> Result<()> {
+    let adapter = env::current_exe()?;
+    let agent = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+    let repo = RepoFixture::new("spec-question")?;
+    approved_spec(&repo)?;
+    let plan = ["plan", "--spec", "spec.yaml", "--agent", agent];
+
+    // The draft still prints, but exit code 2 says it cannot run yet, and
+    // the questions come with the commands that answer them.
+    let draft: Value = serde_json::from_str(&repo.cli(2, &plan)?)?;
+    assert_eq!(
+        draft["questions"],
+        json!(["Must every sale print a receipt?"])
+    );
+    let output = repo.cli_output(&plan)?;
+    assert_eq!(output.status.code(), Some(2));
+    let guidance = String::from_utf8(output.stderr)?;
+    for expected in [
+        "the planner needs 1 answer before this plan can run",
+        "1. Must every sale print a receipt?",
+        "agengo spec spec.yaml --decision",
+        "agengo spec spec.yaml --approve",
+        "agengo plan --spec spec.yaml
+",
+        "--context",
+    ] {
+        assert!(guidance.contains(expected), "{guidance}");
+    }
+    let brief = repo.cli(
+        2,
+        &["plan", "--spec", "spec.yaml", "--agent", agent, "--brief"],
+    )?;
+    assert!(brief.contains("agengo spec --decision"), "{brief}");
+
+    // The decision revises the spec, which needs approving again.
+    let decision = [
+        "spec",
+        "spec.yaml",
+        "--decision",
+        "Receipts are not printed",
+        "--agent",
+        agent,
+    ];
+    repo.cli(0, &decision)?;
+    let spec: Value = serde_yaml_ng::from_str(&fs::read_to_string(repo.path("repo/spec.yaml"))?)?;
+    assert_eq!(spec["approved"], Value::Null);
+    assert_eq!(spec["questions_issued"], 1);
+    assert_eq!(
+        spec["clarifications"],
+        json!([{"round":2, "id":"Q-1", "question":"Decision made after the interview",
+            "answer":"Receipts are not printed", "source":"free"}])
+    );
+    let error = repo.cli(1, &plan)?;
+    assert!(error.contains("is not approved"), "{error}");
+    let error = repo.cli(
+        1,
+        &["spec", "spec.yaml", "--decision", " ", "--agent", agent],
+    )?;
+    assert!(
+        error.contains("decision must be a nonempty string"),
+        "{error}"
+    );
+
+    repo.cli(0, &["spec", "spec.yaml", "--approve"])?;
+    let draft: Value = serde_json::from_str(&repo.cli(0, &plan)?)?;
+    assert!(draft.get("questions").is_none(), "{draft}");
+    assert_eq!(draft["spec"]["stories"], json!(["US-1"]));
     Ok(())
 }
 

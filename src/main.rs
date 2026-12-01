@@ -136,6 +136,14 @@ struct Spec {
     /// Answer an open question: Q-n=KEY, Q-n=yes (take the recommendation) or Q-n="your own words".
     #[arg(long = "answer", value_name = "Q-n=VALUE", requires = "file")]
     answers: Vec<String>,
+    /// Record a decision made after the interview, such as the answer to a question from agengo plan --spec, and revise the spec with it.
+    #[arg(
+        long = "decision",
+        value_name = "TEXT",
+        requires = "file",
+        conflicts_with = "approve"
+    )]
+    decisions: Vec<String>,
     /// Accept the recommendation for every open question and finish the spec.
     #[arg(long, conflicts_with = "approve")]
     proceed: bool,
@@ -281,7 +289,8 @@ fn positive(value: &str) -> std::result::Result<u64, String> {
         .ok_or("expected a positive integer".into())
 }
 
-fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
+/// Exit code 2 means a `--spec` draft holds questions for the user.
+fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
     let plan = if let Some(file) = args.file {
         if args.context.is_some() {
             bail!("--context is only available with --goal, --from or --spec");
@@ -358,6 +367,17 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
             }
         }
     }
+    let guidance = args
+        .spec
+        .as_deref()
+        .filter(|_| !array_or_empty(&plan["questions"]).is_empty())
+        .map(|path| {
+            spec_questions(
+                array_or_empty(&plan["questions"]),
+                path,
+                args.stories.as_deref(),
+            )
+        });
     if args.brief {
         let questions = array_or_empty(&plan["questions"]);
         let title = plan["goal"]
@@ -370,6 +390,11 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
                     .map(|source| source.display().to_string())
             })
             .unwrap_or_else(|| "Plan".into());
+        let response = if args.spec.is_some() {
+            "Record each answer in the spec with agengo spec --decision, approve it again and draft the plan again."
+        } else {
+            "Answer the questions and draft the plan again with --context."
+        };
         let (kind, detail) = if questions.is_empty() {
             (
                 "approval",
@@ -382,7 +407,7 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
             (
                 "information",
                 json!({"situation":format!("Needs clarification: {}",questions.iter().map(string_or_empty).collect::<Vec<_>>().join(" ")),
-                "response":"Answer the questions and draft the plan again with --context."}),
+                "response":response}),
             )
         };
         let message =
@@ -411,7 +436,41 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
             Format::Json => println!("{}", serde_json::to_string_pretty(&plan)?),
         }
     }
-    Ok(())
+    if let Some(guidance) = guidance {
+        eprint!("{guidance}");
+        return Ok(2);
+    }
+    Ok(0)
+}
+
+/// What to do with the questions in a draft from a spec: the answers are
+/// decisions about the product, so they go into the spec, which stays the
+/// single record of what the user decided.
+fn spec_questions(questions: &[Value], spec: &std::path::Path, stories: Option<&str>) -> String {
+    let spec = spec.display();
+    let mut text = format!(
+        "agengo: the planner needs {} before this plan can run:
+",
+        count(questions.len(), "answer")
+    );
+    for (index, question) in questions.iter().enumerate() {
+        text += &format!(
+            "  {}. {}
+",
+            index + 1,
+            string_or_empty(question)
+        );
+    }
+    let stories = stories.map_or(String::new(), |stories| format!(" --stories {stories}"));
+    text += &format!(
+        "Next: record each answer in the spec, approve it again and draft the plan again:
+           agengo spec {spec} --decision \"<question and answer in one sentence>\"
+           agengo spec {spec} --approve
+           agengo plan --spec {spec}{stories}
+         An answer that changes nothing the user gets can instead go to this command with --context \"<answer>\".
+"
+    );
+    text
 }
 
 /// The planner returns acceptance criteria as `{id, text, refs}`. Without a
@@ -523,6 +582,7 @@ fn execution(cli: Cli) -> Result<i32> {
                 output: args.output,
                 force: args.force,
                 answers: args.answers,
+                decisions: args.decisions,
                 proceed: args.proceed,
                 approve: args.approve,
                 depth: args.depth.map(|depth| {
@@ -542,8 +602,7 @@ fn execution(cli: Cli) -> Result<i32> {
         );
     }
     if let Command::Plan(args) = cli.command {
-        plan(args, &cli.repo)?;
-        return Ok(0);
+        return plan(args, &cli.repo);
     }
     if let Command::Init { no_agents_md } = cli.command {
         let output = process::run(
