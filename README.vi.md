@@ -11,7 +11,8 @@
 [![CI](https://github.com/nguyentan510/agengo/actions/workflows/ci.yml/badge.svg)](https://github.com/nguyentan510/agengo/actions/workflows/ci.yml)
 [![Nền tảng: Linux · macOS · Windows](https://img.shields.io/badge/n%E1%BB%81n%20t%E1%BA%A3ng-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-blue)](docs/vi/huong-dan.md#yêu-cầu)
 [![Claude Code](https://img.shields.io/badge/agent-Claude%20Code-d97757)](https://claude.com/claude-code)
-[![Phiên bản 0.4.0](https://img.shields.io/badge/phi%C3%AAn%20b%E1%BA%A3n-0.4.0-green)](CHANGELOG.md)
+[![crates.io](https://img.shields.io/crates/v/agengo?logo=rust)](https://crates.io/crates/agengo)
+[![npm](https://img.shields.io/npm/v/agengo?logo=npm)](https://www.npmjs.com/package/agengo)
 
 [Tính năng](#tính-năng) · [Cách hoạt động](#cách-hoạt-động) · [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Tài liệu](docs/README.md) · [Câu hỏi thường gặp](#câu-hỏi-thường-gặp) · [English](README.md)
 

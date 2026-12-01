@@ -154,7 +154,7 @@ Rule: each page targets one group. The main keyword appears in the H1, the first
 - [x] MIT `LICENSE`; `license`, `repository`, `homepage` and `documentation` set in `Cargo.toml`.
 - [x] Release pipeline (cargo-dist): GitHub Release, npm, shell installer, crates.io.
 - [ ] Set the GitHub About text, topics and social preview.
-- [ ] Tag `v0.3.0` and create a GitHub Release from the CHANGELOG.
+- [x] Tag `v0.3.0` and create a GitHub Release from the CHANGELOG.
 - [ ] (Optional) Record a terminal demo and add it to the README.
-- [ ] After the first release, add npm and crates.io badges to the README.
+- [x] After the first release, add npm and crates.io badges to the README.
 - [ ] Check all links in the README and `docs/` (`lychee` or `markdown-link-check`).
