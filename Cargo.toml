@@ -3,7 +3,9 @@ name = "agengo"
 version = "0.3.0"
 edition = "2021"
 rust-version = "1.90"
-description = "Local Git workflow coordinator for coding agents"
+description = "Orchestrate AI coding agents (Claude Code) to build, verify, review and integrate tasks in isolated Git worktrees"
+keywords = ["ai-agent", "claude-code", "git-worktree", "code-review", "orchestration"]
+categories = ["command-line-utilities", "development-tools"]
 readme = "README.md"
 include = [
     "/src/**",
@@ -11,6 +13,8 @@ include = [
     "/tests/system.rs",
     "/tests/support/**",
     "/README.md",
+    "/README.en.md",
+    "/docs/**",
     "/CHANGELOG.md",
 ]
 
