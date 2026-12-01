@@ -1,6 +1,6 @@
 use crate::{
     agent::Severity,
-    contract::string_or_empty,
+    contract::{array_or_empty, string_or_empty},
     store::{parse, Store},
     usage,
 };
@@ -22,7 +22,8 @@ fn compact(mut row: Value) -> Value {
     row
 }
 
-pub fn show(store: &Store, run: &str, machine: bool) -> Result<()> {
+/// Every figure `metrics RUN` reports for one run, as its JSON document.
+fn collect(store: &Store, run: &str) -> Result<Value> {
     store.run(run)?;
     let roles: Vec<Value> = store
         .rows(
@@ -71,17 +72,25 @@ pub fn show(store: &Store, run: &str, machine: bool) -> Result<()> {
         |row| row.get(0),
     )?;
     let reliability = reliability(store, run)?;
+    Ok(json!({"run_id":run,"roles":roles,"tasks":tasks,
+        "usage_total":total,"additional_task_attempts":repeated,
+        "reliability":reliability}))
+}
+
+pub fn show(store: &Store, run: &str, machine: bool) -> Result<()> {
+    let report = collect(store, run)?;
     if machine {
-        println!(
-            "{}",
-            serde_json::to_string_pretty(&json!({"run_id":run,"roles":roles,"tasks":tasks,
-                "usage_total":total,"additional_task_attempts":repeated,
-                "reliability":reliability}))?
-        );
+        println!("{}", serde_json::to_string_pretty(&report)?);
         return Ok(());
     }
+    let (roles, tasks, total, repeated) = (
+        array_or_empty(&report["roles"]),
+        array_or_empty(&report["tasks"]),
+        &report["usage_total"],
+        &report["additional_task_attempts"],
+    );
     println!("[METRICS] {run}");
-    for row in &roles {
+    for row in roles {
         let elapsed = row["total_duration_ms"]
             .as_i64()
             .map_or_else(|| "not timed".into(), |ms| format!("{ms} ms total"));
@@ -99,7 +108,7 @@ pub fn show(store: &Store, run: &str, machine: bool) -> Result<()> {
         }
         println!("{line}");
     }
-    for row in &tasks {
+    for row in tasks {
         if let Some(summary) = usage::describe(row) {
             println!(
                 "- Task {} · {} agent attempts · {summary}",
@@ -108,12 +117,153 @@ pub fn show(store: &Store, run: &str, machine: bool) -> Result<()> {
             );
         }
     }
-    match usage::describe(&total) {
+    match usage::describe(total) {
         Some(summary) => println!("- Total · {summary}"),
         None => println!("- Usage · no agent reported token usage"),
     }
     println!("- Extra build/review attempts across tasks · {repeated}");
-    print_reliability(&reliability);
+    print_reliability(&report["reliability"]);
+    Ok(())
+}
+
+/// Add a JSON number to `object[key]`, keeping integers exact.
+fn add(object: &mut Value, key: &str, value: &Value) {
+    let sum = match (object[key].as_i64(), value.as_i64()) {
+        (Some(left), Some(right)) => json!(left + right),
+        _ => match (object[key].as_f64(), value.as_f64()) {
+            (left, Some(right)) => json!(left.unwrap_or_default() + right),
+            (_, None) => return,
+        },
+    };
+    object[key] = sum;
+}
+
+/// One row per run, a combined row and per-model rows across every run.
+pub fn show_all(store: &Store, machine: bool) -> Result<()> {
+    let mut runs = Vec::new();
+    let mut combined = json!({"runs":0,"tasks":0,"agent_attempts":0,
+        "tasks_reviewed":0,"first_review_pass":0,"gate_failures":0});
+    let mut models = BTreeMap::<String, Value>::new();
+    for listed in store.rows("SELECT id FROM runs ORDER BY rowid", &[])? {
+        let id = string_or_empty(&listed["id"]);
+        let run = store.run(id)?;
+        let report = collect(store, id)?;
+        let reliability = &report["reliability"];
+        // Build and review attempts, as the per-task rows of `metrics RUN` count them.
+        let attempts: i64 = array_or_empty(&report["tasks"])
+            .iter()
+            .filter_map(|row| row["agent_attempts"].as_i64())
+            .sum();
+        let mut row = json!({"run_id":id,"state":run["state"],
+            "tasks":store.plan(&run)?.tasks.len(),"agent_attempts":attempts,
+            "tasks_reviewed":reliability["tasks_reviewed"],
+            "first_review_pass":reliability["first_review_pass"],
+            "gate_failures":reliability["gate_failures"]});
+        put(
+            &mut row,
+            "first_review_pass_rate",
+            reliability["first_review_pass_rate"].as_f64(),
+        );
+        if !report["usage_total"]["cost_usd"].is_null() {
+            row["cost_usd"] = report["usage_total"]["cost_usd"].clone();
+        }
+        combined["runs"] = json!(runs.len() + 1);
+        for key in [
+            "tasks",
+            "agent_attempts",
+            "tasks_reviewed",
+            "first_review_pass",
+            "gate_failures",
+            "cost_usd",
+        ] {
+            add(&mut combined, key, &row[key]);
+        }
+        for model in array_or_empty(&reliability["by_model"]) {
+            let item = models.entry(model["model"].to_string()).or_insert_with(|| {
+                json!({"model":model["model"],"runs":0,"attempts":0,
+                        "tasks_first_built":0,"tasks_reviewed":0,"first_review_pass":0})
+            });
+            add(item, "runs", &json!(1));
+            for key in [
+                "attempts",
+                "cost_usd",
+                "tasks_first_built",
+                "tasks_reviewed",
+                "first_review_pass",
+            ] {
+                add(item, key, &model[key]);
+            }
+        }
+        runs.push(row);
+    }
+    let pass_rate = |row: &mut Value| {
+        let (passed, reviewed) = (
+            row["first_review_pass"].as_u64().unwrap_or_default(),
+            row["tasks_reviewed"].as_u64().unwrap_or_default(),
+        );
+        put(
+            row,
+            "first_review_pass_rate",
+            rate(passed as usize, reviewed as usize),
+        );
+    };
+    pass_rate(&mut combined);
+    let by_model: Vec<Value> = models
+        .into_values()
+        .map(|mut item| {
+            pass_rate(&mut item);
+            item
+        })
+        .collect();
+    if machine {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(
+                &json!({"runs":runs,"combined":combined,"by_model":by_model})
+            )?
+        );
+        return Ok(());
+    }
+    println!("[METRICS] all runs");
+    let line = |label: String, row: &Value| {
+        let cost = row["cost_usd"]
+            .as_f64()
+            .map_or_else(String::new, |cost| format!(" · ${cost:.4}"));
+        println!(
+            "- {label} · {} tasks · {} agent attempts · first-review pass {}/{} ({}) · gate failures {}{cost}",
+            row["tasks"],
+            row["agent_attempts"],
+            row["first_review_pass"],
+            row["tasks_reviewed"],
+            percent(&row["first_review_pass_rate"]),
+            row["gate_failures"]
+        );
+    };
+    for row in &runs {
+        line(
+            format!(
+                "Run {} ({})",
+                string_or_empty(&row["run_id"]),
+                string_or_empty(&row["state"])
+            ),
+            row,
+        );
+    }
+    line(format!("Combined · {} runs", combined["runs"]), &combined);
+    for row in &by_model {
+        let model = row["model"].as_str().unwrap_or("unknown model");
+        let cost = row["cost_usd"]
+            .as_f64()
+            .map_or_else(String::new, |cost| format!(" · ${cost:.4}"));
+        println!(
+            "- Model {model} · {} runs · {} attempts{cost} · first-review pass {}/{} ({})",
+            row["runs"],
+            row["attempts"],
+            row["first_review_pass"],
+            row["tasks_reviewed"],
+            percent(&row["first_review_pass_rate"])
+        );
+    }
     Ok(())
 }
 

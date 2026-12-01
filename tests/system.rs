@@ -76,6 +76,7 @@ fn main() -> Result<()> {
             "usage_is_recorded_per_attempt",
             usage_is_recorded_per_attempt,
         ),
+        ("metrics_all_aggregates_runs", metrics_all_aggregates_runs),
         (
             "init_installs_skill_and_runs_record_auth",
             init_installs_skill_and_runs_record_auth,
@@ -843,6 +844,94 @@ fn usage_is_recorded_per_attempt() -> Result<()> {
         text.contains("- Total · tokens in 200, out 40, cache read 10 · $0.5000"),
         "{text}"
     );
+    Ok(())
+}
+
+fn metrics_all_aggregates_runs() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 0, &[])?;
+    let second = repo.write_plan(
+        "second.json",
+        &plan(vec![
+            task("a", "out/a.txt", &[]),
+            task("b", "out/b.txt", &[]),
+        ]),
+    )?;
+    let adapter = env::current_exe()?;
+    let adapter = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+    repo.cli(
+        0,
+        &[
+            "run",
+            &second,
+            "--id",
+            "other",
+            "--agent",
+            adapter,
+            "--builder-handoff",
+            "worktree",
+        ],
+    )?;
+
+    let per_run = |id: &str| -> Result<Value> {
+        Ok(serde_json::from_str(
+            &repo.cli(0, &["metrics", id, "--json"])?,
+        )?)
+    };
+    let (demo, other) = (per_run("demo")?, per_run("other")?);
+    let all: Value = serde_json::from_str(&repo.cli(0, &["metrics", "--all", "--json"])?)?;
+    let runs = all["runs"].as_array().context("missing runs")?;
+    assert_eq!(runs.len(), 2);
+    let mut attempts = 0;
+    let mut cost = 0.0;
+    for (row, (single, tasks)) in runs.iter().zip([(&demo, 1), (&other, 2)]) {
+        assert_eq!(row["run_id"], single["run_id"]);
+        assert_eq!(row["state"], "done");
+        assert_eq!(row["tasks"], tasks);
+        let expected: i64 = single["tasks"]
+            .as_array()
+            .context("missing tasks")?
+            .iter()
+            .filter_map(|task| task["agent_attempts"].as_i64())
+            .sum();
+        assert_eq!(row["agent_attempts"], expected);
+        assert_eq!(row["agent_attempts"], 2 * tasks);
+        assert_eq!(row["cost_usd"], single["usage_total"]["cost_usd"]);
+        assert_eq!(
+            row["first_review_pass_rate"],
+            single["reliability"]["first_review_pass_rate"]
+        );
+        assert_eq!(row["gate_failures"], single["reliability"]["gate_failures"]);
+        attempts += expected;
+        cost += row["cost_usd"].as_f64().context("missing cost")?;
+    }
+    let combined = &all["combined"];
+    assert_eq!(combined["runs"], 2);
+    assert_eq!(combined["tasks"], 3);
+    assert_eq!(combined["agent_attempts"], attempts);
+    assert_eq!(combined["agent_attempts"], 6);
+    assert_eq!(combined["cost_usd"], cost);
+    assert_eq!(combined["cost_usd"], 0.75);
+    assert_eq!(combined["first_review_pass_rate"], 1.0);
+    let model = &all["by_model"][0];
+    assert_eq!(model["model"], "fixture-model");
+    assert_eq!(model["runs"], 2);
+    assert_eq!(model["attempts"], 3);
+    assert_eq!(model["tasks_first_built"], 3);
+
+    let text = repo.cli(0, &["metrics", "--all"])?;
+    assert!(text.contains("[METRICS] all runs"), "{text}");
+    assert!(text.contains("- Run other (done) · 2 tasks"), "{text}");
+    assert!(
+        text.contains("- Combined · 2 runs · 3 tasks · 6 agent attempts"),
+        "{text}"
+    );
+    // Clap reports a usage error with exit code 2.
+    for args in [&["metrics"][..], &["metrics", "demo", "--all"]] {
+        repo.cli(2, args)?;
+    }
     Ok(())
 }
 
