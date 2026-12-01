@@ -1,0 +1,108 @@
+{
+  "type": "object",
+  "properties": {
+    "schema_version": {"type": "integer", "enum": [1]},
+    "problem": {"type": "string"},
+    "actors": {"type": "array", "items": {"type": "string"}},
+    "stories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "priority": {"type": "string", "enum": ["P1", "P2", "P3"]},
+          "title": {"type": "string"},
+          "scenarios": {"type": "array", "items": {"type": "string"}}
+        },
+        "required": ["id", "priority", "title", "scenarios"],
+        "additionalProperties": false
+      }
+    },
+    "requirements": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "story": {"type": "string"},
+          "text": {"type": "string"}
+        },
+        "required": ["id", "story", "text"],
+        "additionalProperties": false
+      }
+    },
+    "success_criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "text": {"type": "string"}
+        },
+        "required": ["id", "text"],
+        "additionalProperties": false
+      }
+    },
+    "out_of_scope": {"type": "array", "items": {"type": "string"}},
+    "constraints": {"type": "array", "items": {"type": "string"}},
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "text": {"type": "string"},
+          "impact": {"type": "string", "enum": ["high", "medium", "low"]},
+          "if_wrong": {"type": "string"}
+        },
+        "required": ["id", "text", "impact", "if_wrong"],
+        "additionalProperties": false
+      }
+    },
+    "feasibility": {"type": "array", "items": {"type": "string"}},
+    "candidate_questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": ["scope", "actors", "data", "flow", "quality", "integration", "edge_cases", "constraints", "terminology", "completion"]
+          },
+          "impact": {"type": "string", "enum": ["high", "medium", "low"]},
+          "question": {"type": "string"},
+          "why": {"type": "string"},
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {"type": "string"},
+                "label": {"type": "string"},
+                "implication": {"type": "string"}
+              },
+              "required": ["key", "label", "implication"],
+              "additionalProperties": false
+            }
+          },
+          "recommended": {"type": "string"}
+        },
+        "required": ["category", "impact", "question", "why", "options", "recommended"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "problem",
+    "actors",
+    "stories",
+    "requirements",
+    "success_criteria",
+    "out_of_scope",
+    "constraints",
+    "assumptions",
+    "feasibility",
+    "candidate_questions"
+  ],
+  "additionalProperties": false
+}

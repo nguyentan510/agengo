@@ -81,6 +81,11 @@ fn main() -> Result<()> {
             "init_installs_skill_and_runs_record_auth",
             init_installs_skill_and_runs_record_auth,
         ),
+        (
+            "spec_interview_reaches_an_approved_spec",
+            spec_interview_reaches_an_approved_spec,
+        ),
+        ("spec_depth_sets_the_limits", spec_depth_sets_the_limits),
         ("claude_code_end_to_end", claude_code_end_to_end),
     ];
     for (name, verify) in cases {
@@ -936,6 +941,236 @@ fn metrics_all_aggregates_runs() -> Result<()> {
 }
 
 /// Runs only with AGENGO_CLAUDE_E2E=1 because it calls the Claude API.
+fn spec_interview_reaches_an_approved_spec() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let adapter = env::current_exe()?;
+    let agent = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+    let spec_path = repo.path("repo/spec.yaml");
+    let read =
+        || -> Result<Value> { Ok(serde_yaml_ng::from_str(&fs::read_to_string(&spec_path)?)?) };
+    let ids = |spec: &Value| -> Vec<String> {
+        spec["questions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|q| {
+                format!(
+                    "{}:{}",
+                    q["id"].as_str().unwrap_or(""),
+                    q["category"].as_str().unwrap_or("")
+                )
+            })
+            .collect()
+    };
+
+    // Round 1: invalid questions are dropped and the five most important kept.
+    let output = repo.cli(2, &["spec", "--idea", "Shop sales app", "--agent", agent])?;
+    assert!(
+        output.contains("Q-1 [scope · high] Who records sales?"),
+        "{output}"
+    );
+    assert!(output.contains("★ recommended"), "{output}");
+    let spec = read()?;
+    assert_eq!(
+        ids(&spec),
+        [
+            "Q-1:scope",
+            "Q-2:actors",
+            "Q-3:quality",
+            "Q-4:flow",
+            "Q-5:data"
+        ]
+    );
+    assert_eq!(spec["rounds"], 1);
+    assert_eq!(spec["approved"], Value::Null);
+    assert!(
+        fs::read_to_string(&spec_path)?.starts_with("schema_version: 1\nidea: Shop sales app\n")
+    );
+
+    let error = repo.cli(1, &["spec", "--idea", "Shop sales app", "--agent", agent])?;
+    assert!(error.contains("already exists"), "{error}");
+    let error = repo.cli(
+        1,
+        &["spec", "spec.yaml", "--answer", "Q-9=A", "--agent", agent],
+    )?;
+    assert!(error.contains("Q-9 is not an open question"), "{error}");
+    let error = repo.cli(1, &["spec", "spec.yaml", "--approve"])?;
+    assert!(
+        error.contains("R1: answer the high-impact questions Q-1, Q-2, Q-3"),
+        "{error}"
+    );
+
+    // Round 2: answers are recorded with their source; new IDs keep counting.
+    repo.cli(
+        2,
+        &[
+            "spec",
+            "spec.yaml",
+            "--answer",
+            "Q-1=B",
+            "--answer",
+            "Q-2=yes",
+            "--answer",
+            "Q-3=Only during opening hours",
+            "--agent",
+            agent,
+        ],
+    )?;
+    let spec = read()?;
+    assert_eq!(ids(&spec), ["Q-6:scope", "Q-7:integration"]);
+    let sources: Vec<_> = spec["clarifications"]
+        .as_array()
+        .context("clarifications")?
+        .iter()
+        .map(|item| {
+            format!(
+                "{}:{}",
+                item["id"].as_str().unwrap_or(""),
+                item["source"].as_str().unwrap_or("")
+            )
+        })
+        .collect();
+    assert_eq!(sources, ["Q-1:option", "Q-2:recommended", "Q-3:free"]);
+    assert_eq!(spec["actors"], json!(["shop owner", "staff"]));
+
+    // Without answers nothing is sent to the agent.
+    let shown = repo.cli(2, &["spec", "spec.yaml", "--json"])?;
+    let summary: Value = serde_json::from_str(&shown)?;
+    assert_eq!(summary["round"], 2);
+    assert_eq!(summary["readiness"]["ready"], false);
+
+    // Round 3: --proceed takes the recommendations and finalizes.
+    let output = repo.cli(0, &["spec", "spec.yaml", "--proceed", "--agent", agent])?;
+    assert!(output.contains("ready to approve"), "{output}");
+    assert!(output.contains("Assumed A-1"), "{output}");
+    let spec = read()?;
+    assert_eq!(spec["questions"], json!([]));
+    assert_eq!(spec["rounds"], 3);
+    assert_eq!(spec["clarifications"].as_array().map(Vec::len), Some(5));
+
+    let output = repo.cli(0, &["spec", "spec.yaml", "--approve"])?;
+    assert!(output.contains("approved"), "{output}");
+    let spec = read()?;
+    assert!(spec["approved"]["digest"]
+        .as_str()
+        .is_some_and(|digest| digest.starts_with("sha256:")));
+    let summary: Value = serde_json::from_str(&repo.cli(0, &["spec", "spec.yaml", "--json"])?)?;
+    assert_eq!(summary["approved"], true);
+
+    // A hand edit after approval invalidates it.
+    let edited = fs::read_to_string(&spec_path)?.replace("under 30 seconds", "under 10 seconds");
+    fs::write(&spec_path, edited)?;
+    let summary: Value = serde_json::from_str(&repo.cli(0, &["spec", "spec.yaml", "--json"])?)?;
+    assert_eq!(summary["approved"], false);
+    assert_eq!(summary["readiness"]["ready"], true);
+
+    // Roles files written before `specify` existed still load.
+    let roles = repo.path("roles");
+    fs::create_dir(&roles)?;
+    let builtin = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/specs/roles.yaml"))?;
+    let start = builtin.find("  specify:").context("specify role")?;
+    let end = builtin.find("  verify:").context("verify role")?;
+    fs::write(
+        roles.join("roles.yaml"),
+        format!("{}{}", &builtin[..start], &builtin[end..]),
+    )?;
+    for prompt in [
+        "plan",
+        "build",
+        "build-worktree",
+        "build-commit",
+        "review",
+        "review-integrated",
+        "verify",
+    ] {
+        fs::create_dir_all(roles.join("prompts"))?;
+        fs::copy(
+            format!("{}/specs/prompts/{prompt}.md", env!("CARGO_MANIFEST_DIR")),
+            roles.join(format!("prompts/{prompt}.md")),
+        )?;
+    }
+    let listed = repo.cli(
+        0,
+        &[
+            "roles",
+            "--file",
+            roles.join("roles.yaml").to_str().context("utf-8")?,
+        ],
+    )?;
+    assert!(listed.contains("specify:"), "{listed}");
+    Ok(())
+}
+
+fn spec_depth_sets_the_limits() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let adapter = env::current_exe()?;
+    let agent = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+    let summary = |output: &str| -> Result<Value> { Ok(serde_json::from_str(output)?) };
+
+    // deep keeps every valid question of round 1 (six of eight).
+    let deep = summary(&repo.cli(
+        2,
+        &[
+            "spec",
+            "--idea",
+            "Shop sales app",
+            "--depth",
+            "deep",
+            "-o",
+            "deep.yaml",
+            "--json",
+            "--agent",
+            agent,
+        ],
+    )?)?;
+    assert_eq!(deep["depth"], "deep");
+    assert_eq!(deep["questions"].as_array().map(Vec::len), Some(6));
+
+    // quick keeps three and finishes in round 2.
+    let quick = summary(&repo.cli(
+        2,
+        &[
+            "spec",
+            "--idea",
+            "Shop sales app",
+            "--depth",
+            "quick",
+            "--json",
+            "--agent",
+            agent,
+        ],
+    )?)?;
+    assert_eq!(quick["questions"].as_array().map(Vec::len), Some(3));
+    let output = repo.cli(
+        0,
+        &[
+            "spec",
+            "spec.yaml",
+            "--answer",
+            "Q-1=B",
+            "--answer",
+            "Q-2=yes",
+            "--answer",
+            "Q-3=Only during opening hours",
+            "--agent",
+            agent,
+        ],
+    )?;
+    assert!(output.contains("round 2 of 2 (quick depth)"), "{output}");
+    let spec: Value = serde_yaml_ng::from_str(&fs::read_to_string(repo.path("repo/spec.yaml"))?)?;
+    assert_eq!(spec["questions"], json!([]));
+    assert_eq!(spec["depth"], "quick");
+
+    // Changing the depth of an existing spec is saved without calling the agent.
+    let changed = summary(&repo.cli(0, &["spec", "spec.yaml", "--depth", "deep", "--json"])?)?;
+    assert_eq!(changed["depth"], "deep");
+    Ok(())
+}
+
 fn claude_code_end_to_end() -> Result<()> {
     if env::var("AGENGO_CLAUDE_E2E").as_deref() != Ok("1") {
         println!("(skipped: set AGENGO_CLAUDE_E2E=1 to call Claude Code)");

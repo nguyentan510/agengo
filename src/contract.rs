@@ -10,6 +10,8 @@ use std::{
 
 pub const STATE_SQL: &str = include_str!("../specs/state.sql");
 const ROLES: &str = include_str!("../specs/roles.yaml");
+const REQUIRED_ROLES: [&str; 3] = ["build", "plan", "review"];
+const OPTIONAL_ROLES: [&str; 2] = ["specify", "verify"];
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,6 +43,8 @@ pub fn builtin_asset(name: &str) -> Result<String> {
         "prompts/review.md" => include_str!("../specs/prompts/review.md"),
         "verification.schema.json" => include_str!("../specs/verification.schema.json"),
         "prompts/verify.md" => include_str!("../specs/prompts/verify.md"),
+        "specify-output.schema.json" => include_str!("../specs/specify-output.schema.json"),
+        "prompts/specify.md" => include_str!("../specs/prompts/specify.md"),
         "prompts/build-worktree.md" => {
             include_str!("../specs/prompts/build-worktree.md")
         }
@@ -59,14 +63,16 @@ pub fn profile(path: Option<&Path>) -> Result<Value> {
         None => ROLES.into(),
     };
     let catalog: Catalog = serde_yaml_ng::from_str(&source).context("invalid roles YAML")?;
-    let names = catalog.roles.keys().map(String::as_str);
-    // `verify` is optional so roles files written before it existed still load;
-    // they get the built-in verifier.
+    // `specify` and `verify` are optional so roles files written before they
+    // existed still load; they get the built-in roles.
+    let names: BTreeSet<&str> = catalog.roles.keys().map(String::as_str).collect();
     if catalog.schema_version != 1
-        || (names.clone().ne(["build", "plan", "review"])
-            && names.ne(["build", "plan", "review", "verify"]))
+        || !REQUIRED_ROLES.iter().all(|name| names.contains(name))
+        || names
+            .iter()
+            .any(|name| !REQUIRED_ROLES.contains(name) && !OPTIONAL_ROLES.contains(name))
     {
-        bail!("roles YAML needs schema_version 1 and build, plan and review (verify is optional)");
+        bail!("roles YAML needs schema_version 1 and build, plan and review (specify and verify are optional)");
     }
     let asset = |name: &str| -> Result<String> {
         scope_path(name)?;
@@ -90,6 +96,7 @@ pub fn profile(path: Option<&Path>) -> Result<Value> {
         let expected_schema = match name.as_str() {
             "plan" => "planner-output.schema.json",
             "verify" => "verification.schema.json",
+            "specify" => "specify-output.schema.json",
             _ => "outcome.schema.json",
         };
         if role.output_schema != expected_schema
@@ -118,11 +125,14 @@ pub fn profile(path: Option<&Path>) -> Result<Value> {
             "purpose": role.purpose, "file_access": role.file_access,
         }));
     }
-    if !result.contains_key("verify") {
-        let builtin: Catalog = serde_yaml_ng::from_str(ROLES)?;
-        let role = &builtin.roles["verify"];
+    let builtin: Catalog = serde_yaml_ng::from_str(ROLES)?;
+    for name in OPTIONAL_ROLES {
+        if result.contains_key(name) {
+            continue;
+        }
+        let role = &builtin.roles[name];
         result.insert(
-            "verify".into(),
+            name.into(),
             json!({
                 "instructions": builtin_asset(&role.instructions)?,
                 "schema": builtin_asset(&role.output_schema)?,
@@ -216,7 +226,7 @@ fn criteria(task: &Value) -> Result<Vec<Value>> {
         .collect()
 }
 
-fn fields(value: &Value, label: &str, allowed: &[&str]) -> Result<()> {
+pub fn fields(value: &Value, label: &str, allowed: &[&str]) -> Result<()> {
     let object = value
         .as_object()
         .with_context(|| format!("{label} must be an object"))?;

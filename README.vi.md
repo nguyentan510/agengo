@@ -45,6 +45,7 @@ Chạy một agent AI trực tiếp trên repo thì nhanh, nhưng khó kiểm so
 - ⚡ **Chạy song song an toàn:** `--jobs N` chạy nhiều việc cùng lúc; các việc có phạm vi file chồng nhau tự được xếp lần lượt. Thứ tự phụ thuộc (`depends`) được tôn trọng.
 - ✅ **Kiểm chứng bắt buộc:** lệnh `verify` của từng việc, `integration_verify` sau mỗi lần gộp, `final_verify` trước khi bàn giao.
 - 🔍 **Review có hồ sơ:** các finding (`F-01`, …) gắn với tiêu chí nghiệm thu, có mức độ nghiêm trọng và được theo dõi qua các vòng sửa. Chỉ finding `critical` và `high` mới chặn; `medium` và `low` được giữ lại làm ghi chú tham khảo cho bạn. Có thể bật thêm review toàn nhánh, và `quality.verify_findings` để một agent khác thử bác bỏ finding chặn trước khi trả việc về Builder.
+- 💬 **Từ ý tưởng sơ khởi đến spec:** `agengo spec` biến một ý tưởng một dòng thành spec nói rõ cần làm gì (user story, tiêu chí thành công đo được, phần không làm, giả định hiện rõ) bằng vài câu hỏi trắc nghiệm viết bằng lời thường, không bao giờ hỏi chuyện công nghệ. agengo giữ giới hạn số câu hỏi và khóa spec đã duyệt bằng digest. Trong Claude Code, câu hỏi hiện thành lựa chọn bấm được.
 - 🧑‍⚖️ **Con người giữ quyết định:** duyệt kế hoạch trước khi chạy, chọn hướng A/B, sửa kế hoạch có phiên bản (`amend`), tạm dừng hoặc tiếp tục từng việc.
 - 🧬 **Cổng chất lượng:** phát hiện hàm Python trùng lặp bằng tree-sitter (`off`/`warn`/`block`), cộng với các lệnh lint hoặc test bạn khai báo thêm.
 - 💾 **Bền vững khi có sự cố:** trạng thái giao dịch trong SQLite, khoá chống hai tiến trình cùng chạy một run, timeout và giới hạn output cho agent.
@@ -103,7 +104,7 @@ git log --oneline main..af/demo            # xem kết quả trước khi merge
 
 <img src="assets/demo-terminal.png" alt="Output thật của agengo sau một lần chạy với Claude Code" width="100%">
 
-Chưa có kế hoạch? Nhờ agent soạn nháp: `agengo plan --goal "Thêm API đăng nhập" --format yaml > plan.yaml`.
+Chưa có kế hoạch? Nhờ agent soạn nháp: `agengo plan --goal "Thêm API đăng nhập" --format yaml > plan.yaml`. Mới chỉ có ý tưởng? Chốt nó trước bằng `agengo spec --idea "app đặt lịch cho tiệm cắt tóc"` (xem [Làm rõ ý tưởng](docs/vi/huong-dan.md#làm-rõ-ý-tưởng)).
 
 👉 Xem đầy đủ trong **[Hướng dẫn sử dụng](docs/vi/huong-dan.md)**: định dạng kế hoạch, mọi lệnh, quy trình, giao thức adapter và bảo mật.
 

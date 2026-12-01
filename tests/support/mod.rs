@@ -195,6 +195,108 @@ fn answered(request: &Value) -> bool {
         .is_some_and(|items| !items.is_empty())
 }
 
+fn question(category: &str, impact: &str, text: &str) -> Value {
+    json!({"category":category, "impact":impact, "question":text, "why":"It changes what gets built.",
+        "options":[{"key":"A","label":"Owner only","implication":"No logins"},
+                   {"key":"B","label":"Owner and staff","implication":"Logins and roles"}],
+        "recommended":"A"})
+}
+
+/// The `specify` role over three rounds: a first draft with too many and some
+/// invalid questions, a revision that asks two more, and a final round that
+/// still proposes a question agengo must ignore.
+fn specify(request: &Value) -> Result<Value> {
+    let round = request["round"].as_u64().context("missing round")?;
+    let answers = request["answers"].as_array().context("missing answers")?;
+    let finalize = request["finalize"].as_bool().context("missing finalize")?;
+    let depth = request["depth"].as_str().context("missing depth")?;
+    let budget = match depth {
+        "quick" => 3,
+        "deep" => 8,
+        _ => 5,
+    };
+    ensure!(
+        request["max_questions"] == if finalize { 0 } else { budget },
+        "max_questions does not match depth {depth}"
+    );
+    ensure!(request["idea"] == "Shop sales app", "idea not passed");
+    ensure!(
+        request["spec"].is_null() == (round == 1),
+        "only the first round has no spec"
+    );
+    ensure!(
+        request["spec"].get("questions").is_none(),
+        "session fields must not reach the agent"
+    );
+    let mut body = json!({
+        "problem":"Sales are written in a notebook", "actors":["shop owner"],
+        "stories":[{"id":"US-1","priority":"P1","title":"Record a sale",
+            "scenarios":["Given stock, When I sell 2 shirts, Then stock drops by 2"]}],
+        "requirements":[{"id":"FR-1","story":"US-1","text":"Record product, quantity and price"}],
+        "success_criteria":[{"id":"SC-1","text":"A sale is recorded in under 30 seconds"}],
+        "out_of_scope":[], "constraints":[],
+        "assumptions":[{"id":"A-1","text":"Used on a desktop browser","impact":"high",
+            "if_wrong":"The screens must be redone for phones"}],
+        "feasibility":["The repository has no project skeleton yet"],
+    });
+    let mut tech = question("scope", "high", "Which database should we use?");
+    tech["category"] = json!("tech");
+    let mut single = question("flow", "high", "Single option?");
+    single["options"].as_array_mut().context("options")?.pop();
+    let candidates = match round {
+        1 => {
+            ensure!(answers.is_empty() && !finalize, "round 1 has no answers");
+            json!([
+                question("terminology", "low", "Sale or order?"),
+                question("data", "medium", "Track sizes?"),
+                tech,
+                question("quality", "high", "Must it work offline?"),
+                question("flow", "medium", "Print receipts?"),
+                question("scope", "high", "Who records sales?"),
+                single,
+                question("actors", "high", "Do staff use it?"),
+            ])
+        }
+        2 => {
+            let seen: Vec<_> = answers
+                .iter()
+                .map(|item| {
+                    format!(
+                        "{}={}",
+                        item["id"].as_str().unwrap_or(""),
+                        item["answer"].as_str().unwrap_or("")
+                    )
+                })
+                .collect();
+            ensure!(
+                seen == [
+                    "Q-1=Owner and staff",
+                    "Q-2=Owner only",
+                    "Q-3=Only during opening hours"
+                ],
+                "unexpected round 2 answers: {seen:?}"
+            );
+            ensure!(
+                finalize == (depth == "quick"),
+                "round 2 is final only when quick"
+            );
+            body["actors"] = json!(["shop owner", "staff"]);
+            json!([
+                question("integration", "medium", "Connect a card reader?"),
+                question("scope", "high", "Several shops?"),
+            ])
+        }
+        _ => {
+            ensure!(finalize, "round {round} must be final");
+            ensure!(answers.len() == 2, "proceed answers both open questions");
+            body["out_of_scope"] = json!(["Online payment", "Several shops"]);
+            json!([question("scope", "high", "One more?")])
+        }
+    };
+    body["candidate_questions"] = candidates;
+    Ok(body)
+}
+
 pub fn adapter() -> Result<()> {
     let request: Value = serde_json::from_reader(io::stdin().lock())?;
     let scenario = env::var(FIXTURE_SCENARIO).unwrap_or_default();
@@ -211,6 +313,7 @@ pub fn adapter() -> Result<()> {
         return Ok(());
     }
     let response = match request["role"].as_str() {
+        Some("specify") => specify(&request)?,
         Some("build") if scenario == "decide-first" && !answered(&request) => json!({
             "status":"blocked", "head":head, "summary":"Two valid approaches",
             "blocker":{"kind":"decision","recommendation":"Keep the plan","reason":"Smaller change",

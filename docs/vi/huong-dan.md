@@ -4,7 +4,7 @@ Bản dịch tiếng Việt của [docs/guide.md](../guide.md). Bản tiếng An
 
 > **Lưu ý:** mọi output của CLI (nhãn, thông báo, lỗi) đều bằng tiếng Anh. Xem nghĩa các thuật ngữ trong [bảng thuật ngữ](../glossary.md), có cột tiếng Việt.
 
-**Mục lục:** [Yêu cầu](#yêu-cầu) · [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Định dạng kế hoạch](#định-dạng-kế-hoạch) · [Lệnh](#lệnh) · [Quy trình và trạng thái](#quy-trình-và-trạng-thái) · [Trả lời yêu cầu](#trả-lời-yêu-cầu) · [Cổng chất lượng](#cổng-chất-lượng) · [Số liệu](#số-liệu) · [Lưu trữ và dọn dẹp](#lưu-trữ-và-dọn-dẹp) · [Giao thức adapter](#giao-thức-adapter) · [Bảo mật](#giới-hạn-bảo-mật) · [Kiểm thử](#kiểm-thử)
+**Mục lục:** [Yêu cầu](#yêu-cầu) · [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Làm rõ ý tưởng](#làm-rõ-ý-tưởng) · [Định dạng kế hoạch](#định-dạng-kế-hoạch) · [Lệnh](#lệnh) · [Quy trình và trạng thái](#quy-trình-và-trạng-thái) · [Trả lời yêu cầu](#trả-lời-yêu-cầu) · [Cổng chất lượng](#cổng-chất-lượng) · [Số liệu](#số-liệu) · [Lưu trữ và dọn dẹp](#lưu-trữ-và-dọn-dẹp) · [Giao thức adapter](#giao-thức-adapter) · [Bảo mật](#giới-hạn-bảo-mật) · [Kiểm thử](#kiểm-thử)
 
 ## Yêu cầu
 
@@ -27,7 +27,7 @@ agengo --help
 
 ## Bắt đầu nhanh
 
-1. Viết kế hoạch `plan.yaml`, hoặc nhờ agent soạn bằng `agengo plan --goal "..." --format yaml > plan.yaml`.
+1. Viết kế hoạch `plan.yaml`, hoặc nhờ agent soạn bằng `agengo plan --goal "..." --format yaml > plan.yaml`. Nếu mục tiêu mới chỉ là ý tưởng sơ khởi, hãy chốt nó trước bằng `agengo spec` (xem [Làm rõ ý tưởng](#làm-rõ-ý-tưởng)).
 
 ```yaml
 schema_version: 1
@@ -55,6 +55,26 @@ final_verify: [["python3", "-m", "pytest", "-q"]]
 
 Mã thoát: `0` là đã bàn giao, `2` là đang chờ người trả lời (dùng `resume` sau khi trả lời), `1` là lỗi, `130` là bị ngắt bằng Ctrl‑C (dùng `resume` để chạy tiếp).
 
+## Làm rõ ý tưởng
+
+Ý tưởng một dòng buộc planner phải đoán, và những gì nó đoán không hiện ra ở đâu. `agengo spec` biến ý tưởng thành `spec.yaml`, nói rõ làm gì và vì sao, không nói làm thế nào: bài toán, người dùng, các user story có ưu tiên (P1 là lát nhỏ nhất dùng được) kèm kịch bản Given/When/Then, yêu cầu `FR-n`, tiêu chí thành công đo được `SC-n`, những gì không làm, và các giả định agent đã đặt ra, mỗi giả định ghi rõ điều gì phải đổi nếu nó sai.
+
+```sh
+agengo spec --idea "app bán hàng cho shop quần áo"       # vòng 1; exit 2 khi còn câu hỏi
+agengo spec spec.yaml --answer Q-1=B --answer Q-2=yes    # trả lời, spec được sửa theo
+agengo spec spec.yaml --proceed                          # nhận mọi phương án gợi ý còn lại
+agengo spec spec.yaml --approve                          # kiểm tra độ sẵn sàng, khóa bằng digest
+```
+
+- Agent (vai trò `specify`, chỉ đọc) chỉ hỏi khi câu trả lời làm đổi phạm vi, quyền riêng tư hoặc trải nghiệm người dùng. Mỗi câu có lý do, 2–4 lựa chọn kèm hệ quả bằng lời thường, và một phương án gợi ý. Không bao giờ hỏi chuyện công nghệ: agent tự quyết và ghi thành giả định.
+- agengo, không phải agent, giữ các giới hạn. Nó bỏ những câu hỏi sai luật (ví dụ câu hỏi về công nghệ, hoặc chỉ có một lựa chọn), giữ tối đa **5** câu đang mở (ở mức mặc định) theo thứ tự quan trọng, và đánh số `Q-n` không bao giờ dùng lại. Vòng **3**, hoặc `--proceed`, là vòng cuối: mọi điểm còn mơ hồ thành giả định.
+- Trả lời bằng key của lựa chọn, `yes` để nhận phương án gợi ý, hoặc bằng lời của bạn (`--answer "Q-3=chỉ ngày thường"`). Câu trả lời được lưu trong `clarifications` kèm vòng và nguồn.
+- `--depth quick|standard|deep` đặt mức hỏi: tối đa 3 câu mỗi vòng trong 2 vòng, 5 câu trong 3 vòng (mặc định), hoặc 8 câu trong 4 vòng. Đây là mức trần; agent hỏi ít hơn khi không cần nhiều. Mức này được lưu trong spec, đổi bằng `agengo spec spec.yaml --depth …`.
+- `agengo spec spec.yaml` hiện spec mà không gọi agent; `--json` in câu hỏi đang mở và độ sẵn sàng cho script và agent.
+- `--approve` đòi hỏi: không còn câu hỏi impact cao, có ít nhất một story P1, story nào cũng có kịch bản, story P1 nào cũng có yêu cầu, có tiêu chí thành công, `out_of_scope` không rỗng, đã nêu bài toán và người dùng. Lệnh ghi `approved: {digest, at}`; sửa spec sau đó làm digest lệch và spec hiện là chưa duyệt.
+
+Định dạng file: [specs/spec.schema.json](../../specs/spec.schema.json). Việc nối spec với kế hoạch và review đang được lên kế hoạch, xem [docs/design/spec-stage.md](../design/spec-stage.md).
+
 ## Định dạng kế hoạch
 
 Kế hoạch là YAML hoặc JSON, xác thực theo [specs/plan.schema.json](../../specs/plan.schema.json). agengo từ chối trường lạ, phụ thuộc vòng và đường dẫn ra ngoài repo.
@@ -81,6 +101,7 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 
 | Lệnh | Mục đích |
 |---|---|
+| `spec --idea I` / `spec FILE` | Biến ý tưởng thành spec bằng cách trả lời câu hỏi (`--answer Q-n=…`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`). Exit `2` khi còn câu hỏi |
 | `plan --file F` / `--goal G` / `--from F` | Xác thực kế hoạch, hoặc nhờ agent soạn (`--brief`, `--format yaml`, `--context`) |
 | `run PLAN [--id ID] [--jobs N] [--base REV]` | Bắt đầu run. Các tuỳ chọn khác: `--review-limit` (mặc định 3), `--gate-limit` (mặc định 2), `--timeout` giây cho mỗi lượt agent (mặc định 900), `--builder-handoff worktree\|commit`, `--agent`, `--roles`, `--await-approval` |
 | `resume ID` | Tiếp tục hoặc phục hồi run |
@@ -219,9 +240,11 @@ Worktree nằm **ngoài `.git`**, vì Claude Code từ chối ghi file dưới t
 
 ## Giao thức adapter
 
-Với `--agent <exe>`, mỗi lượt agengo chạy `<exe>` một lần. Thư mục làm việc là worktree được giao. Yêu cầu là một JSON gửi qua **stdin**, theo [specs/request.schema.json](../../specs/request.schema.json). Adapter in đúng một JSON ra **stdout**, theo [specs/outcome.schema.json](../../specs/outcome.schema.json) (vai trò `plan` theo [specs/planner-output.schema.json](../../specs/planner-output.schema.json)). Biến môi trường được kế thừa từ agengo.
+Với `--agent <exe>`, mỗi lượt agengo chạy `<exe>` một lần. Thư mục làm việc là worktree được giao. Yêu cầu là một JSON gửi qua **stdin**, theo [specs/request.schema.json](../../specs/request.schema.json). Adapter in đúng một JSON ra **stdout**, theo [specs/outcome.schema.json](../../specs/outcome.schema.json) (vai trò `plan` theo [specs/planner-output.schema.json](../../specs/planner-output.schema.json), vai trò `specify` theo [specs/specify-output.schema.json](../../specs/specify-output.schema.json)). Biến môi trường được kế thừa từ agengo.
 
-Các trường chính của yêu cầu: `role` (`plan`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify…), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (khi có), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`) và `relationships`.
+Yêu cầu `specify` gồm `idea`, `spec` (các phần hiện tại, `null` ở vòng 1), `answers` (`id`, `question`, `answer`), `round` và `finalize`; nó chạy ở thư mục gốc của repo.
+
+Các trường chính của yêu cầu: `role` (`plan`/`specify`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify…), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (khi có), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`) và `relationships`.
 
 Kết quả:
 
@@ -274,7 +297,7 @@ Khi không có `--agent`, agengo gọi `claude -p --output-format json --json-sc
 
 | Vai trò | Công cụ | Quyền |
 |---|---|---|
-| plan | Read, Grep, Glob | `default` (chỉ đọc) |
+| plan, specify | Read, Grep, Glob | `default` (chỉ đọc) |
 | build | Read, Grep, Glob, Edit, Write, Bash | `acceptEdits` và cho phép `Bash` |
 | review | Read, Grep, Glob, Bash | `default` và cho phép `Bash` |
 
@@ -282,7 +305,7 @@ Có thể thay prompt bằng `--roles path/roles.yaml` (xem [specs/roles.yaml](.
 
 ## Tích hợp agent và xác thực
 
-**`agengo init`** cài skill agengo vào `.claude/skills/agengo/SKILL.md` (Claude Code) và `.agents/skills/agengo/SKILL.md` (Codex và các agent đọc thư mục này), đồng thời thêm một mục nằm giữa `<!-- agengo:begin -->` và `<!-- agengo:end -->` vào `AGENTS.md` (bỏ qua bằng `--no-agents-md`). Chạy lại sau khi nâng cấp agengo để cập nhật. Nên commit các file này.
+**`agengo init`** cài skill agengo vào `.claude/skills/agengo/SKILL.md` (Claude Code) và `.agents/skills/agengo/SKILL.md` (Codex và các agent đọc thư mục này), đồng thời thêm một mục nằm giữa `<!-- agengo:begin -->` và `<!-- agengo:end -->` vào `AGENTS.md` (bỏ qua bằng `--no-agents-md`). Chạy lại sau khi nâng cấp agengo để cập nhật. Nên commit các file này. Với ý tưởng còn sơ khởi, skill dặn agent chạy `agengo spec` trước, đưa từng câu hỏi vào khung chọn nhiều đáp án của agent (`AskUserQuestion` trong Claude Code), và để người dùng tự trả lời và tự duyệt spec.
 
 **`--auth subscription|api`** (cho `run` và `plan`, mặc định `subscription`). Claude Code và Codex ưu tiên API key trong biến môi trường hơn gói subscription đã đăng nhập. Ở chế độ `subscription`, agengo xoá `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY` và `GOOGLE_API_KEY` khỏi môi trường của mọi agent, kể cả adapter riêng, nhưng giữ `CLAUDE_CODE_OAUTH_TOKEN`. Đăng nhập một lần bằng `claude` rồi `/login`, hoặc `codex login`. `--auth api` giữ nguyên môi trường. Chế độ được lưu theo run nên `resume` dùng lại đúng chế độ đó. Khi lỗi xác thực, việc đó dừng ở một yêu cầu `action` hướng dẫn cách đăng nhập; đăng nhập xong thì chạy `agengo resume ID`.
 

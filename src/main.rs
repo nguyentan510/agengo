@@ -13,6 +13,7 @@ mod metrics;
 mod plan;
 mod process;
 mod quality;
+mod spec;
 mod store;
 mod usage;
 mod verification;
@@ -37,6 +38,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Turn a rough idea into an approved spec by answering a few questions.
+    Spec(Spec),
     /// Validate a plan or draft one from a goal or existing plan.
     Plan(Plan),
     /// Start a run from a YAML or JSON plan.
@@ -116,6 +119,47 @@ enum Command {
 }
 
 #[derive(Args)]
+#[command(group(ArgGroup::new("source").required(true).args(["idea", "file"])))]
+struct Spec {
+    /// Start a new spec from an idea in your own words.
+    #[arg(long)]
+    idea: Option<String>,
+    /// An existing spec to answer, approve or show.
+    file: Option<PathBuf>,
+    /// Where --idea writes the spec.
+    /// Default: spec.yaml.
+    #[arg(short, long, requires = "idea", value_name = "PATH")]
+    output: Option<PathBuf>,
+    /// Replace an existing file at the --idea output path.
+    #[arg(long, requires = "idea")]
+    force: bool,
+    /// Answer an open question: Q-n=KEY, Q-n=yes (take the recommendation) or Q-n="your own words".
+    #[arg(long = "answer", value_name = "Q-n=VALUE", requires = "file")]
+    answers: Vec<String>,
+    /// Accept the recommendation for every open question and finish the spec.
+    #[arg(long, conflicts_with = "approve")]
+    proceed: bool,
+    /// Check that the spec is ready and lock it with its digest.
+    #[arg(long, requires = "file", conflicts_with = "answers")]
+    approve: bool,
+    /// How many questions to allow: quick (3 per round, 2 rounds), standard (5, 3) or deep (8, 4). Kept in the spec.
+    #[arg(long, value_enum, conflicts_with = "approve")]
+    depth: Option<Depth>,
+    /// Print the open questions and readiness as JSON.
+    #[arg(long)]
+    json: bool,
+    #[arg(long)]
+    agent: Option<String>,
+    /// subscription: agents use their CLI login and never see API key variables.
+    #[arg(long, value_enum, default_value = "subscription")]
+    auth: AuthMode,
+    #[arg(long, default_value = "900", value_parser = positive)]
+    timeout: u64,
+    #[arg(long)]
+    roles: Option<PathBuf>,
+}
+
+#[derive(Args)]
 #[command(group(ArgGroup::new("source").required(true).args(["file", "source_plan", "goal"])))]
 struct Plan {
     #[arg(long)]
@@ -139,6 +183,13 @@ struct Plan {
     format: Format,
     #[arg(long)]
     roles: Option<PathBuf>,
+}
+
+#[derive(ValueEnum, Clone, Copy)]
+enum Depth {
+    Quick,
+    Standard,
+    Deep,
 }
 
 #[derive(ValueEnum, Clone)]
@@ -380,6 +431,33 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
 }
 
 fn execution(cli: Cli) -> Result<i32> {
+    if let Command::Spec(args) = cli.command {
+        return spec::execute(
+            &cli.repo,
+            spec::Command {
+                idea: args.idea,
+                path: args.file,
+                output: args.output,
+                force: args.force,
+                answers: args.answers,
+                proceed: args.proceed,
+                approve: args.approve,
+                depth: args.depth.map(|depth| {
+                    match depth {
+                        Depth::Quick => "quick",
+                        Depth::Standard => "standard",
+                        Depth::Deep => "deep",
+                    }
+                    .to_owned()
+                }),
+                json: args.json,
+                agent: args.agent,
+                auth: args.auth.into(),
+                timeout: args.timeout,
+                roles: args.roles,
+            },
+        );
+    }
     if let Command::Plan(args) = cli.command {
         plan(args, &cli.repo)?;
         return Ok(0);
