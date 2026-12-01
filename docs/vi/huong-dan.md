@@ -92,6 +92,7 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 | `amend ID PLAN --note N` | Duyệt bản kế hoạch mới (chỉ được đổi các việc chưa bắt đầu hoặc đang bị chặn) |
 | `metrics ID [--json]` | Thời gian, token và chi phí theo vai trò, theo đầu việc và tổng; số lượt làm lại |
 | `clean ID` | Xoá worktree của run. Với run đã bàn giao thì xoá cả các ref tạm |
+| `init [--no-agents-md]` | Cài skill agengo cho Claude Code (`.claude/skills/agengo/`) và Codex (`.agents/skills/agengo/`), thêm một mục vào `AGENTS.md`, để agent trong repo biết khi nào giao việc cho agengo |
 | `roles [--file F]` | Kiểm tra bộ vai trò và prompt tuỳ chỉnh |
 
 `-C <dir>` chọn repo, mặc định là thư mục hiện tại.
@@ -217,6 +218,12 @@ Khi không có `--agent`, agengo gọi `claude -p --output-format json --json-sc
 | review | Read, Grep, Glob, Bash | `default` và cho phép `Bash` |
 
 Có thể thay prompt bằng `--roles path/roles.yaml` (xem [specs/roles.yaml](../../specs/roles.yaml); kiểm tra bằng `agengo roles --file ...`).
+
+## Tích hợp agent và xác thực
+
+**`agengo init`** cài skill agengo vào `.claude/skills/agengo/SKILL.md` (Claude Code) và `.agents/skills/agengo/SKILL.md` (Codex và các agent đọc thư mục này), đồng thời thêm một mục nằm giữa `<!-- agengo:begin -->` và `<!-- agengo:end -->` vào `AGENTS.md` (bỏ qua bằng `--no-agents-md`). Chạy lại sau khi nâng cấp agengo để cập nhật. Nên commit các file này.
+
+**`--auth subscription|api`** (cho `run` và `plan`, mặc định `subscription`). Claude Code và Codex ưu tiên API key trong biến môi trường hơn gói subscription đã đăng nhập. Ở chế độ `subscription`, agengo xoá `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY` và `GOOGLE_API_KEY` khỏi môi trường của mọi agent, kể cả adapter riêng, nhưng giữ `CLAUDE_CODE_OAUTH_TOKEN`. Đăng nhập một lần bằng `claude` rồi `/login`, hoặc `codex login`. `--auth api` giữ nguyên môi trường. Chế độ được lưu theo run nên `resume` dùng lại đúng chế độ đó. Khi lỗi xác thực, việc đó dừng ở một yêu cầu `action` hướng dẫn cách đăng nhập; đăng nhập xong thì chạy `agengo resume ID`.
 
 ## Giới hạn bảo mật
 

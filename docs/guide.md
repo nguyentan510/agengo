@@ -27,6 +27,7 @@ npm and the shell installer download the binary for your platform from the GitHu
 
 ## Quick start
 
+0. Once per repository, run `agengo init` so Claude Code, Codex and other agents working there know when to hand work to agengo (see [Agent integration](#agent-integration)).
 1. Write `plan.yaml`, or let the agent draft one with `agengo plan --goal "..." --format yaml > plan.yaml`.
 
 ```yaml
@@ -82,7 +83,7 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 | Command | Purpose |
 |---|---|
 | `plan --file F` / `--goal G` / `--from F` | Validate a plan, or have the agent draft one (`--brief`, `--format yaml`, `--context`) |
-| `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run. Other options: `--review-limit` (default 3), `--gate-limit` (default 2), `--timeout` seconds per agent attempt (default 900), `--builder-handoff worktree\|commit`, `--agent`, `--roles`, `--await-approval` |
+| `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run. Other options: `--review-limit` (default 3), `--gate-limit` (default 2), `--timeout` seconds per agent attempt (default 900), `--builder-handoff worktree\|commit`, `--agent`, `--auth subscription\|api` (default `subscription`, see [Authentication](#authentication)), `--roles`, `--await-approval` |
 | `resume ID` | Continue or recover a run |
 | `resume ID --task T` / `pause ID --task T` | Unpause / pause one task |
 | `status ID [--json]` | Plan, task states, requests and evidence (`--json` includes every attempt's request and result) |
@@ -93,6 +94,7 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 | `metrics ID [--json]` | Time, tokens and cost per role, per task and in total; rework count |
 | `clean ID` | Remove the run's worktrees, and its temporary refs once the run is delivered |
 | `roles [--file F]` | Validate a custom role catalog and its prompts |
+| `init [--no-agents-md]` | Install the agengo skill and an `AGENTS.md` section (see [Agent integration](#agent-integration)) |
 
 `-C <dir>` selects the repository; the default is the current directory.
 
@@ -157,7 +159,7 @@ Worktrees live **outside `.git`**, because Claude Code refuses to write below `.
 
 ## Adapter protocol
 
-With `--agent <exe>`, agengo runs `<exe>` once per attempt, with the assigned worktree as the working directory. The request is one JSON document on **stdin**, following [specs/request.schema.json](../specs/request.schema.json). The adapter prints exactly one JSON document on **stdout**, following [specs/outcome.schema.json](../specs/outcome.schema.json) (the `plan` role follows [specs/planner-output.schema.json](../specs/planner-output.schema.json)). Environment variables are inherited from agengo.
+With `--agent <exe>`, agengo runs `<exe>` once per attempt, with the assigned worktree as the working directory. The request is one JSON document on **stdin**, following [specs/request.schema.json](../specs/request.schema.json). The adapter prints exactly one JSON document on **stdout**, following [specs/outcome.schema.json](../specs/outcome.schema.json) (the `plan` role follows [specs/planner-output.schema.json](../specs/planner-output.schema.json)). Environment variables are inherited from agengo, except API keys in `--auth subscription` mode (see [Authentication](#authentication)).
 
 Main request fields: `role` (`plan`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify, …), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (when present), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`) and `relationships`.
 
@@ -216,6 +218,28 @@ Without `--agent`, agengo runs `claude -p --output-format json --json-schema …
 | review | Read, Grep, Glob, Bash | `default`, plus `Bash` allowed |
 
 Prompts can be replaced with `--roles path/roles.yaml` (see [specs/roles.yaml](../specs/roles.yaml); validate with `agengo roles --file ...`).
+
+## Agent integration
+
+Coding agents only use tools they know about. `agengo init` installs the agengo skill ([specs/skill/SKILL.md](../specs/skill/SKILL.md)) in two places:
+
+| Path | Read by |
+|---|---|
+| `.claude/skills/agengo/SKILL.md` | Claude Code |
+| `.agents/skills/agengo/SKILL.md` | Codex and other agents that load skills from `.agents/skills` |
+
+It also adds a section between `<!-- agengo:begin -->` and `<!-- agengo:end -->` to `AGENTS.md` (created if missing) for agents that read only that file; `--no-agents-md` skips it. Re-running `init` after upgrading agengo refreshes these files. Commit them so everyone working in the repository gets them.
+
+The skill tells the agent to use agengo for multi-task work or when the user mentions agengo or a plan, to get the user's approval of the plan before running it, to put each `Y-xx` request to the user, and to report an agengo failure rather than building the tasks itself.
+
+## Authentication
+
+Claude Code and Codex use an API key from the environment ahead of the subscription you logged in with. Shells inside other agents, IDEs and CI often carry such keys, so agengo picks the login explicitly:
+
+- `--auth subscription` (default): agengo removes `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY` and `GOOGLE_API_KEY` from the environment of every agent it starts, custom adapters included. `CLAUDE_CODE_OAUTH_TOKEN` (a subscription token from `claude setup-token`) is kept. Log in once on the machine: `claude`, then `/login`; or `codex login`.
+- `--auth api`: the environment is passed through unchanged.
+
+The mode is stored with the run, so `resume` uses the same one. Runs started before this option existed pass keys through. When an attempt fails because the login or key is missing or refused, the task waits for an `action` request explaining what to do; after logging in, run `agengo resume ID`.
 
 ## Security limits
 

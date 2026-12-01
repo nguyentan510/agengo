@@ -105,6 +105,7 @@ final_verify: [["python3", "-m", "pytest", "-q"]]
 ```
 
 ```bash
+agengo init                                # once per repository: teach your coding agents when to call agengo
 agengo plan --file plan.yaml --brief       # validate the plan without calling an agent
 agengo run plan.yaml --id demo             # build → review → integrate → deliver
 agengo status demo                         # progress
@@ -143,12 +144,13 @@ Commands are argv arrays and never go through a shell. Use `["sh", "-c", "..."]`
 | Command | Purpose |
 |---|---|
 | `plan --file F` / `--goal G` / `--from F` | Validate a plan, or have the agent draft one |
-| `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run (`--review-limit`, `--gate-limit`, `--timeout`, `--builder-handoff worktree\|commit`, `--agent`, `--await-approval`) |
+| `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run (`--review-limit`, `--gate-limit`, `--timeout`, `--builder-handoff worktree\|commit`, `--agent`, `--auth subscription\|api`, `--await-approval`) |
 | `resume ID` / `resume ID --task T` / `pause ID --task T` | Continue a run, unpause a task, pause a task |
 | `status ID [--json]` · `inbox ID [--json]` · `metrics ID [--json]` | Progress, pending requests, timing, tokens and cost |
 | `respond ID Y-xx --choice A\|B\|approve\|reject --note N [--plan F]` | Answer a request |
 | `resolve ID TASK --note N` · `amend ID PLAN --note N` | Reopen a blocked task · approve a new plan revision |
 | `clean ID` | Remove the run's worktrees (and its temporary refs once delivered) |
+| `init [--no-agents-md]` | Install the agengo skill for Claude Code and Codex, and a section in `AGENTS.md`, so agents in this repository hand multi-task work to agengo |
 
 ## Adapter protocol
 
@@ -175,6 +177,12 @@ No. It only creates and updates the local branch `af/<run-id>` and never pushes.
 
 **Can I use an agent other than Claude Code?**
 Yes. Any executable that speaks the [JSON adapter protocol](#adapter-protocol) works.
+
+**Does it use my Claude or ChatGPT subscription, or an API key?**
+Your subscription. By default (`--auth subscription`) agengo removes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and similar variables from the agents' environment, because Claude Code and Codex would otherwise bill the key first. Log in once with the agent's own CLI (`claude` then `/login`, or `codex login`). Pass `--auth api` to use API keys instead.
+
+**How does Claude Code or Codex know to call agengo?**
+Run `agengo init` in the repository. It installs an agengo skill that both agents load, describing when to hand work to agengo and how to drive a run.
 
 **What happens if the agent hangs or crashes?**
 Each attempt has a timeout (`--timeout`, 900 s by default). Failures turn into `Y-xx` requests. Answer with `agengo respond`, then run `agengo resume`.

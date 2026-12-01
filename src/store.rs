@@ -1,3 +1,4 @@
+use crate::adapter::Auth;
 use crate::contract::{string_or_empty, STATE_SQL};
 use crate::plan::Plan;
 use anyhow::{bail, Context, Result};
@@ -33,6 +34,8 @@ pub struct Settings {
     pub revision: i64,
     /// Custom adapter executable; `None` means Claude Code.
     pub agent: Option<String>,
+    /// Whether agents use their subscription login or API keys.
+    pub auth: Auth,
 }
 
 impl Settings {
@@ -50,6 +53,7 @@ impl Settings {
             gate_limit: number("gate_limit")?,
             revision: number("revision")?,
             agent: run["agent"].as_str().map(str::to_owned),
+            auth: Auth::from_stored(run["auth"].as_str())?,
         })
     }
 }
@@ -112,8 +116,12 @@ impl Store {
     }
 
     pub fn run(&self, id: &str) -> Result<Value> {
-        self.one("SELECT * FROM runs WHERE id = ?", &[&id])?
-            .with_context(|| format!("unknown run: {id}"))
+        self.one(
+            "SELECT runs.*, run_auth.mode AS auth FROM runs \
+             LEFT JOIN run_auth ON run_auth.run_id = runs.id WHERE runs.id = ?",
+            &[&id],
+        )?
+        .with_context(|| format!("unknown run: {id}"))
     }
 
     pub fn plan(&self, run: &Value) -> Result<Plan> {
@@ -387,9 +395,13 @@ mod tests {
                 review_limit: 3,
                 gate_limit: 2,
                 revision: 4,
-                agent: None
+                agent: None,
+                auth: Auth::Api,
             }
         );
+        let mut subscription = row.clone();
+        subscription["auth"] = json!("subscription");
+        assert_eq!(Settings::from_row(&subscription)?.auth, Auth::Subscription);
         let mut broken = row.clone();
         broken["jobs"] = json!(0);
         assert!(Settings::from_row(&broken).is_err());

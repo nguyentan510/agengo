@@ -183,6 +183,7 @@ fn review(
         engine.repo.worktree(&path, commit, None)?;
         let invocation = invoke_measured(
             engine.settings.agent.as_deref(),
+            engine.settings.auth,
             &request.to_value(),
             &path,
             engine.timeout(),
@@ -199,6 +200,7 @@ fn review(
                     &result,
                     &path,
                     engine.settings.agent.as_deref(),
+                    engine.settings.auth,
                     engine.timeout(),
                     &engine.profile,
                 )

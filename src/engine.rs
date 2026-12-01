@@ -1428,6 +1428,7 @@ fn prepare_and_invoke(
     };
     let invocation = invoke_measured(
         settings.agent.as_deref(),
+        settings.auth,
         &request.to_value(),
         path,
         timeout,
@@ -1442,6 +1443,7 @@ fn prepare_and_invoke(
                 &output,
                 path,
                 settings.agent.as_deref(),
+                settings.auth,
                 timeout,
                 profile,
             )

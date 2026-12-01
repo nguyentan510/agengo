@@ -7,7 +7,7 @@
 //! blocking: uncertainty never clears a finding.
 
 use crate::{
-    adapter::invoke_measured,
+    adapter::{invoke_measured, Auth},
     agent::{Assignment, Severity},
     context,
     contract::array_or_empty,
@@ -80,6 +80,7 @@ pub fn verify(
     reply: &Value,
     cwd: &Path,
     agent: Option<&str>,
+    auth: Auth,
     timeout: u64,
     profile: &Value,
 ) -> Option<(Option<Value>, Value)> {
@@ -98,7 +99,7 @@ pub fn verify(
             item
         })
         .collect::<Vec<_>>());
-    let invocation = invoke_measured(agent, &request, cwd, timeout, profile);
+    let invocation = invoke_measured(agent, auth, &request, cwd, timeout, profile);
     let report = match invocation.reply.and_then(|reply| verdicts(&reply, &sent)) {
         Ok(verdicts) => json!({"verdicts": verdicts}),
         Err(error) => json!({"error": format!("{error:#}")}),

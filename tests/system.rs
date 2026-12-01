@@ -72,6 +72,10 @@ fn main() -> Result<()> {
             "usage_is_recorded_per_attempt",
             usage_is_recorded_per_attempt,
         ),
+        (
+            "init_installs_skill_and_runs_record_auth",
+            init_installs_skill_and_runs_record_auth,
+        ),
         ("claude_code_end_to_end", claude_code_end_to_end),
     ];
     for (name, verify) in cases {
@@ -698,6 +702,31 @@ fn clean_keeps_unfinished_refs() -> Result<()> {
         1,
         "unfinished runs keep their commits"
     );
+    Ok(())
+}
+
+fn init_installs_skill_and_runs_record_auth() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    fs::write(repo.path("repo/AGENTS.md"), "# Rules\n")?;
+    let first = repo.cli(0, &["init"])?;
+    assert!(
+        first.contains(".claude/skills/agengo/SKILL.md: created"),
+        "{first}"
+    );
+    assert!(first.contains("AGENTS.md: updated"), "{first}");
+    let skill = fs::read_to_string(repo.path("repo/.agents/skills/agengo/SKILL.md"))?;
+    assert!(skill.starts_with("---\nname: agengo\n"));
+    let agents = fs::read_to_string(repo.path("repo/AGENTS.md"))?;
+    assert!(
+        agents.starts_with("# Rules\n\n<!-- agengo:begin -->"),
+        "{agents}"
+    );
+    let again = repo.cli(0, &["init"])?;
+    assert_eq!(again.matches(": unchanged").count(), 3, "{again}");
+
+    // Runs default to the subscription login, and resume reads the stored mode.
+    repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 0, &[])?;
+    assert_eq!(repo.status()?["run"]["auth"], "subscription");
     Ok(())
 }
 
