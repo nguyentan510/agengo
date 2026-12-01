@@ -52,20 +52,109 @@ pub struct Invocation {
     pub usage: Option<Value>,
 }
 
+/// How agent processes authenticate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Auth {
+    /// Use the agent CLI's own login (a Claude or ChatGPT subscription):
+    /// API key variables are removed from the agent's environment, because
+    /// Claude Code and Codex prefer a key over the login when both exist.
+    Subscription,
+    /// Pass the environment through unchanged, API keys included.
+    Api,
+}
+
+/// Variables that make agent CLIs bill an API key instead of the logged-in
+/// subscription. `CLAUDE_CODE_OAUTH_TOKEN` is a subscription token and stays.
+pub const API_KEY_VARIABLES: [&str; 6] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+];
+
+impl Auth {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Subscription => "subscription",
+            Self::Api => "api",
+        }
+    }
+
+    /// Runs recorded before this setting existed passed the environment
+    /// through, so a missing value keeps that behavior on resume.
+    pub fn from_stored(value: Option<&str>) -> Result<Self> {
+        match value {
+            Some("subscription") => Ok(Self::Subscription),
+            Some("api") | None => Ok(Self::Api),
+            Some(other) => bail!("unknown auth mode: {other}"),
+        }
+    }
+}
+
 pub fn invoke_measured(
     agent: Option<&str>,
+    auth: Auth,
     request: &Value,
     cwd: &Path,
     timeout: u64,
     profile: &Value,
 ) -> Invocation {
     let mut usage = None;
-    let reply = call(agent, request, cwd, timeout, profile, &mut usage);
+    let reply = call(agent, auth, request, cwd, timeout, profile, &mut usage);
     Invocation { reply, usage }
+}
+
+/// Whether an agent's error text is an authentication failure, from Claude
+/// Code, Codex or an API behind a custom adapter.
+fn authentication_failure(text: &str) -> bool {
+    let text = text.to_lowercase();
+    [
+        "not logged in",
+        "please run /login",
+        "invalid api key",
+        "invalid_api_key",
+        "incorrect api key",
+        "authentication_error",
+        "authentication failed",
+        "401 unauthorized",
+        "missing bearer",
+        "oauth token has expired",
+        "credit balance is too low",
+        "codex login",
+    ]
+    .iter()
+    .any(|pattern| text.contains(pattern))
+}
+
+fn authentication_action(agent: Option<&str>, auth: Auth, message: &str) -> Action {
+    let name = agent
+        .and_then(|path| Path::new(path).file_name())
+        .map_or("claude".into(), |name| name.to_string_lossy().into_owned());
+    let (recommendation, reason) = match auth {
+        Auth::Subscription => (
+            "Log in to the agent CLI on this machine with your subscription (for Claude Code: run claude, then /login; for Codex: codex login), then run agengo resume. To pay with an API key instead, start a new run with --auth api.".to_owned(),
+            format!(
+                "agengo removed API key variables ({}) from the {name} environment so the subscription login is used, and that login is missing or was refused.",
+                API_KEY_VARIABLES.join(", ")
+            ),
+        ),
+        Auth::Api => (
+            "Check the API key the agent reads from the environment, or log in with a subscription and start a new run with --auth subscription.".to_owned(),
+            format!("This run passes API keys through to {name}, and the key was refused."),
+        ),
+    };
+    Action {
+        message: message.into(),
+        recommendation,
+        reason,
+    }
 }
 
 fn call(
     agent: Option<&str>,
+    auth: Auth,
     request: &Value,
     cwd: &Path,
     timeout: u64,
@@ -74,6 +163,11 @@ fn call(
 ) -> Result<Value> {
     let mut command = Command::new(agent.unwrap_or("claude"));
     command.current_dir(cwd);
+    if auth == Auth::Subscription {
+        for variable in API_KEY_VARIABLES {
+            command.env_remove(variable);
+        }
+    }
     let mut payload = request.to_string();
     if agent.is_none() {
         let role = string_or_empty(&request["role"]);
@@ -134,13 +228,8 @@ fn call(
         let message = result["result"]
             .as_str()
             .unwrap_or("Claude Code reported an error");
-        if message.to_lowercase().contains("not logged in") {
-            return Err(Action {
-                message: message.into(),
-                recommendation: "Log in to Claude Code on this machine.".into(),
-                reason: "Agent attempts need an authenticated account.".into(),
-            }
-            .into());
+        if authentication_failure(message) {
+            return Err(authentication_action(agent, auth, message).into());
         }
         bail!("{message}");
     }
@@ -152,12 +241,16 @@ fn call(
         });
         let mut tail: Vec<_> = error.trim().chars().rev().take(2400).collect();
         tail.reverse();
-        bail!(
+        let message = format!(
             "{} exited with code {}\n{}",
             agent.unwrap_or("claude"),
             output.status.code().unwrap_or(-1),
             tail.into_iter().collect::<String>()
         );
+        if authentication_failure(&message) {
+            return Err(authentication_action(agent, auth, &message).into());
+        }
+        bail!("{message}");
     }
     if agent.is_none() {
         result = result["structured_output"].take();
@@ -170,4 +263,101 @@ fn call(
 
 pub fn existing_source(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// An adapter that reports which API key variables it can see, or fails
+    /// the way Codex does without a login.
+    fn adapter(directory: &Path, body: &str) -> Result<String> {
+        let path = directory.join("adapter");
+        std::fs::write(&path, format!("#!/bin/sh\ncat >/dev/null\n{body}\n"))?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn subscription_mode_hides_api_keys_from_the_agent() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let agent = adapter(
+            directory.path(),
+            r#"printf '{"anthropic":"%s","openai":"%s","oauth":"%s"}' "${ANTHROPIC_API_KEY:-}" "${OPENAI_API_KEY:-}" "${CLAUDE_CODE_OAUTH_TOKEN:-}""#,
+        )?;
+        // Only this test sets these variables.
+        env::set_var("ANTHROPIC_API_KEY", "sk-ant-test");
+        env::set_var("OPENAI_API_KEY", "sk-openai-test");
+        env::set_var("CLAUDE_CODE_OAUTH_TOKEN", "oauth-test");
+        let seen = |auth| {
+            invoke_measured(
+                Some(&agent),
+                auth,
+                &json!({}),
+                directory.path(),
+                30,
+                &Value::Null,
+            )
+            .reply
+        };
+        let subscription = seen(Auth::Subscription)?;
+        let api = seen(Auth::Api)?;
+        env::remove_var("ANTHROPIC_API_KEY");
+        env::remove_var("OPENAI_API_KEY");
+        env::remove_var("CLAUDE_CODE_OAUTH_TOKEN");
+        assert_eq!(
+            subscription,
+            json!({"anthropic":"","openai":"","oauth":"oauth-test"})
+        );
+        assert_eq!(
+            api,
+            json!({"anthropic":"sk-ant-test","openai":"sk-openai-test","oauth":"oauth-test"})
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn authentication_failures_ask_for_a_login() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let agent = adapter(
+            directory.path(),
+            "echo 'Error: 401 Unauthorized: Missing bearer authentication in header' >&2\nexit 1",
+        )?;
+        let error = invoke_measured(
+            Some(&agent),
+            Auth::Subscription,
+            &json!({}),
+            directory.path(),
+            30,
+            &Value::Null,
+        )
+        .reply
+        .unwrap_err();
+        let action = error.downcast_ref::<Action>().expect("an action request");
+        assert!(action.recommendation.contains("codex login"));
+        assert!(action.reason.contains("OPENAI_API_KEY"));
+
+        let crash = adapter(directory.path(), "echo 'segfault' >&2\nexit 1")?;
+        let error = invoke_measured(
+            Some(&crash),
+            Auth::Subscription,
+            &json!({}),
+            directory.path(),
+            30,
+            &Value::Null,
+        )
+        .reply
+        .unwrap_err();
+        assert!(error.downcast_ref::<Action>().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn runs_without_a_stored_mode_keep_passing_keys_through() -> Result<()> {
+        assert_eq!(Auth::from_stored(None)?, Auth::Api);
+        assert_eq!(Auth::from_stored(Some("subscription"))?, Auth::Subscription);
+        assert!(Auth::from_stored(Some("other")).is_err());
+        Ok(())
+    }
 }

@@ -87,6 +87,10 @@ CREATE TABLE IF NOT EXISTS task_holds (
 CREATE TABLE IF NOT EXISTS run_role_profiles (
     run_id TEXT PRIMARY KEY, body TEXT NOT NULL
 );
+-- Runs without a row pass API keys through to agents (the behavior before 0.4).
+CREATE TABLE IF NOT EXISTS run_auth (
+    run_id TEXT PRIMARY KEY, mode TEXT NOT NULL CHECK (mode IN ('subscription', 'api'))
+);
 
 PRAGMA user_version = 1;
 COMMIT;

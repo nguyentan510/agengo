@@ -7,6 +7,7 @@ mod engine;
 mod failure;
 mod handoff;
 mod inbox;
+mod init;
 mod integrity;
 mod metrics;
 mod plan;
@@ -96,6 +97,12 @@ enum Command {
     },
     /// Remove a run's worktrees; for a delivered run also its temporary refs.
     Clean { run_id: String },
+    /// Install the agengo skill so coding agents in this repository know when to call agengo.
+    Init {
+        /// Do not add the agengo section to AGENTS.md.
+        #[arg(long)]
+        no_agents_md: bool,
+    },
     /// Validate a YAML role catalog and its prompt references.
     Roles {
         #[arg(long)]
@@ -116,6 +123,9 @@ struct Plan {
     context: Option<String>,
     #[arg(long)]
     agent: Option<String>,
+    /// subscription: agents use their CLI login and never see API key variables.
+    #[arg(long, value_enum, default_value = "subscription")]
+    auth: AuthMode,
     #[arg(long, default_value = "900", value_parser = positive)]
     timeout: u64,
     #[arg(long)]
@@ -150,6 +160,23 @@ impl Choice {
     }
 }
 
+/// How agents authenticate.
+#[derive(ValueEnum, Clone, Copy)]
+enum AuthMode {
+    /// Use the agent CLI's own login and hide API keys from it.
+    Subscription,
+    /// Pass API key variables through to the agent.
+    Api,
+}
+impl From<AuthMode> for adapter::Auth {
+    fn from(mode: AuthMode) -> Self {
+        match mode {
+            AuthMode::Subscription => Self::Subscription,
+            AuthMode::Api => Self::Api,
+        }
+    }
+}
+
 #[derive(ValueEnum, Clone)]
 enum Handoff {
     Worktree,
@@ -171,6 +198,9 @@ struct Run {
     gate_limit: u64,
     #[arg(long)]
     agent: Option<String>,
+    /// subscription: agents use their CLI login and never see API key variables.
+    #[arg(long, value_enum, default_value = "subscription")]
+    auth: AuthMode,
     #[arg(long, value_enum)]
     builder_handoff: Option<Handoff>,
     #[arg(long, default_value = "900", value_parser = positive)]
@@ -209,6 +239,7 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<()> {
         }
         let invocation = adapter::invoke_measured(
             agent.as_deref(),
+            args.auth.into(),
             &request,
             &repo.root,
             args.timeout,
@@ -318,6 +349,7 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
             params![id,base,base,if args.await_approval {"awaiting_approval"} else {"running"},args.jobs,agent,args.timeout,args.review_limit,args.gate_limit])?;
         store.0.execute("INSERT INTO plans VALUES (?,1,?)",params![id,plan.to_value().to_string()])?;
         store.0.execute("INSERT INTO run_handoff VALUES (?,?)",params![id,mode])?;
+        store.0.execute("INSERT INTO run_auth VALUES (?,?)",params![id,adapter::Auth::from(args.auth).as_str()])?;
         store.0.execute("INSERT INTO run_role_profiles VALUES (?,?)",params![id,profile.to_string()])?;
         for task in &plan.tasks {
             store.0.execute("INSERT INTO tasks (run_id,id) VALUES (?,?)",params![id,task.id])?;
@@ -345,6 +377,21 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
 fn execution(cli: Cli) -> Result<i32> {
     if let Command::Plan(args) = cli.command {
         plan(args, &cli.repo)?;
+        return Ok(0);
+    }
+    if let Command::Init { no_agents_md } = cli.command {
+        let output = process::run(
+            std::process::Command::new("git")
+                .current_dir(&cli.repo)
+                .args(["rev-parse", "--show-toplevel"]),
+            None,
+            None,
+        )?;
+        if !output.status.success() {
+            bail!("agengo init must run inside a Git repository");
+        }
+        let root = PathBuf::from(String::from_utf8(output.stdout)?.trim_end_matches('\n'));
+        init::report(&init::install(&root, !no_agents_md)?);
         return Ok(0);
     }
     if let Command::Roles { file } = cli.command {

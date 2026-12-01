@@ -92,6 +92,7 @@ final_verify: [["python3", "-m", "pytest", "-q"]]
 Chạy và theo dõi:
 
 ```bash
+agengo init                                # một lần cho mỗi repo: để agent biết khi nào gọi agengo
 agengo plan --file plan.yaml --brief       # kiểm tra kế hoạch, chưa gọi agent
 agengo run plan.yaml --id demo             # build → review → tích hợp → bàn giao
 agengo status demo                         # tiến độ
@@ -113,6 +114,12 @@ Chưa có kế hoạch? Nhờ agent soạn nháp: `agengo plan --goal "Thêm API
 - **Tích hợp agent nội bộ** vào cùng quy trình qua adapter JSON đơn giản (stdin/stdout).
 
 ## Câu hỏi thường gặp
+
+**agengo dùng gói subscription Claude/ChatGPT hay API key?**
+Dùng subscription. Mặc định (`--auth subscription`), agengo xoá `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` và các biến tương tự khỏi môi trường của agent, vì Claude Code và Codex sẽ ưu tiên tính tiền theo key nếu thấy nó. Chỉ cần đăng nhập một lần bằng CLI của agent (`claude` rồi `/login`, hoặc `codex login`). Muốn dùng API key thì thêm `--auth api`.
+
+**Làm sao để Claude Code hay Codex biết mà gọi agengo?**
+Chạy `agengo init` trong repo. Lệnh này cài skill agengo mà cả hai agent đều nạp, mô tả khi nào nên giao việc cho agengo và cách điều khiển một run.
 
 **agengo có tự merge vào `main` hoặc push lên remote không?**
 Không. agengo chỉ tạo và cập nhật nhánh cục bộ `af/<run-id>`, không bao giờ push. Bạn tự quyết định merge.
