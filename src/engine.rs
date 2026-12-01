@@ -993,6 +993,20 @@ impl<'a> Engine<'a> {
                 "integration",
                 Some(task_id),
             )?;
+            // In blocking mode, catch duplicates at the task that adds them,
+            // so its Builder fixes them instead of failing the final gate.
+            let policy = crate::contract::quality(&self.plan)?;
+            if policy["python_duplicates"] == "block" {
+                crate::quality::duplicate_audit(
+                    self,
+                    &previous,
+                    &candidate,
+                    &policy["ignore_paths"],
+                    Some(task_id),
+                    "integration_duplicates",
+                    true,
+                )?;
+            }
             self.repo.snapshot(&path, &candidate)?;
             Ok(candidate)
         })();
@@ -1090,8 +1104,22 @@ impl<'a> Engine<'a> {
             } else {
                 ""
             };
+        let audit = self.store.one("SELECT request,result,state FROM attempts WHERE run_id=? AND role='quality_duplicates' ORDER BY rowid DESC LIMIT 1",
+            &[&self.id])?;
+        let duplicate_note = match audit {
+            Some(row) if row["state"] == "warning" && parse(&row["request"])?["head"] == commit => {
+                let result = parse(&row["result"])?;
+                let groups = array_or_empty(&result["duplicates"]).len();
+                if groups > 0 {
+                    format!(" Cảnh báo: {groups} nhóm hàm Python trùng (xem status --json, vai trò quality_duplicates).")
+                } else {
+                    format!(" Cảnh báo: chưa kiểm tra được trùng lặp Python ({}).", string_or_empty(&result["error"]))
+                }
+            }
+            _ => String::new(),
+        };
         let situation = self.report_retries(format!(
-            "Đã tích hợp {}/{} việc ({}). Nhánh af/{}, commit {commit}. Kiểm tra cuối đạt ({} lệnh).{quality_note}",
+            "Đã tích hợp {}/{} việc ({}). Nhánh af/{}, commit {commit}. Kiểm tra cuối đạt ({} lệnh).{quality_note}{duplicate_note}",
             tasks.len(), tasks.len(), tasks.join(", "), self.id, array_or_empty(&self.plan["final_verify"]).len(),
         ))?;
         Ok(json!({"situation":situation,"response":"Xem kết quả và quyết định merge."}))

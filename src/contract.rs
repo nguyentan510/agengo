@@ -244,14 +244,23 @@ fn optional_list<'a>(object: &'a Value, key: &str, empty: &'a Value) -> &'a Valu
 
 pub fn quality(plan: &Value) -> Result<Value> {
     let mut output =
-        json!({"python_duplicates": true, "ignore_paths": [], "checks": [], "review": false});
+        json!({"python_duplicates": "warn", "ignore_paths": [], "checks": [], "review": false});
     if let Some(policy) = plan.get("quality") {
         let fields = policy
             .as_object()
             .ok_or_else(|| anyhow!("quality must be an object"))?;
         for (key, value) in fields {
             output[key] = match key.as_str() {
-                "python_duplicates" | "review" if value.is_boolean() => value.clone(),
+                // true/false are kept for plans written for 0.2.x, where true blocked.
+                "python_duplicates" => match value {
+                    Value::Bool(true) => json!("block"),
+                    Value::Bool(false) => json!("off"),
+                    Value::String(mode) if matches!(mode.as_str(), "off" | "warn" | "block") => {
+                        value.clone()
+                    }
+                    _ => bail!("quality.python_duplicates must be off, warn or block"),
+                },
+                "review" if value.is_boolean() => value.clone(),
                 "ignore_paths" => {
                     let paths = strings(value, key, false)?;
                     for path in array_or_empty(&paths) {

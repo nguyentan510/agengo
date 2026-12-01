@@ -1,5 +1,6 @@
 use crate::{
     adapter::{invoke, Action},
+    failure::DuplicatesFound,
     context,
     contract::{array_or_empty, criteria, owns, quality, string_or_empty, text},
     engine::{id, verify_reply, Engine},
@@ -17,6 +18,76 @@ use tree_sitter::{Node, Parser};
 
 const QUALITY_TASK: &str = "__quality__";
 
+/// Summarize duplicate groups for people and agents.
+pub fn describe(groups: &[Value]) -> String {
+    let examples = groups
+        .iter()
+        .take(3)
+        .map(|group| {
+            array_or_empty(&group["locations"])
+                .iter()
+                .take(4)
+                .map(|item| {
+                    format!(
+                        "{}:{} ({})",
+                        string_or_empty(&item["path"]),
+                        item["line"],
+                        string_or_empty(&item["name"])
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" = ")
+        })
+        .collect::<Vec<_>>()
+        .join(". ");
+    format!(
+        "Phát hiện {} nhóm hàm Python trùng mới hoặc tăng bản sao. {examples}",
+        groups.len()
+    )
+}
+
+/// Run the duplicate audit between two commits and record it as an attempt.
+///
+/// In blocking mode a finding or an unparsable changed file is recorded as
+/// `failed` and returned as an error. Otherwise it is recorded as `warning`
+/// and the run continues.
+pub fn duplicate_audit(
+    engine: &Engine,
+    base: &str,
+    head: &str,
+    ignore: &Value,
+    task: Option<&str>,
+    role: &str,
+    block: bool,
+) -> Result<()> {
+    let attempt = id();
+    let request = json!({"attempt_id":attempt,"base":base,"head":head,"ignore_paths":ignore,
+        "plan_revision":engine.run["revision"],"mode":if block {"block"} else {"warn"}});
+    engine.attempt(&attempt, task, role, &request)?;
+    let started = Instant::now();
+    let outcome = duplicates(engine.repo, base, head, ignore, engine.timeout());
+    engine.store.record_duration(&attempt, started.elapsed())?;
+    let problem = if block { "failed" } else { "warning" };
+    match outcome {
+        Ok(groups) if groups.is_empty() => engine.result(&attempt, "ok", &json!({"duplicates":[]})),
+        Ok(groups) => {
+            let error = describe(&groups);
+            engine.result(&attempt, problem, &json!({"duplicates":groups,"error":error}))?;
+            if block {
+                return Err(DuplicatesFound(error).into());
+            }
+            Ok(())
+        }
+        Err(error) => {
+            engine.result(&attempt, problem, &json!({"duplicates":[],"error":format!("{error:#}")}))?;
+            if block {
+                return Err(error);
+            }
+            Ok(())
+        }
+    }
+}
+
 pub fn verify(engine: &Engine, path: &Path, commit: &str) -> Result<()> {
     let policy = quality(&engine.plan)?;
     engine.checks(
@@ -26,59 +97,17 @@ pub fn verify(engine: &Engine, path: &Path, commit: &str) -> Result<()> {
         None,
     )?;
     let base = string_or_empty(&engine.run["base"]);
-    if policy["python_duplicates"] == true {
-        let attempt = id();
-        let request = json!({"attempt_id":attempt,"base":base,"head":commit,"ignore_paths":policy["ignore_paths"]});
-        engine.attempt(&attempt, None, "quality_duplicates", &request)?;
-        let started = Instant::now();
-        let outcome = duplicates(
-            engine.repo,
+    let mode = string_or_empty(&policy["python_duplicates"]);
+    if mode != "off" {
+        duplicate_audit(
+            engine,
             base,
             commit,
             &policy["ignore_paths"],
-            engine.timeout(),
-        );
-        engine.store.record_duration(&attempt, started.elapsed())?;
-        let report = match outcome {
-            Ok(groups) if groups.is_empty() => json!({"duplicates":[]}),
-            Ok(groups) => {
-                let examples = groups
-                    .iter()
-                    .take(3)
-                    .map(|group| {
-                        array_or_empty(&group["locations"])
-                            .iter()
-                            .take(4)
-                            .map(|item| {
-                                format!(
-                                    "{}:{} ({})",
-                                    string_or_empty(&item["path"]),
-                                    item["line"],
-                                    string_or_empty(&item["name"])
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                            .join(" = ")
-                    })
-                    .collect::<Vec<_>>()
-                    .join(". ");
-                let error = format!(
-                    "Phát hiện {} nhóm hàm Python trùng mới hoặc tăng bản sao. {examples}",
-                    groups.len()
-                );
-                engine.result(
-                    &attempt,
-                    "failed",
-                    &json!({"duplicates":groups,"error":error}),
-                )?;
-                bail!("{error}");
-            }
-            Err(error) => {
-                engine.result(&attempt, "failed", &json!({"error":error.to_string()}))?;
-                return Err(error);
-            }
-        };
-        engine.result(&attempt, "ok", &report)?;
+            None,
+            "quality_duplicates",
+            mode == "block",
+        )?;
     }
     let task = json!({"id":QUALITY_TASK,"goal":"Review the integrated diff for reuse and quality.",
     "owns":engine.repo.changed(base,commit)?,"verify":[],"acceptance":[
@@ -354,14 +383,29 @@ fn collect(node: Node<'_>, source: &[u8], found: &mut Vec<Function>) {
         }) {
             statements.remove(0);
         }
-        if !statements.is_empty() && !(statements.len() == 1 && trivial(statements[0], source)) {
+        let boilerplate = statements.len() == 1 && trivial(statements[0], source)
+            || statements.iter().all(|statement| field_store(*statement));
+        if !statements.is_empty() && !boilerplate {
             let mut fingerprint = if node.child(0).is_some_and(|first| first.kind() == "async") {
                 "async".to_string()
             } else {
                 "sync".into()
             };
+            // Local names are numbered by first use, so renaming a parameter
+            // or a local variable does not hide a copied function.
+            let mut bound = BTreeSet::new();
+            if let Some(parameters) = node.child_by_field_name("parameters") {
+                bind_parameters(parameters, source, &mut bound);
+            }
+            for statement in &statements {
+                bind_targets_in(*statement, source, &mut bound);
+            }
+            let mut renamer = Renamer {
+                bound,
+                order: BTreeMap::new(),
+            };
             for statement in statements {
-                fingerprint_node(statement, source, &mut fingerprint);
+                fingerprint_node(statement, source, &mut fingerprint, &mut renamer);
             }
             found.push(Function {
                 fingerprint,
@@ -374,6 +418,112 @@ fn collect(node: Node<'_>, source: &[u8], found: &mut Vec<Function>) {
     for child in node.named_children(&mut cursor) {
         collect(child, source, found);
     }
+}
+
+struct Renamer {
+    bound: BTreeSet<Vec<u8>>,
+    order: BTreeMap<Vec<u8>, usize>,
+}
+
+fn span<'s>(node: Node<'_>, source: &'s [u8]) -> &'s [u8] {
+    &source[node.byte_range()]
+}
+
+fn bind_parameters(parameters: Node<'_>, source: &[u8], bound: &mut BTreeSet<Vec<u8>>) {
+    let mut cursor = parameters.walk();
+    for parameter in parameters.named_children(&mut cursor) {
+        let name = match parameter.kind() {
+            "identifier" => Some(parameter),
+            "default_parameter" | "typed_default_parameter" => {
+                parameter.child_by_field_name("name")
+            }
+            "typed_parameter" | "list_splat_pattern" | "dictionary_splat_pattern" => {
+                let mut inner = parameter.walk();
+                let found = parameter
+                    .named_children(&mut inner)
+                    .find(|child| child.kind() == "identifier");
+                found
+            }
+            _ => None,
+        };
+        if let Some(name) = name.filter(|name| name.kind() == "identifier") {
+            bound.insert(span(name, source).to_vec());
+        }
+    }
+}
+
+/// Collect names bound by assignment-like targets, without entering nested
+/// scopes.
+fn bind_targets_in(node: Node<'_>, source: &[u8], bound: &mut BTreeSet<Vec<u8>>) {
+    if matches!(
+        node.kind(),
+        "function_definition" | "class_definition" | "lambda"
+    ) {
+        return;
+    }
+    let target = match node.kind() {
+        "assignment" | "augmented_assignment" | "for_statement" | "for_in_clause" => {
+            node.child_by_field_name("left")
+        }
+        "named_expression" => node.child_by_field_name("name"),
+        "as_pattern" => node.child_by_field_name("alias"),
+        _ => None,
+    };
+    if let Some(target) = target {
+        bind_pattern(target, source, bound);
+    }
+    let mut cursor = node.walk();
+    for child in node.named_children(&mut cursor) {
+        bind_targets_in(child, source, bound);
+    }
+}
+
+fn bind_pattern(node: Node<'_>, source: &[u8], bound: &mut BTreeSet<Vec<u8>>) {
+    match node.kind() {
+        "identifier" => {
+            bound.insert(span(node, source).to_vec());
+        }
+        // `self.x = ...` and `items[0] = ...` bind no new local name.
+        "attribute" | "subscript" => {}
+        _ => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                bind_pattern(child, source, bound);
+            }
+        }
+    }
+}
+
+/// `self.name = name` style statements that only copy values into fields.
+fn field_store(statement: Node<'_>) -> bool {
+    let Some(assignment) = statement
+        .named_child(0)
+        .filter(|_| statement.kind() == "expression_statement")
+        .filter(|child| child.kind() == "assignment")
+    else {
+        return false;
+    };
+    let left = assignment.child_by_field_name("left");
+    let right = assignment.child_by_field_name("right");
+    left.is_some_and(|left| left.kind() == "attribute")
+        && right.is_some_and(|right| {
+            matches!(
+                right.kind(),
+                "identifier"
+                    | "attribute"
+                    | "string"
+                    | "integer"
+                    | "float"
+                    | "true"
+                    | "false"
+                    | "none"
+                    | "list"
+                    | "dictionary"
+                    | "tuple"
+                    | "set"
+            ) && (right.named_child_count() == 0
+                || matches!(right.kind(), "attribute" | "string"))
+        })
 }
 
 fn trivial(node: Node<'_>, source: &[u8]) -> bool {
@@ -404,13 +554,13 @@ fn trivial(node: Node<'_>, source: &[u8]) -> bool {
     }
 }
 
-fn fingerprint_node(node: Node<'_>, source: &[u8], output: &mut String) {
+fn fingerprint_node(node: Node<'_>, source: &[u8], output: &mut String, renamer: &mut Renamer) {
     if node.kind() == "comment" {
         return;
     }
     if node.kind() == "parenthesized_expression" && node.named_child_count() == 1 {
         if let Some(inner) = node.named_child(0) {
-            fingerprint_node(inner, source, output);
+            fingerprint_node(inner, source, output, renamer);
             return;
         }
     }
@@ -418,7 +568,7 @@ fn fingerprint_node(node: Node<'_>, source: &[u8], output: &mut String) {
     output.push_str(node.kind());
     if node.child_count() == 0 && node.is_named() {
         output.push(' ');
-        let token = &source[node.byte_range()];
+        let token = span(node, source);
         if matches!(node.kind(), "string_start" | "string_end") {
             // Quote style changes the token spelling, while prefixes and literal content carry semantics.
             let normalized: Vec<_> = token
@@ -426,13 +576,79 @@ fn fingerprint_node(node: Node<'_>, source: &[u8], output: &mut String) {
                 .map(|byte| if *byte == b'\'' { b'"' } else { *byte })
                 .collect();
             output.push_str(&format!("{normalized:?}"));
+        } else if node.kind() == "identifier" && is_local_use(node) && renamer.bound.contains(token) {
+            let next = renamer.order.len();
+            let index = *renamer.order.entry(token.to_vec()).or_insert(next);
+            output.push_str(&format!("${index}"));
         } else {
             output.push_str(&format!("{token:?}"));
         }
     }
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        fingerprint_node(child, source, output);
+        fingerprint_node(child, source, output, renamer);
     }
     output.push(')');
+}
+
+/// Field names after a dot and keyword-argument names are part of the API,
+/// not local variables, even when spelled like one.
+fn is_local_use(node: Node<'_>) -> bool {
+    let Some(parent) = node.parent() else {
+        return true;
+    };
+    let field = |name| parent.child_by_field_name(name) == Some(node);
+    !((parent.kind() == "attribute" && field("attribute"))
+        || (parent.kind() == "keyword_argument" && field("name")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn functions(source: &str) -> Vec<Function> {
+        let mut parser = Parser::new();
+        parser
+            .set_language(&tree_sitter_python::LANGUAGE.into())
+            .unwrap();
+        let tree = parser.parse(source, None).unwrap();
+        let mut found = Vec::new();
+        collect(tree.root_node(), source.as_bytes(), &mut found);
+        found
+    }
+
+    fn same(left: &str, right: &str) -> bool {
+        let (left, right) = (functions(left), functions(right));
+        assert_eq!((left.len(), right.len()), (1, 1), "each sample has one checked function");
+        left[0].fingerprint == right[0].fingerprint
+    }
+
+    #[test]
+    fn renamed_locals_and_parameters_still_match() {
+        assert!(same(
+            "def a(value):\n    cleaned = value.strip()\n    return cleaned.lower()\n",
+            "def b(text):\n    out = text.strip()\n    return out.lower()\n",
+        ));
+    }
+
+    #[test]
+    fn different_calls_attributes_and_keywords_differ() {
+        assert!(!same("def a(x):\n    return load(x)\n", "def b(x):\n    return save(x)\n"));
+        assert!(!same("def a(self):\n    return self.w * 2\n", "def b(self):\n    return self.h * 2\n"));
+        assert!(!same("def a(x):\n    return f(x, mode=x)\n", "def b(x):\n    return f(x, kind=x)\n"));
+    }
+
+    #[test]
+    fn field_store_boilerplate_is_ignored() {
+        let source = "class A:\n    def __init__(self, name, size=1):\n        self.name = name\n        self.size = size\n        self.items = []\n";
+        assert!(functions(source).is_empty());
+    }
+
+    #[test]
+    fn nested_scopes_keep_their_own_names() {
+        assert!(!same(
+            "def a(x):\n    def inner(y):\n        return y + 1\n    return inner(x)\n",
+            "def b(x):\n    def inner(y):\n        return y + 2\n    return inner(x)\n",
+        ));
+    }
 }

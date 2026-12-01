@@ -159,9 +159,7 @@
     "quality": {
       "type": "object",
       "properties": {
-        "python_duplicates": {
-          "type": "boolean"
-        },
+        "python_duplicates": {"enum": ["off", "warn", "block"]},
         "ignore_paths": {
           "type": "array",
           "items": {
