@@ -85,10 +85,10 @@ pub fn from_claude(envelope: &Value) -> Option<Value> {
 pub fn describe(usage: &Value) -> Option<String> {
     let mut parts = Vec::new();
     for (field, label) in [
-        ("input_tokens", "vào"),
-        ("output_tokens", "ra"),
-        ("cache_read_tokens", "cache đọc"),
-        ("cache_write_tokens", "cache ghi"),
+        ("input_tokens", "in"),
+        ("output_tokens", "out"),
+        ("cache_read_tokens", "cache read"),
+        ("cache_write_tokens", "cache write"),
     ] {
         if let Some(value) = usage[field].as_u64() {
             parts.push(format!("{label} {value}"));
@@ -97,7 +97,7 @@ pub fn describe(usage: &Value) -> Option<String> {
     let mut text = if parts.is_empty() {
         String::new()
     } else {
-        format!("token {}", parts.join(", "))
+        format!("tokens {}", parts.join(", "))
     };
     if let Some(cost) = usage["cost_usd"].as_f64() {
         if !text.is_empty() {
@@ -147,7 +147,7 @@ mod tests {
     fn description_lists_only_reported_values() {
         assert_eq!(
             describe(&json!({"input_tokens":10,"output_tokens":5,"cost_usd":0.5})).as_deref(),
-            Some("token vào 10, ra 5 · $0.5000")
+            Some("tokens in 10, out 5 · $0.5000")
         );
         assert_eq!(describe(&json!({"model":"m"})), None);
     }

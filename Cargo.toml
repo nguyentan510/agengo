@@ -13,7 +13,7 @@ include = [
     "/tests/system.rs",
     "/tests/support/**",
     "/README.md",
-    "/README.en.md",
+    "/README.vi.md",
     "/docs/**",
     "/CHANGELOG.md",
 ]

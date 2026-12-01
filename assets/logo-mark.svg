@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="agengo"><title>agengo</title><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+<stop offset="0" stop-color="#4F46E5"/><stop offset="1" stop-color="#0EA5E9"/></linearGradient></defs>
+<g transform="translate(0 0) scale(1.0)"><rect width="128" height="128" rx="30" fill="url(#g)"/>
+<g fill="none" stroke="#fff" stroke-width="7.5" stroke-linecap="round">
+<path d="M30 34 C56 34 56 64 74 64"/><path d="M30 64 H74"/><path d="M30 94 C56 94 56 64 74 64"/></g>
+<g fill="#fff"><circle cx="30" cy="34" r="8.5"/><circle cx="30" cy="64" r="8.5"/><circle cx="30" cy="94" r="8.5"/>
+<circle cx="90" cy="64" r="21"/></g>
+<path d="M80.5 64.5 L87.5 71.5 L100 57.5" fill="none" stroke="#10B981" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/></g></svg>

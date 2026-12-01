@@ -137,8 +137,8 @@ fn call(
         if message.to_lowercase().contains("not logged in") {
             return Err(Action {
                 message: message.into(),
-                recommendation: "Đăng nhập Claude Code trên máy chạy.".into(),
-                reason: "Lượt agent cần tài khoản đã xác thực.".into(),
+                recommendation: "Log in to Claude Code on this machine.".into(),
+                reason: "Agent attempts need an authenticated account.".into(),
             }
             .into());
         }

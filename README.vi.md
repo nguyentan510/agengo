@@ -1,0 +1,151 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <img src="assets/logo.svg" alt="agengo" height="96">
+</picture>
+
+**Điều phối agent lập trình AI (Claude Code) ngay trên máy bạn: viết code, kiểm tra, review và tích hợp trong Git worktree riêng biệt, chỉ bàn giao khi mọi kiểm tra đạt.**
+
+[![Rust 1.90+](https://img.shields.io/badge/rust-1.90%2B-orange?logo=rust)](https://www.rust-lang.org)
+[![CI](https://github.com/nguyentan510/agengo/actions/workflows/ci.yml/badge.svg)](https://github.com/nguyentan510/agengo/actions/workflows/ci.yml)
+[![Nền tảng: Linux · macOS](https://img.shields.io/badge/n%E1%BB%81n%20t%E1%BA%A3ng-Linux%20%C2%B7%20macOS-blue)](docs/vi/huong-dan.md#yêu-cầu)
+[![Claude Code](https://img.shields.io/badge/agent-Claude%20Code-d97757)](https://claude.com/claude-code)
+[![Phiên bản 0.3.0](https://img.shields.io/badge/phi%C3%AAn%20b%E1%BA%A3n-0.3.0-green)](CHANGELOG.md)
+
+[Tính năng](#tính-năng) · [Cách hoạt động](#cách-hoạt-động) · [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Tài liệu](docs/README.md) · [Câu hỏi thường gặp](#câu-hỏi-thường-gặp) · [English](README.md)
+
+</div>
+
+> Bản tiếng Việt. Bản chính bằng tiếng Anh: [README.md](README.md). Output của CLI dùng tiếng Anh; nghĩa các nhãn và thuật ngữ có trong [bảng thuật ngữ](docs/glossary.md).
+
+---
+
+**agengo** là công cụ dòng lệnh (CLI) mã nguồn mở viết bằng Rust, giúp bạn giao việc cho **agent lập trình AI** một cách có kiểm soát. Bạn viết kế hoạch gồm các đầu việc nhỏ. Với mỗi việc, agengo giao cho một **Builder** viết code, chạy lệnh kiểm tra của bạn, nhờ một **Reviewer** độc lập soát lại theo tiêu chí nghiệm thu, rồi gộp vào một nhánh Git riêng. Kết quả là nhánh `af/<run-id>` đã qua kiểm tra, sẵn sàng để bạn xem và merge. Nhánh `main` của bạn không bị động tới.
+
+> Phù hợp khi bạn muốn dùng Claude Code hoặc một agent AI khác cho **nhiều việc cùng lúc**, nhưng vẫn cần **phạm vi rõ ràng, kiểm thử bắt buộc, review độc lập và con người quyết định ở các điểm quan trọng**.
+
+## Vì sao cần agengo?
+
+Chạy một agent AI trực tiếp trên repo thì nhanh, nhưng khó kiểm soát: agent có thể sửa lan sang file không liên quan, tự báo "xong" khi test còn đỏ, hoặc làm hỏng nhánh đang dùng. agengo thêm một lớp điều phối có kiểm chứng:
+
+| Chạy agent trực tiếp | Chạy qua agengo |
+|---|---|
+| Agent sửa bất kỳ file nào | Mỗi việc chỉ được sửa các đường dẫn khai báo trong `owns`. Sửa ra ngoài là bị chặn |
+| "Xong" theo lời agent | "Xong" khi lệnh `verify` của bạn đạt trên một worktree sạch |
+| Agent tự review code của mình | Reviewer riêng phải xác nhận đúng commit SHA được giao |
+| Làm thẳng trên nhánh hiện tại | Mỗi lượt có worktree riêng; kết quả gộp vào nhánh `af/<run-id>` |
+| Gián đoạn là mất dấu | Trạng thái lưu trong SQLite; `resume` chạy tiếp đúng chỗ dừng, kể cả sau Ctrl‑C |
+| Hỏi đáp rải rác trong chat | Hộp quyết định (`agengo inbox`) với mã `Y-xx`, kèm sẵn câu lệnh để trả lời |
+
+## Tính năng
+
+- 🤖 **Quy trình nhiều agent:** Builder → kiểm tra → Reviewer → tích hợp → kiểm tra cuối. Hỗ trợ **Claude Code** sẵn, hoặc bất kỳ agent nào qua [giao thức adapter JSON](docs/vi/huong-dan.md#giao-thức-adapter).
+- 🌳 **Cô lập bằng Git worktree:** mỗi lượt build, review, tích hợp có một worktree riêng. Worktree được dọn tự động khi xong.
+- ⚡ **Chạy song song an toàn:** `--jobs N` chạy nhiều việc cùng lúc; các việc có phạm vi file chồng nhau tự được xếp lần lượt. Thứ tự phụ thuộc (`depends`) được tôn trọng.
+- ✅ **Kiểm chứng bắt buộc:** lệnh `verify` của từng việc, `integration_verify` sau mỗi lần gộp, `final_verify` trước khi bàn giao.
+- 🔍 **Review có hồ sơ:** các finding (`F-01`, …) gắn với tiêu chí nghiệm thu và được theo dõi qua các vòng sửa. Có thể bật thêm review toàn nhánh.
+- 🧑‍⚖️ **Con người giữ quyết định:** duyệt kế hoạch trước khi chạy, chọn hướng A/B, sửa kế hoạch có phiên bản (`amend`), tạm dừng hoặc tiếp tục từng việc.
+- 🧬 **Cổng chất lượng:** phát hiện hàm Python trùng lặp bằng tree-sitter (`off`/`warn`/`block`), cộng với các lệnh lint hoặc test bạn khai báo thêm.
+- 💾 **Bền vững khi có sự cố:** trạng thái giao dịch trong SQLite, khoá chống hai tiến trình cùng chạy một run, timeout và giới hạn output cho agent.
+- 📊 **Minh bạch chi phí:** `status --json` ghi lại từng lượt (request, kết quả, thời gian, token, chi phí); `agengo metrics` cộng dồn token và chi phí theo vai trò và theo đầu việc, với Claude Code hoặc bất kỳ adapter nào báo [`usage`](docs/vi/huong-dan.md#số-liệu-token-và-chi-phí-tuỳ-chọn).
+
+## Cách hoạt động
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/workflow.vi-dark.svg">
+  <img src="assets/workflow.vi.svg" alt="Quy trình agengo: plan, build, verify, review, integrate, deliver, kèm hộp quyết định cho con người">
+</picture>
+
+Mỗi đầu việc đi qua các trạng thái `pending → building → ready_review → reviewing → passed → integrated`. Khi vướng (hết lượt review, agent gặp sự cố, thiếu điều kiện), việc chuyển sang `blocked` và agengo hỏi bạn qua một yêu cầu có mã `Y-xx`. Các việc độc lập vẫn tiếp tục chạy.
+
+## Bắt đầu nhanh
+
+**Yêu cầu:** Linux hoặc macOS, Rust 1.90+, Git 2.31+, và [Claude Code](https://claude.com/claude-code) đã đăng nhập (hoặc agent riêng qua `--agent`).
+
+```bash
+cargo install --path . --locked
+```
+
+Viết kế hoạch `plan.yaml`:
+
+```yaml
+schema_version: 1
+goal: Thêm hàm chào
+tasks:
+  - id: greet
+    goal: Add greet(name) to src/greet.py returning "Hello, <name>!".
+    owns: [src/greet.py, tests/test_greet.py]
+    acceptance: ["greet('An') returns 'Hello, An!'"]
+    verify: [["python3", "-m", "pytest", "-q", "tests/test_greet.py"]]
+final_verify: [["python3", "-m", "pytest", "-q"]]
+```
+
+Chạy và theo dõi:
+
+```bash
+agengo plan --file plan.yaml --brief       # kiểm tra kế hoạch, chưa gọi agent
+agengo run plan.yaml --id demo             # build → review → tích hợp → bàn giao
+agengo status demo                         # tiến độ
+agengo inbox demo                          # các yêu cầu đang chờ bạn, kèm lệnh trả lời
+git log --oneline main..af/demo            # xem kết quả trước khi merge
+```
+
+<img src="assets/demo-terminal.png" alt="Output thật của agengo sau một lần chạy với Claude Code" width="100%">
+
+Chưa có kế hoạch? Nhờ agent soạn nháp: `agengo plan --goal "Thêm API đăng nhập" --format yaml > plan.yaml`.
+
+👉 Xem đầy đủ trong **[Hướng dẫn sử dụng](docs/vi/huong-dan.md)**: định dạng kế hoạch, mọi lệnh, quy trình, giao thức adapter và bảo mật.
+
+## Trường hợp sử dụng
+
+- **Chia một tính năng lớn thành nhiều việc nhỏ** có phụ thuộc, để agent làm song song mà không giẫm chân nhau.
+- **Tự động hoá việc lặp lại** trên nhiều module (thêm test, nâng phiên bản API, sửa cảnh báo lint), mỗi module một việc có `verify` riêng.
+- **Thử nghiệm agent AI trong đội** với rào chắn rõ ràng: phạm vi file, test bắt buộc, review độc lập, người duyệt kế hoạch.
+- **Tích hợp agent nội bộ** vào cùng quy trình qua adapter JSON đơn giản (stdin/stdout).
+
+## Câu hỏi thường gặp
+
+**agengo có tự merge vào `main` hoặc push lên remote không?**
+Không. agengo chỉ tạo và cập nhật nhánh cục bộ `af/<run-id>`, không bao giờ push. Bạn tự quyết định merge.
+
+**Có dùng được agent khác ngoài Claude Code không?**
+Có. Truyền `--agent <executable>`: agengo gửi yêu cầu JSON qua stdin và nhận kết quả JSON từ stdout. Xem [giao thức adapter](docs/vi/huong-dan.md#giao-thức-adapter).
+
+**Agent bị treo hoặc lỗi giữa chừng thì sao?**
+Mỗi lượt có timeout (`--timeout`, mặc định 900 giây). Khi agent lỗi, quá thời gian hoặc trả lời sai định dạng, việc đó chuyển sang `blocked` kèm yêu cầu `Y-xx`. Bạn trả lời bằng `agengo respond`, rồi `agengo resume`.
+
+**Dữ liệu được lưu ở đâu?**
+Trạng thái nằm trong `.git/agent-flow/state.sqlite3` của repo. Worktree tạm nằm trong `~/.cache/agengo/worktrees` (đổi được qua `AGENGO_WORKTREES`) và được dọn sau khi bàn giao, hoặc bằng `agengo clean <run>`.
+
+**Có an toàn để chạy trên mã không tin cậy không?**
+agengo kiểm tra phạm vi file, commit SHA, index và nhánh sau mỗi lượt, nhưng **không phải sandbox**. Agent có quyền Bash. Với mã hoặc agent không tin cậy, hãy chạy trong container hoặc VM. Xem [giới hạn bảo mật](docs/vi/huong-dan.md#giới-hạn-bảo-mật).
+
+**Có chạy trên Windows không?**
+Chưa. agengo dùng process group và API POSIX nên hiện hỗ trợ Linux và macOS. Trên Windows có thể dùng qua WSL.
+
+**Chi phí bao nhiêu?**
+Bản thân agengo miễn phí. Chi phí phát sinh từ agent bạn dùng, ví dụ lượt gọi Claude Code. Mỗi việc tốn ít nhất một lượt build và một lượt review; với việc nhỏ, lượt review có thể tốn gần bằng lượt build. `agengo metrics` cho biết số token và chi phí thực tế theo từng vai trò và từng đầu việc. Việc ghi số liệu này thêm khoảng 1 ms mỗi lượt và không phát sinh lệnh gọi API nào.
+
+## Tài liệu
+
+| Tài liệu | Nội dung |
+|---|---|
+| [Hướng dẫn sử dụng](docs/vi/huong-dan.md) | Tham chiếu đầy đủ: kế hoạch, lệnh, quy trình, adapter, bảo mật |
+| [Bảng thuật ngữ](docs/glossary.md) | Thuật ngữ chuẩn (tiếng Anh) và nhãn output CLI, kèm nghĩa tiếng Việt |
+| [Mục lục tài liệu](docs/README.md) | Tổng quan các tài liệu và schema |
+| [CHANGELOG](CHANGELOG.md) | Lịch sử phiên bản và hướng dẫn nâng cấp |
+| [specs/](specs/) | JSON Schema cho kế hoạch, yêu cầu, kết quả; prompt của các vai trò |
+
+## Phát triển
+
+```bash
+cargo test --locked                                       # unit test + system test với agent giả lập
+AGENGO_CLAUDE_E2E=1 cargo test --locked --test system     # thêm một lần chạy thật với Claude Code (tốn phí API)
+```
+
+Mọi đóng góp cần qua `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` và `cargo test --locked` (CI chạy tự động trên Linux và macOS).
+
+---
+
+<sub>Từ khoá: điều phối agent AI · AI coding agent orchestrator · Claude Code · multi-agent · tự động hoá lập trình · code review tự động · git worktree · human-in-the-loop · Rust CLI</sub>

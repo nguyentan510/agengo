@@ -257,7 +257,7 @@ fn duplicate_gate_warns_by_default() -> Result<()> {
         Some(2)
     );
     assert!(
-        output.contains("Cảnh báo: 1 nhóm hàm Python trùng"),
+        output.contains("Warning: 1 group(s) of duplicated Python functions"),
         "{output}"
     );
     Ok(())
@@ -277,7 +277,7 @@ fn duplicate_gate_blocks_at_integration() -> Result<()> {
     assert!(status["tasks"][1]["message"]
         .as_str()
         .unwrap_or_default()
-        .contains("nhóm hàm Python trùng"));
+        .contains("duplicated Python functions"));
     let audits = duplicate_audits(&status);
     assert!(audits
         .iter()
@@ -302,7 +302,7 @@ fn commit_mode_delivers_and_cleans_up() -> Result<()> {
     ]);
     document["final_verify"] = json!([["test", "-s", "out/a.txt"], ["test", "-s", "out/b.txt"]]);
     let output = repo.launch(&document, 0, "commit", &["--jobs", "2"])?;
-    assert!(output.contains("Dọn dẹp"), "{output}");
+    assert!(output.contains("Cleanup"), "{output}");
 
     let status = repo.status()?;
     assert_eq!(status["run"]["state"], "done");
@@ -377,7 +377,7 @@ fn review_findings_round_trip() -> Result<()> {
     assert_eq!(review["timed_count"], 2);
     assert!(repo
         .cli(0, &["metrics", "demo"])?
-        .contains("[SỐ LIỆU] demo"));
+        .contains("[METRICS] demo"));
     Ok(())
 }
 
@@ -438,7 +438,7 @@ fn incident_is_answerable_by_code() -> Result<()> {
     assert!(request["respond_command"].is_string());
     let code = request["code"].as_str().context("missing code")?;
     let text = repo.cli(0, &["inbox", "demo"])?;
-    assert!(text.contains(code) && text.contains("Lệnh:"), "{text}");
+    assert!(text.contains(code) && text.contains("Command:"), "{text}");
 
     repo.cli(
         0,
@@ -467,7 +467,7 @@ fn clean_keeps_unfinished_refs() -> Result<()> {
     );
     assert_eq!(repo.refs("refs/heads/af-work/")?, 1);
     let output = repo.cli(0, &["clean", "demo"])?;
-    assert!(output.contains("Đã xoá 1 worktree"), "{output}");
+    assert!(output.contains("Removed 1 worktree(s)"), "{output}");
     assert_eq!(repo.extra_worktrees()?, 0);
     assert_eq!(
         repo.refs("refs/heads/af-work/")?,
@@ -527,7 +527,7 @@ fn usage_is_recorded_per_attempt() -> Result<()> {
     assert_eq!(metrics["tasks"][0]["input_tokens"], 100);
     let text = repo.cli(0, &["metrics", "demo"])?;
     assert!(
-        text.contains("- Tổng · token vào 200, ra 40, cache đọc 10 · $0.5000"),
+        text.contains("- Total · tokens in 200, out 40, cache read 10 · $0.5000"),
         "{text}"
     );
     Ok(())

@@ -2,29 +2,32 @@
 
 ## 0.3.0
 
-### Sửa lỗi
-- **Claude Code không ghi được file.** Worktree trước đây nằm dưới `.git/agent-flow/worktrees`, và Claude Code từ chối ghi vào mọi đường dẫn chứa `.git/`. Worktree nay nằm ở `~/.cache/agengo/worktrees/…`; có thể đổi bằng `AGENGO_WORKTREES` hoặc `XDG_CACHE_HOME`.
-- **Builder Claude bị từ chối quyền ở chế độ `-p`.** Builder nay chạy với `--permission-mode acceptEdits --allowedTools Bash`; Reviewer chạy với `--allowedTools Bash`.
-- **Worktree và nhánh tạm không bao giờ được xoá.** Worktree của từng bước được xoá khi bước đó xong. Khi bàn giao, agengo xoá mọi worktree và ref tạm (`af-work/*`, `refs/agent-flow/builds/*`) của run.
-- **Chế độ `commit` gửi bản build chưa kiểm tra cho Reviewer.** `setup` và `verify` của việc nay chạy trên commit của Builder trước khi review, giống chế độ `worktree`.
+### Fixed
+- **Claude Code could not write files.** Worktrees used to live under `.git/agent-flow/worktrees`, and Claude Code refuses to write to any path containing `.git/`. Worktrees now live in `~/.cache/agengo/worktrees/…`; override with `AGENGO_WORKTREES` or `XDG_CACHE_HOME`.
+- **The Claude Builder was denied permissions in `-p` mode.** The Builder now runs with `--permission-mode acceptEdits --allowedTools Bash`, and the Reviewer with `--allowedTools Bash`.
+- **Worktrees and temporary branches were never removed.** Each step's worktree is removed when the step finishes. On delivery, agengo removes all of the run's worktrees and temporary refs (`af-work/*`, `refs/agent-flow/builds/*`).
+- **`commit` handoff sent unverified builds to the Reviewer.** The task's `setup` and `verify` now run on the Builder's commit before review, as in `worktree` handoff.
 
-### Thay đổi
-- `quality.python_duplicates` nhận `off` | `warn` | `block`, **mặc định `warn`**: báo cảnh báo trong thông báo bàn giao thay vì chặn. `true`/`false` cũ tương đương `block`/`off`. Ở chế độ `block`, cổng chạy ở mỗi lần tích hợp, nên Builder của việc gây trùng lặp phải sửa.
-- Dấu vân tay hàm chuẩn hoá tên tham số và biến cục bộ, nên phát hiện được bản sao đã đổi tên biến. Các hàm chỉ gán thuộc tính (`self.x = x`) được bỏ qua.
-- Sự cố của agent (crash, quá thời gian, trả lời sai hợp đồng), lỗi phụ thuộc và kiểm tra cuối thất bại nay sinh yêu cầu `decision` có mã `Y-xx` thay vì thông báo `incident` không trả lời được.
-- `status`, `inbox` và thông báo in sẵn câu lệnh `agengo respond …`. `inbox --json` và `status --json` có trường `command` / `respond_command`.
-- Khi nhánh `af/<run>` bị sửa từ bên ngoài, thông báo lỗi kèm lệnh `git update-ref` để khôi phục.
+### Changed
+- **English is now the project's single source language.** All CLI output (labels, notices, recommendations, errors) is in English, with labels such as `[PROGRESS]`, `[DECISION]`, `[DELIVERED]`, `[INBOX]` and `[METRICS]`. The terms are defined in [docs/glossary.md](docs/glossary.md). The main README and user guide are in English, and the Vietnamese versions moved to [README.vi.md](README.vi.md) and [docs/vi/](docs/vi/huong-dan.md). Notices recorded by older versions keep their original text.
+- `quality.python_duplicates` accepts `off` | `warn` | `block`, and **defaults to `warn`**: duplicates produce a warning in the delivery notice instead of blocking. The old `true`/`false` mean `block`/`off`. In `block` mode the gate runs at every integration, so the Builder of the task that adds a duplicate has to fix it.
+- Function fingerprints normalize parameter and local variable names, so copies with renamed variables are found. Functions that only store attributes (`self.x = x`) are ignored.
+- Agent incidents (crash, timeout, reply that breaks the contract), dependency errors and failed final checks now raise a `decision` request with a `Y-xx` code, instead of an `incident` notice nobody could answer.
+- `status`, `inbox` and notices print the exact `agengo respond …` command. `inbox --json` and `status --json` include `command` / `respond_command`.
+- When `af/<run>` is changed outside agengo, the error message includes the `git update-ref` command that restores it.
 
-### Thêm mới
-- **Ghi token và chi phí cho từng lượt agent.** Với Claude Code, agengo tự đọc `usage`, `total_cost_usd` và `modelUsage`. Adapter riêng có thể báo object `usage` trung lập theo [specs/usage.schema.json](specs/usage.schema.json). `status --json` hiển thị số liệu của từng lượt; `metrics` cộng dồn theo vai trò, theo đầu việc và cho cả run. Bảng mới `attempt_usage` được thêm vào cơ sở dữ liệu cũ, không cần migrate. Chi phí ghi khoảng 1 ms mỗi lượt.
-- Lệnh `agengo clean <run>`.
-- System test cho chế độ commit, vòng finding của review, lựa chọn B (sửa kế hoạch), yêu cầu từ sự cố, `clean`, `metrics`, hai chế độ của cổng trùng lặp, và một test chạy Claude Code thật khi bật `AGENGO_CLAUDE_E2E=1`.
-- Kiểu dữ liệu `Settings` cho cấu hình run, và kiểu lỗi `DependencyMissing`, `VerifyFailed`, `DuplicatesFound` thay cho việc so khớp chuỗi lỗi.
-- README mô tả định dạng kế hoạch, giao thức adapter, vị trí lưu trữ và giới hạn bảo mật. Thêm CI GitHub Actions.
+### Added
+- **Per-attempt token usage and cost.** For Claude Code, agengo reads `usage`, `total_cost_usd` and `modelUsage`. Custom adapters can report a provider-neutral `usage` object, following [specs/usage.schema.json](specs/usage.schema.json). `status --json` shows each attempt's usage; `metrics` totals it per role, per task and per run. The new `attempt_usage` table is added to existing databases without a migration. Recording costs about 1 ms per attempt.
+- `agengo clean <run>`.
+- Brand assets in [assets/](assets/): logo (light and dark), favicon, workflow diagrams, social preview image and a demo screenshot from a real run.
+- System tests for commit handoff, review findings across rounds, choice B (plan amendment), incident requests, `clean`, `metrics`, token usage, both duplicate gate modes, and one real Claude Code run when `AGENGO_CLAUDE_E2E=1` is set.
+- Typed `Settings` for run configuration, and typed errors `DependencyMissing`, `VerifyFailed` and `DuplicatesFound` instead of matching error text.
+- Full documentation: user guide, glossary, adapter protocol, storage and security limits. GitHub Actions CI on Linux and macOS.
 
-### Nâng cấp từ 0.2.x
-- Run cũ vẫn `resume` được. Worktree của run cũ dưới `.git/agent-flow/worktrees` sẽ được dọn khi run đó bàn giao, hoặc khi chạy `agengo clean <run>`.
-- Kế hoạch dựa vào việc cổng trùng lặp chặn theo mặc định cần ghi rõ `quality.python_duplicates: block`.
+### Upgrading from 0.2.x
+- Existing runs can still be resumed. Worktrees of old runs under `.git/agent-flow/worktrees` are removed when the run is delivered, or by `agengo clean <run>`.
+- Plans that relied on the duplicate gate blocking by default must now set `quality.python_duplicates: block`.
+- Scripts that parsed the Vietnamese CLI output must switch to the English labels, or better, to `status --json` and `inbox --json`.
 
 ## 0.2.0
-- Bản đầu tiên được đánh giá.
+- First reviewed version.

@@ -1,6 +1,8 @@
 # Hướng dẫn sử dụng agengo
 
-Tài liệu tham chiếu đầy đủ cho agengo 0.3: cài đặt, định dạng kế hoạch, các lệnh CLI, quy trình xử lý, cách trả lời yêu cầu, cổng chất lượng, nơi lưu dữ liệu, giao thức adapter và giới hạn bảo mật. Phần giới thiệu nằm ở [README](../README.md).
+Bản dịch tiếng Việt của [docs/guide.md](../guide.md). Bản tiếng Anh là bản chuẩn; khi hai bản khác nhau, theo bản tiếng Anh. Phần giới thiệu nằm ở [README.vi.md](../../README.vi.md).
+
+> **Lưu ý:** mọi output của CLI (nhãn, thông báo, lỗi) đều bằng tiếng Anh. Xem nghĩa các thuật ngữ trong [bảng thuật ngữ](../glossary.md), có cột tiếng Việt.
 
 **Mục lục:** [Yêu cầu](#yêu-cầu) · [Bắt đầu nhanh](#bắt-đầu-nhanh) · [Định dạng kế hoạch](#định-dạng-kế-hoạch) · [Lệnh](#lệnh) · [Quy trình và trạng thái](#quy-trình-và-trạng-thái) · [Trả lời yêu cầu](#trả-lời-yêu-cầu) · [Cổng chất lượng](#cổng-chất-lượng) · [Lưu trữ và dọn dẹp](#lưu-trữ-và-dọn-dẹp) · [Giao thức adapter](#giao-thức-adapter) · [Bảo mật](#giới-hạn-bảo-mật) · [Kiểm thử](#kiểm-thử)
 
@@ -45,13 +47,13 @@ final_verify: [["python3", "-m", "pytest", "-q"]]
 2. Kiểm tra kế hoạch mà không chạy agent: `agengo plan --file plan.yaml --brief`.
 3. Chạy: `agengo run plan.yaml --id demo --jobs 2`. Thêm `--await-approval` nếu muốn duyệt kế hoạch trước khi agent bắt đầu.
 4. Theo dõi bằng `agengo status demo` và `agengo inbox demo`. Mỗi yêu cầu cần bạn trả lời đều kèm sẵn câu lệnh `agengo respond ...`.
-5. Khi run báo `[BÀN GIAO]`, xem kết quả bằng `git log af/demo`, rồi tự merge.
+5. Khi run báo `[DELIVERED]`, xem kết quả bằng `git log af/demo`, rồi tự merge.
 
 Mã thoát: `0` là đã bàn giao, `2` là đang chờ người trả lời (dùng `resume` sau khi trả lời), `1` là lỗi, `130` là bị ngắt bằng Ctrl‑C (dùng `resume` để chạy tiếp).
 
 ## Định dạng kế hoạch
 
-Kế hoạch là YAML hoặc JSON, xác thực theo [specs/plan.schema.json](../specs/plan.schema.json). agengo từ chối trường lạ, phụ thuộc vòng và đường dẫn ra ngoài repo.
+Kế hoạch là YAML hoặc JSON, xác thực theo [specs/plan.schema.json](../../specs/plan.schema.json). agengo từ chối trường lạ, phụ thuộc vòng và đường dẫn ra ngoài repo.
 
 | Trường | Bắt buộc | Ý nghĩa |
 |---|---|---|
@@ -109,7 +111,7 @@ Mọi trạng thái nằm trong SQLite. Bị ngắt ở bất kỳ bước nào,
 
 ## Trả lời yêu cầu
 
-Mỗi yêu cầu có mã `Y-xx`. `status`, `inbox` và thông báo đều in kèm dòng `Lệnh — ...` để sao chép.
+Mỗi yêu cầu có mã `Y-xx`. `status`, `inbox` và thông báo đều in kèm dòng `Command — ...` để sao chép.
 
 | Loại | Khi nào | Cách trả lời |
 |---|---|---|
@@ -148,7 +150,7 @@ Worktree nằm **ngoài `.git`**, vì Claude Code từ chối ghi file dưới t
 
 ## Giao thức adapter
 
-Với `--agent <exe>`, mỗi lượt agengo chạy `<exe>` một lần. Thư mục làm việc là worktree được giao. Yêu cầu là một JSON gửi qua **stdin**, theo [specs/request.schema.json](../specs/request.schema.json). Adapter in đúng một JSON ra **stdout**, theo [specs/outcome.schema.json](../specs/outcome.schema.json) (vai trò `plan` theo [specs/planner-output.schema.json](../specs/planner-output.schema.json)). Biến môi trường được kế thừa từ agengo.
+Với `--agent <exe>`, mỗi lượt agengo chạy `<exe>` một lần. Thư mục làm việc là worktree được giao. Yêu cầu là một JSON gửi qua **stdin**, theo [specs/request.schema.json](../../specs/request.schema.json). Adapter in đúng một JSON ra **stdout**, theo [specs/outcome.schema.json](../../specs/outcome.schema.json) (vai trò `plan` theo [specs/planner-output.schema.json](../../specs/planner-output.schema.json)). Biến môi trường được kế thừa từ agengo.
 
 Các trường chính của yêu cầu: `role` (`plan`/`build`/`review`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify…), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (khi có), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`) và `relationships`.
 
@@ -164,11 +166,11 @@ Kết quả:
 - Mọi vai trò đều có thể trả về `blocked` cùng `blocker` (`action`/`decision`/`information`). agengo sẽ chuyển nó thành yêu cầu `Y-xx`.
 - Thoát với mã khác 0, in ra dữ liệu không phải JSON, hoặc quá `--timeout` đều được coi là sự cố. Việc đó bị chặn và sinh yêu cầu `decision`.
 
-Ví dụ adapter đầy đủ: [`tests/support/mod.rs`](../tests/support/mod.rs) (hàm `adapter`).
+Ví dụ adapter đầy đủ: [`tests/support/mod.rs`](../../tests/support/mod.rs) (hàm `adapter`).
 
 ### Số liệu token và chi phí (tuỳ chọn)
 
-Adapter có thể thêm một object `usage` ở cấp ngoài cùng của kết quả, bên cạnh `status`, theo [specs/usage.schema.json](../specs/usage.schema.json). agengo lưu số liệu này cho từng lượt, hiển thị trong `status --json` và cộng dồn trong `agengo metrics` theo vai trò, theo đầu việc và cho cả run.
+Adapter có thể thêm một object `usage` ở cấp ngoài cùng của kết quả, bên cạnh `status`, theo [specs/usage.schema.json](../../specs/usage.schema.json). agengo lưu số liệu này cho từng lượt, hiển thị trong `status --json` và cộng dồn trong `agengo metrics` theo vai trò, theo đầu việc và cho cả run.
 
 ```json
 {"status": "done", "head": "<sha>", "summary": "…", "blocker": null,
@@ -197,7 +199,7 @@ Nếu agent của bạn gọi model nhiều lần trong một lượt, hãy cộ
 
 ### Claude Code
 
-Khi không có `--agent`, agengo gọi `claude -p --output-format json --json-schema … --strict-mcp-config` với prompt trong [specs/prompts](../specs/prompts). Ở chế độ `-p` không có người để duyệt quyền, nên quyền được cấp sẵn theo vai trò:
+Khi không có `--agent`, agengo gọi `claude -p --output-format json --json-schema … --strict-mcp-config` với prompt trong [specs/prompts](../../specs/prompts). Ở chế độ `-p` không có người để duyệt quyền, nên quyền được cấp sẵn theo vai trò:
 
 | Vai trò | Công cụ | Quyền |
 |---|---|---|
@@ -205,7 +207,7 @@ Khi không có `--agent`, agengo gọi `claude -p --output-format json --json-sc
 | build | Read, Grep, Glob, Edit, Write, Bash | `acceptEdits` và cho phép `Bash` |
 | review | Read, Grep, Glob, Bash | `default` và cho phép `Bash` |
 
-Có thể thay prompt bằng `--roles path/roles.yaml` (xem [specs/roles.yaml](../specs/roles.yaml); kiểm tra bằng `agengo roles --file ...`).
+Có thể thay prompt bằng `--roles path/roles.yaml` (xem [specs/roles.yaml](../../specs/roles.yaml); kiểm tra bằng `agengo roles --file ...`).
 
 ## Giới hạn bảo mật
 
@@ -221,4 +223,4 @@ cargo test --locked                  # unit test + system test với adapter gi�
 AGENGO_CLAUDE_E2E=1 cargo test --locked --test system   # thêm một run thật với Claude Code (tốn phí API)
 ```
 
-`tests/support/mod.rs` dựng repo Git tạm và một adapter giả lập. Các kịch bản được chọn qua biến `AGENGO_SYSTEM_TEST_SCENARIO`. Lịch sử thay đổi xem trong [CHANGELOG.md](../CHANGELOG.md).
+`tests/support/mod.rs` dựng repo Git tạm và một adapter giả lập. Các kịch bản được chọn qua biến `AGENGO_SYSTEM_TEST_SCENARIO`. Lịch sử thay đổi xem trong [CHANGELOG.md](../../CHANGELOG.md).
