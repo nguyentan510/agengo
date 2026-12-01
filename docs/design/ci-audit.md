@@ -6,6 +6,8 @@ Những điểm triển khai khác với kế hoạch:
 - Giữ `homepage` trong `Cargo.toml` (C13): crates.io và SEO kit vẫn dùng trường này, còn cảnh báo kia chỉ là gợi ý.
 - Không đặt `save-if` cho cache: PR được lưu cache của chính nó, nên các lần push sau trên cùng PR đọc lại được cache.
 - System test in kết quả theo thứ tự ca chạy xong, kèm thời gian từng ca. Ca lỗi được in đầy đủ ở cuối, theo thứ tự trong danh sách.
+- **macOS không chạy trên PR nữa.** Sau đợt 1, job macOS vẫn bị hủy vì GitHub thiếu runner (6/30 lần, lần nào cũng chờ 15 phút). Giờ macOS chỉ chạy khi push lên `main`, mỗi thứ Hai lúc 03:00 UTC và khi chạy tay. Lý do: trên macOS, agengo dùng chung code Unix với Linux, mà Linux thì PR vẫn test.
+- **`ci-ok` hỏi thẳng API.** Một job trong ma trận bị hủy vì thiếu runner không hiện trong `needs`, nên `ci-ok` từng xanh dù macOS bị hủy. Giờ `ci-ok` đọc kết quả của từng job trong lần chạy qua API Actions (cần quyền `actions: read`), và đỏ nếu có job nào không phải `success` hoặc `skipped`.
 - Đo trên máy dev Windows (8 luồng): 29 system test mất 369 giây khi chạy 1 luồng, 182 giây với 2 luồng, khoảng 100 giây với 8 luồng. Trên Linux (WSL) chỉ còn khoảng 6 giây.
 
 ## 1. Hiện trạng (đo trên PR #17, commit `f7351b4`)
