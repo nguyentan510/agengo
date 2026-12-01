@@ -297,6 +297,40 @@ fn specify(request: &Value) -> Result<Value> {
     Ok(body)
 }
 
+/// The `plan` role for a spec: one task whose acceptance criteria refer to
+/// the P1 requirements, leaving FR-2 unchecked in the `spec-gap` scenario.
+fn plan_draft(request: &Value, scenario: &str) -> Result<Value> {
+    let requirements: Vec<_> = request["spec"]["requirements"]
+        .as_array()
+        .context("the planner must receive the spec")?
+        .iter()
+        .map(|item| item["id"].as_str().unwrap_or("").to_owned())
+        .collect();
+    ensure!(
+        requirements == ["FR-1", "FR-2"],
+        "the planner must see only the P1 requirements: {requirements:?}"
+    );
+    ensure!(
+        request["goal"]
+            .as_str()
+            .is_some_and(|goal| goal.contains("US-1")),
+        "the goal names the stories"
+    );
+    let mut acceptance =
+        vec![json!({"id":"AC-1","text":"Sales are recorded","refs":["FR-1","SC-1"]})];
+    if scenario != "spec-gap" {
+        acceptance.push(json!({"id":"AC-2","text":"Stock drops","refs":["FR-2"]}));
+    }
+    acceptance.push(json!({"id":"AC-3","text":"File is present","refs":[]}));
+    Ok(json!({
+        "goal":"Shop sales", "setup":[], "integration_verify":[], "final_verify":[["true"]],
+        "questions":[],
+        "tasks":[{"id":"a", "title":"Sales", "goal":"Create out/a.txt", "depends":[],
+            "owns":["out/a.txt"], "acceptance":acceptance, "setup":[],
+            "verify":[["test","-s","out/a.txt"]], "dependency_context":[], "related_to":[]}],
+    }))
+}
+
 pub fn adapter() -> Result<()> {
     let request: Value = serde_json::from_reader(io::stdin().lock())?;
     let scenario = env::var(FIXTURE_SCENARIO).unwrap_or_default();
@@ -417,7 +451,28 @@ pub fn adapter() -> Result<()> {
                 .collect();
             json!({"verdicts":verdicts, "usage":{"input_tokens":7, "cost_usd":0.5}})
         }
+        Some("plan") => plan_draft(&request, &scenario)?,
         Some("review") => {
+            if scenario == "spec" {
+                let ids: Vec<_> = request["context"]["spec"]["requirements"]
+                    .as_array()
+                    .context("the reviewer must receive the spec requirements")?
+                    .iter()
+                    .map(|item| item["id"].as_str().unwrap_or("").to_owned())
+                    .collect();
+                ensure!(
+                    ids == ["FR-1", "FR-2"],
+                    "unexpected spec requirements: {ids:?}"
+                );
+                ensure!(
+                    request["context"]["spec"]["out_of_scope"] == json!(["Online payment"]),
+                    "the reviewer must receive what is out of scope"
+                );
+                ensure!(
+                    request["context"]["acceptance"][0]["refs"] == json!(["FR-1", "SC-1"]),
+                    "acceptance criteria keep their refs"
+                );
+            }
             let reviewed = if scenario == "wrong-review-sha" {
                 &request["base"]
             } else {

@@ -56,6 +56,14 @@
                     },
                     "text": {
                       "$ref": "#/$defs/nonempty"
+                    },
+                    "refs": {
+                      "description": "Spec requirements (FR-n) and success criteria (SC-n) this criterion checks; needs the plan's spec field.",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(FR|SC)-[0-9]{1,4}$"
+                      }
                     }
                   },
                   "required": [
@@ -164,6 +172,21 @@
     "questions": {
       "type": "array",
       "maxItems": 0
+    },
+    "spec": {
+      "description": "The approved spec this plan implements, written by agengo plan --spec. The CLI checks the digest and that every requirement of the chosen stories is covered by an acceptance criterion.",
+      "type": "object",
+      "properties": {
+        "path": {"$ref": "#/$defs/nonempty"},
+        "digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "stories": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^US-[0-9]{1,4}$"}
+        }
+      },
+      "required": ["path", "digest", "stories"],
+      "additionalProperties": false
     },
     "quality": {
       "type": "object",

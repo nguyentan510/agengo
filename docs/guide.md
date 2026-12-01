@@ -74,7 +74,26 @@ agengo spec spec.yaml --approve                           # check readiness, loc
 - `agengo spec spec.yaml` shows the spec without calling the agent; `--json` prints the open questions and readiness for scripts and agents.
 - `--approve` requires: no open high-impact question, at least one P1 story, a scenario for every story, a requirement for every P1 story, a success criterion, a non-empty `out_of_scope`, and a stated problem and actors. It stores `approved: {digest, at}`; any later edit makes the digest stale, and the spec shows as not approved.
 
-The file format is [specs/spec.schema.json](../specs/spec.schema.json). Linking specs to plans and reviews is planned; see [docs/design/spec-stage.md](design/spec-stage.md).
+The file format is [specs/spec.schema.json](../specs/spec.schema.json). The design is in [docs/design/spec-stage.md](design/spec-stage.md).
+
+### Planning from a spec
+
+```sh
+agengo plan --spec spec.yaml --format yaml > plan.yaml     # the P1 stories
+agengo plan --spec spec.yaml --stories P2 --format yaml    # or US-3,US-4
+```
+
+The planner sees only the chosen stories and their requirements, plus the success criteria, out-of-scope items, constraints, assumptions and feasibility notes. Each acceptance criterion it writes carries `refs` naming the requirements (`FR-n`) and success criteria (`SC-n`) it checks, and the plan records `spec: {path, digest, stories}`. agengo checks the plan against the spec whenever it is drafted, validated (`plan --file`), run, amended or replaced:
+
+| Rule | Check | Result |
+|---|---|---|
+| C0 | The spec is approved, unchanged since, and is the version the plan was drafted from; the stories exist | error |
+| C1 | Every ref names a requirement or success criterion in the spec | error |
+| C2 | Every requirement of the chosen stories is in the refs of at least one acceptance criterion | error |
+| C3 | A ref names a requirement of another story | warning |
+| C4 | An acceptance criterion has no refs | warning |
+
+A run keeps a copy of the spec, so later edits to the file do not change what its agents read. Builders and Reviewers receive `context.spec`: the requirements their task's criteria refer to (every requirement of the run's stories for the whole-branch review), all success criteria and what is out of scope. `status` shows the spec, its digest and the stories.
 
 ## Plan format
 
@@ -86,7 +105,7 @@ A plan is YAML or JSON, validated against [specs/plan.schema.json](../specs/plan
 | `tasks[].id` | ✔ | 1–64 characters from `A-Z a-z 0-9 _ -`, unique |
 | `tasks[].goal`, `title` | goal ✔ | Instructions for the agent / short title for people |
 | `tasks[].owns` | ✔ | Files or directories, relative to the repository root, that the Builder may change. Changes outside this scope are rejected. Tasks with overlapping `owns` never run in parallel |
-| `tasks[].acceptance` | ✔ | Acceptance criteria, as strings or `{id, text}`. Strings get the IDs `AC-1`, `AC-2`, … |
+| `tasks[].acceptance` | ✔ | Acceptance criteria, as strings or `{id, text}`. Strings get the IDs `AC-1`, `AC-2`, …. With a `spec`, an object may add `refs: [FR-1, SC-2]` |
 | `tasks[].verify` | ✔ | argv commands, run on the candidate before review and again at integration |
 | `tasks[].depends` | | Tasks that must be integrated first |
 | `tasks[].setup` | | Commands that prepare this task's worktrees, in addition to the shared `setup` |
@@ -95,6 +114,7 @@ A plan is YAML or JSON, validated against [specs/plan.schema.json](../specs/plan
 | `integration_verify` | | Commands run after every integration |
 | `final_verify` | ✔ | Commands run on the final branch before delivery |
 | `quality` | | See [Quality gates](#quality-gates) |
+| `spec` | | `{path, digest, stories}`, written by `plan --spec`; see [Planning from a spec](#planning-from-a-spec) |
 
 Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell. Use `["sh", "-c", "..."]` if you need shell syntax.
 
@@ -103,7 +123,7 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 | Command | Purpose |
 |---|---|
 | `spec --idea I` / `spec FILE` | Turn an idea into a spec by answering questions (`--answer Q-n=…`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`). Exit `2` while questions are open |
-| `plan --file F` / `--goal G` / `--from F` | Validate a plan, or have the agent draft one (`--brief`, `--format yaml`, `--context`) |
+| `plan --file F` / `--goal G` / `--from F` / `--spec S` | Validate a plan, or have the agent draft one (`--brief`, `--format yaml`, `--context`; `--stories` with `--spec`) |
 | `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run. Other options: `--review-limit` (default 3), `--gate-limit` (default 2), `--timeout` seconds per agent attempt (default 900), `--builder-handoff worktree\|commit`, `--agent`, `--auth subscription\|api` (default `subscription`, see [Authentication](#authentication)), `--roles`, `--await-approval` |
 | `resume ID` | Continue or recover a run |
 | `resume ID --task T` / `pause ID --task T` | Unpause / pause one task |
@@ -245,7 +265,7 @@ With `--agent <exe>`, agengo runs `<exe>` once per attempt, with the assigned wo
 
 A `specify` request carries `idea`, `spec` (the current sections, `null` in round 1), `answers` (`id`, `question`, `answer`), `round` and `finalize`; it runs in the repository root.
 
-Main request fields: `role` (`plan`/`specify`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify, …), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (when present), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`) and `relationships`.
+Main request fields: `role` (`plan`/`specify`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify, …), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (when present), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`, and `spec` when the plan has one) and `relationships`. A `plan` request drafted with `--spec` carries `spec`, the part of the spec to plan.
 
 Result:
 

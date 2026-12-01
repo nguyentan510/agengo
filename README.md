@@ -117,7 +117,7 @@ git log --oneline main..af/demo            # inspect the result before merging
 
 <img src="assets/demo-terminal.png" alt="Real agengo output after a Claude Code run: delivered branch, per-role tokens and cost, and the merge graph" width="100%">
 
-No plan yet? Let the agent draft one: `agengo plan --goal "Add a login API" --format yaml > plan.yaml`. Only a rough idea? Settle it first with `agengo spec --idea "a booking app for my barbershop"` (see [Clarifying an idea](docs/guide.md#clarifying-an-idea)).
+No plan yet? Let the agent draft one: `agengo plan --goal "Add a login API" --format yaml > plan.yaml`. Only a rough idea? Settle it first with `agengo spec --idea "a booking app for my barbershop"`, then draft a plan that must cover it with `agengo plan --spec spec.yaml` (see [Clarifying an idea](docs/guide.md#clarifying-an-idea)).
 
 Exit codes: `0` delivered · `2` waiting for your answer (then run `resume`) · `1` error · `130` interrupted (run `resume`).
 

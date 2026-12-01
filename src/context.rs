@@ -165,7 +165,12 @@ pub fn packet(store: &Store, run: &str, task: &Task) -> Result<Value> {
         }
         open_findings.push(item);
     }
-    Ok(json!({"acceptance":task.criteria(),"decisions":decisions,"open_findings":open_findings}))
+    let mut packet =
+        json!({"acceptance":task.criteria(),"decisions":decisions,"open_findings":open_findings});
+    if let Some(spec) = crate::spec::assignment_view(store, run, task)? {
+        packet["spec"] = spec;
+    }
+    Ok(packet)
 }
 
 /// Severity of a stored finding. Findings recorded before severities existed

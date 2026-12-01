@@ -84,6 +84,12 @@ CREATE TABLE IF NOT EXISTS task_holds (
     PRIMARY KEY (run_id, task_id)
 );
 
+-- The approved spec a run's plan was checked against (see agengo spec).
+CREATE TABLE IF NOT EXISTS run_specs (
+    run_id TEXT PRIMARY KEY, path TEXT NOT NULL, digest TEXT NOT NULL,
+    stories TEXT NOT NULL, body TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS run_role_profiles (
     run_id TEXT PRIMARY KEY, body TEXT NOT NULL
 );
