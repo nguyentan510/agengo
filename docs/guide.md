@@ -2,7 +2,7 @@
 
 This is the complete reference for agengo 0.3. It covers installation, the plan format, every CLI command, the workflow and its states, how to answer requests, quality gates, storage and cleanup, the adapter protocol, security limits and testing. For an overview, start with the [README](../README.md). Terms are defined in the [glossary](glossary.md). A Vietnamese translation is available: [docs/vi/huong-dan.md](vi/huong-dan.md).
 
-**Contents:** [Requirements](#requirements) · [Quick start](#quick-start) · [Plan format](#plan-format) · [Commands](#commands) · [Workflow and states](#workflow-and-states) · [Answering requests](#answering-requests) · [Quality gates](#quality-gates) · [Storage and cleanup](#storage-and-cleanup) · [Adapter protocol](#adapter-protocol) · [Security](#security-limits) · [Testing](#testing)
+**Contents:** [Requirements](#requirements) · [Quick start](#quick-start) · [Plan format](#plan-format) · [Commands](#commands) · [Workflow and states](#workflow-and-states) · [Answering requests](#answering-requests) · [Quality gates](#quality-gates) · [Metrics](#metrics) · [Storage and cleanup](#storage-and-cleanup) · [Adapter protocol](#adapter-protocol) · [Security](#security-limits) · [Testing](#testing)
 
 ## Requirements
 
@@ -91,7 +91,8 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 | `respond ID Y-xx ...` | Answer a request (see below) |
 | `resolve ID T --note N` | Record guidance and reopen a blocked task |
 | `amend ID PLAN --note N` | Approve a new plan revision (only tasks that have not started or are blocked may change) |
-| `metrics ID [--json]` | Time, tokens and cost per role, per task and in total; rework count |
+| `metrics ID [--json]` | Time, tokens and cost per role, per task and in total; rework count; reliability figures (see [Metrics](#metrics)) |
+| `metrics --all [--json]` | One row per run in the state database, a combined row and per-model rows (see [Metrics](#metrics)) |
 | `clean ID` | Remove the run's worktrees, and its temporary refs once the run is delivered |
 | `roles [--file F]` | Validate a custom role catalog and its prompts |
 | `init [--no-agents-md]` | Install the agengo skill and an `AGENTS.md` section (see [Agent integration](#agent-integration)) |
@@ -146,6 +147,66 @@ quality:
 - `block`: checks at **every integration**, so the Builder of the task that adds a duplicate has to fix it. At the final checks, duplicates block delivery.
 - `true`/`false` from 0.2.x plans are still accepted and mean `block`/`off`.
 
+## Metrics
+
+`agengo metrics ID` reports one run; `agengo metrics --all` reports every run in the state database. Both only read the state database; they make no agent calls. Add `--json` for the full document. The text output prints the same figures, with a `[RELIABILITY]` block after the usage lines of `metrics ID`; a rate that is omitted from the JSON is printed as `n/a`.
+
+`metrics ID --json` has the keys `run_id`, `roles` (time, attempt count and usage per role), `tasks` (build and review attempts and usage per task), `usage_total`, `additional_task_attempts` (build and review attempts beyond the first per task and role) and `reliability`.
+
+### The `reliability` object
+
+Only task build and review attempts count here: attempts with role `build` or `review` and a task. The first attempt of a task is the earliest one recorded. A review attempt is **finished** when its state is no longer `active`; its state is then the verdict agengo recorded: `pass`, `changes_requested`, or another end state such as `blocked`, `interrupted` or `superseded`. A review whose blocking findings were all refuted by finding verification is recorded as `pass`.
+
+| Key | Meaning |
+|---|---|
+| `tasks_reviewed` | Tasks with at least one finished review attempt |
+| `first_review_pass` | Tasks whose first finished review attempt is `pass`. Any other end state counts as not passed |
+| `first_review_pass_rate` | `first_review_pass / tasks_reviewed`, from 0 to 1. **Omitted** when `tasks_reviewed` is 0 |
+| `review_rounds` | `{"mean", "max"}`: finished review attempts per reviewed task, averaged over `tasks_reviewed`, and the largest count. **Omitted** when `tasks_reviewed` is 0 |
+| `build_attempts` | Build attempts of every task, in any state, including active ones |
+| `integrated_tasks` | Tasks merged into `af/<run-id>` |
+| `build_attempts_per_integrated_task` | `build_attempts / integrated_tasks`. **Omitted** when `integrated_tasks` is 0 |
+| `gate_failures` | Sum over tasks of the integration failures counted toward `--gate-limit`. A failure that needs an `action` (a missing prerequisite) is not counted |
+| `review_failures` | Sum over tasks of the `changes_requested` reviews counted toward `--review-limit` |
+| `findings.total` | Review findings recorded in the run |
+| `findings.by_state` | Findings per state: `open`, `advisory`, `resolved`, `superseded`. States with no findings are left out |
+| `findings.by_severity` | Findings per severity: `critical`, `high`, `medium`, `low`. A finding stored without a severity counts as `high`, the same default agengo uses to decide whether it blocks. Severities with no findings are left out |
+| `by_model` | One entry per model that reported [usage](#token-and-cost-usage-optional), sorted by model; see below |
+
+`gate_failures` and `review_failures` are the per-task counters that the limits use. agengo sets a task's counters back to 0 when it reopens the task through `resolve`, `respond` (choice A) or `amend`, so they count failures since the task was last reopened, not over its whole history.
+
+Each `by_model` entry:
+
+| Key | Meaning |
+|---|---|
+| `model` | The `model` an attempt reported in its usage; `null` when usage had no model |
+| `attempts` | Attempts of any role in the run that reported usage with this model |
+| `cost_usd` | Sum of their `cost_usd`. **Omitted** when none reported a cost |
+| `tasks_first_built` | Tasks whose first build attempt reported this model |
+| `tasks_reviewed` | Those tasks that have at least one finished review attempt |
+| `first_review_pass` | Those tasks whose first finished review attempt is `pass` |
+| `first_review_pass_rate` | `first_review_pass / tasks_reviewed`. **Omitted** when `tasks_reviewed` is 0 |
+
+`tasks_first_built`, `tasks_reviewed`, `first_review_pass` and the rate credit each task to the model of its first build attempt only, even when a later build attempt used another model. A task whose first build attempt reported no model (or no usage) is credited to the `"model": null` entry when there is one, and otherwise to no model. `attempts` and `cost_usd` count every attempt of the model, rework included.
+
+### `metrics --all`
+
+`metrics --all --json` returns `{"runs": [...], "combined": {...}, "by_model": [...]}`. Runs are listed in the order they were created.
+
+| Key | Meaning |
+|---|---|
+| `runs[].run_id` · `runs[].state` | Run ID and run state |
+| `runs[].tasks` | Tasks in the run's current plan revision |
+| `runs[].agent_attempts` | Task build and review attempts (the sum of `agent_attempts` in the run's `tasks` rows) |
+| `runs[].tasks_reviewed` · `first_review_pass` · `first_review_pass_rate` · `gate_failures` | As in the run's `reliability` object, including when the rate is omitted |
+| `runs[].cost_usd` | The run's total reported cost (`usage_total.cost_usd`). **Omitted** when no attempt reported a cost |
+| `combined.runs` | Number of runs |
+| `combined.tasks` · `agent_attempts` · `tasks_reviewed` · `first_review_pass` · `gate_failures` · `cost_usd` | Sums of the run rows. `cost_usd` is **omitted** when no run has a cost |
+| `combined.first_review_pass_rate` | `combined.first_review_pass / combined.tasks_reviewed`, not an average of the run rates. **Omitted** when `combined.tasks_reviewed` is 0 |
+| `by_model[]` | The runs' `by_model` entries merged by model: `model`, `runs` (runs in which the model reported usage), and the sums of `attempts`, `cost_usd` (**omitted** when no run reported a cost for the model), `tasks_first_built`, `tasks_reviewed` and `first_review_pass`. `first_review_pass_rate` is computed from the sums and **omitted** when `tasks_reviewed` is 0 |
+
+These figures compare agents and models only as well as the runs allow: tasks differ in size and difficulty, so compare models on similar plans.
+
 ## Storage and cleanup
 
 | Data | Location |
@@ -181,7 +242,7 @@ A complete reference adapter lives in [`tests/support/mod.rs`](../tests/support/
 
 ### Token and cost usage (optional)
 
-An adapter may add a top-level `usage` object next to `status`, following [specs/usage.schema.json](../specs/usage.schema.json). agengo stores it per attempt, shows it in `status --json`, and totals it in `agengo metrics` per role, per task and per run.
+An adapter may add a top-level `usage` object next to `status`, following [specs/usage.schema.json](../specs/usage.schema.json). agengo stores it per attempt, shows it in `status --json`, and totals it in `agengo metrics` per role, per task and per run. The reported `model` is what groups the per-model [reliability figures](#metrics).
 
 ```json
 {"status": "done", "head": "<sha>", "summary": "…", "blocker": null,
