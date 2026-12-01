@@ -1073,10 +1073,16 @@ fn report(spec: &Value, path: &Path, json: bool) -> Result<()> {
         "not ready"
     };
     let file = shell_word(path);
+    let rounds = spec["rounds"].as_u64().unwrap_or(0);
+    let (_, max_rounds) = limits(spec);
+    // `--decision` adds rounds after the interview's last one.
+    let round = if rounds > max_rounds {
+        format!("round {rounds}, after the interview")
+    } else {
+        format!("round {rounds} of {max_rounds}")
+    };
     println!(
-        "[SPEC] {file} · round {} of {} ({} depth) · {state}",
-        spec["rounds"],
-        limits(spec).1,
+        "[SPEC] {file} · {round} ({} depth) · {state}",
         string_or_empty(&spec["depth"])
     );
     let problem = string_or_empty(&spec["problem"]);

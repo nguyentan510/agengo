@@ -9,6 +9,7 @@ This is the complete reference for agengo 0.3. It covers installation, the plan 
 - Linux or macOS. Windows is not supported natively, because agengo relies on process groups and POSIX APIs. Use WSL instead.
 - To build from source only: Rust/Cargo 1.90+ and a C compiler (for the bundled SQLite).
 - Git 2.31+ with `user.name` and `user.email` configured.
+- Under WSL, keep repositories in your Linux home directory rather than `/tmp`: WSL shuts down when it has been idle for a while and may clear `/tmp`, taking the run state in `.git/agent-flow/` with it.
 - One of:
   - [Claude Code](https://claude.com/claude-code) on `PATH` and logged in; or
   - your own adapter passed with `--agent <executable>` (see [Adapter protocol](#adapter-protocol)).
