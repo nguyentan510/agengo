@@ -59,6 +59,7 @@ agengo uses English as its single source language: code, CLI output, specs and d
 | `[INCIDENT]` | Legacy label for incidents recorded by agengo 0.2 |
 | `[DELIVERED]` | The run delivered its branch |
 | `[INBOX]` · `[METRICS]` · `[CLEANUP]` | Output of `inbox`, `metrics`, `clean` |
+| `[RELIABILITY]` | Reliability figures in the output of `metrics ID` |
 
 Detail lines use: **Situation**, **Recommendation**, **Reason**, **Response**, **Impact**, **Command**, **Respond by**.
 
@@ -71,3 +72,16 @@ Detail lines use: **Situation**, **Recommendation**, **Reason**, **Response**, *
 | `output_tokens` | Generated tokens, including reasoning tokens |
 | `cache_read_tokens` / `cache_write_tokens` | Prompt-cache reads / writes |
 | `cost_usd` | Cost reported by the agent; agengo never prices tokens itself |
+
+## Reliability
+
+Defined in full in the [user guide](guide.md#metrics).
+
+| Term | Meaning | Tiếng Việt |
+|---|---|---|
+| **first-review pass** | A task whose first review verdict (`pass` or `changes_requested`) is `pass` | đạt ngay lượt review đầu |
+| **first-review pass rate** | First-review passes divided by tasks reviewed; omitted when no task was reviewed | tỉ lệ đạt ngay lượt review đầu |
+| **review rounds** | Finished review attempts per reviewed task (mean and max) | số vòng review |
+| **gate failure** | An integration failure counted toward `--gate-limit` | thất bại ở cổng tích hợp |
+| **review failure** | A `changes_requested` review counted toward `--review-limit` | review yêu cầu sửa |
+| **first build model** | The model reported by a task's first build attempt; per-model pass figures credit the task to it | model build đầu tiên |
