@@ -1,6 +1,6 @@
 # Thiết kế: tầng Spec (làm rõ yêu cầu trước khi lập kế hoạch)
 
-Trạng thái: **giai đoạn 1 đã triển khai** (lệnh `agengo spec`, role `specify`); giai đoạn 2 và 3 chưa · 2026-12-01
+Trạng thái: **giai đoạn 1 và 2 đã triển khai** (`agengo spec`, `plan --spec`, cổng C0–C4); giai đoạn 3 xong một phần (skill, AGENTS.md, docs), còn `--interactive`, `principles.md` và ghi ngược câu trả lời · 2026-12-01
 
 ## 1. Vấn đề
 
@@ -255,9 +255,9 @@ Plan không có `spec` thì không chạy các luật này, giữ tương thích
 
 | Giai đoạn | Phạm vi | Xong khi |
 |---|---|---|
-| **1. Spec** | `spec.schema.json`, `specify-output.schema.json`, `prompts/specify.md`, role `specify` (`profile`, `adapter`, `builtin_asset`), module `spec.rs` (mục 7 và 8), lệnh `spec` gồm `--idea/--answer/--proceed/--approve/--json` | Chạy được vòng hỏi đáp bằng một adapter giả, cổng R1–R7 và digest có test |
-| **2. Truy vết** | `plan --spec/--stories`, `refs` trong plan và planner-output, cổng C0–C4, `run_specs`, `context.spec` cho reviewer, dòng spec trong `status` | Plan thiếu FR bị chặn; reviewer nhận FR/SC |
-| **3. Trải nghiệm** | `--interactive`; SKILL.md thêm bước 0 (brief mơ hồ → `agengo spec`, hỏi người dùng từng câu, `--approve`); `.agengo/principles.md`; ghi ngược câu trả lời `information` vào `clarifications` khi run có spec; tài liệu `guide.md` và bản tiếng Việt | Đi trọn đường từ ý tưởng tới branch `af/<run>` qua Claude mà không cần sửa tay |
+| **1. Spec** ✅ | `spec.schema.json`, `specify-output.schema.json`, `prompts/specify.md`, role `specify` (`profile`, `adapter`, `builtin_asset`), module `spec.rs` (mục 7 và 8), lệnh `spec` gồm `--idea/--answer/--proceed/--approve/--json` | Chạy được vòng hỏi đáp bằng một adapter giả, cổng R1–R7 và digest có test |
+| **2. Truy vết** ✅ | `plan --spec/--stories`, `refs` trong plan và planner-output, cổng C0–C4, `run_specs`, `context.spec` cho reviewer, dòng spec trong `status` | Plan thiếu FR bị chặn; reviewer nhận FR/SC |
+| **3. Trải nghiệm** 🟨 | `--interactive`; SKILL.md thêm bước 0 (brief mơ hồ → `agengo spec`, hỏi người dùng từng câu, `--approve`); `.agengo/principles.md`; ghi ngược câu trả lời `information` vào `clarifications` khi run có spec; tài liệu `guide.md` và bản tiếng Việt | Đi trọn đường từ ý tưởng tới branch `af/<run>` qua Claude mà không cần sửa tay |
 
 ## 11. Kiểm thử
 
