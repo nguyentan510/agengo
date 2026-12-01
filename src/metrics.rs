@@ -1,6 +1,13 @@
-use crate::{contract::string_or_empty, store::Store, usage};
+use crate::{
+    agent::Severity,
+    contract::string_or_empty,
+    store::{parse, Store},
+    usage,
+};
 use anyhow::Result;
-use serde_json::{json, Value};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 
 const USAGE_SUMS: &str = "COUNT(u.attempt_id) AS metered_count,
     SUM(u.input_tokens) AS input_tokens, SUM(u.output_tokens) AS output_tokens,
@@ -63,11 +70,13 @@ pub fn show(store: &Store, run: &str, machine: bool) -> Result<()> {
         [run],
         |row| row.get(0),
     )?;
+    let reliability = reliability(store, run)?;
     if machine {
         println!(
             "{}",
             serde_json::to_string_pretty(&json!({"run_id":run,"roles":roles,"tasks":tasks,
-                "usage_total":total,"additional_task_attempts":repeated}))?
+                "usage_total":total,"additional_task_attempts":repeated,
+                "reliability":reliability}))?
         );
         return Ok(());
     }
@@ -104,5 +113,282 @@ pub fn show(store: &Store, run: &str, machine: bool) -> Result<()> {
         None => println!("- Usage · no agent reported token usage"),
     }
     println!("- Extra build/review attempts across tasks · {repeated}");
+    print_reliability(&reliability);
     Ok(())
+}
+
+/// `part/whole`, or `None` so a rate with no denominator is omitted.
+fn rate(part: usize, whole: usize) -> Option<f64> {
+    (whole > 0).then(|| part as f64 / whole as f64)
+}
+
+/// Insert `value` only when it exists, so absent rates stay out of the JSON.
+fn put(object: &mut Value, key: &str, value: Option<f64>) {
+    if let Some(value) = value {
+        object[key] = json!(value);
+    }
+}
+
+/// The first value per task in rowid order, plus how many rows each task had.
+fn first_per_task(rows: Vec<Value>, field: &str) -> BTreeMap<String, (Value, usize)> {
+    let mut tasks = BTreeMap::<String, (Value, usize)>::new();
+    for row in rows {
+        tasks
+            .entry(string_or_empty(&row["task_id"]).to_owned())
+            .or_insert_with(|| (row[field].clone(), 0))
+            .1 += 1;
+    }
+    tasks
+}
+
+/// Review and gate outcomes of one run, read from existing tables only.
+///
+/// The review verdict is the attempt state `engine::complete` passes to
+/// `engine::result`: `pass` or `changes_requested`. It already counts a
+/// review whose blocking findings the verifier refuted as `pass`, which the
+/// agent's raw `result.status` does not. Attempts still active have no
+/// verdict yet and are skipped.
+pub fn reliability(store: &Store, run: &str) -> Result<Value> {
+    let reviews = first_per_task(
+        store.rows(
+            "SELECT task_id, state FROM attempts WHERE run_id=? AND role='review'
+            AND task_id IS NOT NULL AND state<>'active' ORDER BY rowid",
+            &[&run],
+        )?,
+        "state",
+    );
+    let passed_first = |task: &str| reviews.get(task).is_some_and(|(state, _)| state == "pass");
+    let tasks_reviewed = reviews.len();
+    let first_review_pass = reviews.keys().filter(|task| passed_first(task)).count();
+    let mut report = json!({"tasks_reviewed":tasks_reviewed,"first_review_pass":first_review_pass});
+    put(
+        &mut report,
+        "first_review_pass_rate",
+        rate(first_review_pass, tasks_reviewed),
+    );
+    if let Some(max) = reviews.values().map(|(_, rounds)| *rounds).max() {
+        let total: usize = reviews.values().map(|(_, rounds)| rounds).sum();
+        report["review_rounds"] = json!({"mean":total as f64 / tasks_reviewed as f64,"max":max});
+    }
+
+    let builds = store.rows(
+        "SELECT a.task_id, u.model FROM attempts a LEFT JOIN attempt_usage u ON u.attempt_id=a.id
+        WHERE a.run_id=? AND a.role='build' AND a.task_id IS NOT NULL ORDER BY a.rowid",
+        &[&run],
+    )?;
+    let build_attempts = builds.len();
+    let first_builds = first_per_task(builds, "model");
+    let integrated: i64 = store.0.query_row(
+        "SELECT COUNT(*) FROM integrated_tasks WHERE run_id=?",
+        [run],
+        |row| row.get(0),
+    )?;
+    let integrated = usize::try_from(integrated)?;
+    report["build_attempts"] = json!(build_attempts);
+    report["integrated_tasks"] = json!(integrated);
+    put(
+        &mut report,
+        "build_attempts_per_integrated_task",
+        rate(build_attempts, integrated),
+    );
+
+    let failures = store
+        .one(
+            "SELECT COALESCE(SUM(gate_failures),0) AS gate_failures,
+            COALESCE(SUM(review_failures),0) AS review_failures FROM tasks WHERE run_id=?",
+            &[&run],
+        )?
+        .unwrap_or_default();
+    report["gate_failures"] = failures["gate_failures"].clone();
+    report["review_failures"] = failures["review_failures"].clone();
+
+    let mut by_state = BTreeMap::<String, usize>::new();
+    let mut by_severity = BTreeMap::<String, usize>::new();
+    let findings = store.rows(
+        "SELECT state, detail FROM review_findings WHERE run_id=?",
+        &[&run],
+    )?;
+    for finding in &findings {
+        *by_state
+            .entry(string_or_empty(&finding["state"]).to_owned())
+            .or_default() += 1;
+        // A finding without a severity counts as high, as `context::severity` reads it.
+        let detail = parse(&finding["detail"])?;
+        let severity = Severity::deserialize(&detail["severity"]).unwrap_or_default();
+        *by_severity
+            .entry(json!(severity).as_str().unwrap_or_default().to_owned())
+            .or_default() += 1;
+    }
+    report["findings"] =
+        json!({"total":findings.len(),"by_state":by_state,"by_severity":by_severity});
+
+    let mut by_model = Vec::new();
+    for row in store.rows(
+        "SELECT u.model, COUNT(*) AS attempts, SUM(u.cost_usd) AS cost_usd
+        FROM attempts a JOIN attempt_usage u ON u.attempt_id=a.id
+        WHERE a.run_id=? GROUP BY u.model ORDER BY u.model",
+        &[&run],
+    )? {
+        let built: Vec<_> = first_builds
+            .iter()
+            .filter(|(_, (model, _))| *model == row["model"])
+            .map(|(task, _)| task.as_str())
+            .collect();
+        let reviewed = built
+            .iter()
+            .filter(|task| reviews.contains_key(**task))
+            .count();
+        let passed = built.iter().filter(|task| passed_first(task)).count();
+        let mut item = json!({"model":row["model"],"attempts":row["attempts"],
+            "tasks_first_built":built.len(),"tasks_reviewed":reviewed,"first_review_pass":passed});
+        if !row["cost_usd"].is_null() {
+            item["cost_usd"] = row["cost_usd"].clone();
+        }
+        put(&mut item, "first_review_pass_rate", rate(passed, reviewed));
+        by_model.push(item);
+    }
+    report["by_model"] = json!(by_model);
+    Ok(report)
+}
+
+fn percent(value: &Value) -> String {
+    value
+        .as_f64()
+        .map_or_else(|| "n/a".into(), |rate| format!("{:.0}%", rate * 100.0))
+}
+
+fn counts(value: &Value) -> String {
+    let parts: Vec<_> = value
+        .as_object()
+        .map(Map::iter)
+        .into_iter()
+        .flatten()
+        .map(|(key, count)| format!("{key} {count}"))
+        .collect();
+    if parts.is_empty() {
+        "none".into()
+    } else {
+        parts.join(", ")
+    }
+}
+
+fn print_reliability(report: &Value) {
+    println!("[RELIABILITY]");
+    println!(
+        "- First-review pass · {}/{} tasks ({})",
+        report["first_review_pass"],
+        report["tasks_reviewed"],
+        percent(&report["first_review_pass_rate"])
+    );
+    if let Some(rounds) = report.get("review_rounds") {
+        println!(
+            "- Review rounds · mean {:.2}, max {}",
+            rounds["mean"].as_f64().unwrap_or_default(),
+            rounds["max"]
+        );
+    }
+    let per_task = report["build_attempts_per_integrated_task"]
+        .as_f64()
+        .map_or_else(|| "n/a".into(), |value| format!("{value:.2}"));
+    println!(
+        "- Build attempts · {} for {} integrated tasks ({per_task} per task)",
+        report["build_attempts"], report["integrated_tasks"]
+    );
+    println!(
+        "- Failures · gate {}, review {}",
+        report["gate_failures"], report["review_failures"]
+    );
+    let findings = &report["findings"];
+    println!(
+        "- Findings · {} · by state: {} · by severity: {}",
+        findings["total"],
+        counts(&findings["by_state"]),
+        counts(&findings["by_severity"])
+    );
+    for row in report["by_model"].as_array().into_iter().flatten() {
+        let model = row["model"].as_str().unwrap_or("unknown model");
+        let cost = row["cost_usd"]
+            .as_f64()
+            .map_or_else(String::new, |cost| format!(" · ${cost:.4}"));
+        println!(
+            "- Model {model} · {} attempts{cost} · first-review pass {}/{} ({})",
+            row["attempts"],
+            row["first_review_pass"],
+            row["tasks_reviewed"],
+            percent(&row["first_review_pass_rate"])
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contract::STATE_SQL;
+    use rusqlite::Connection;
+
+    fn store() -> Result<Store> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(STATE_SQL)?;
+        Ok(Store(db))
+    }
+
+    #[test]
+    fn a_run_without_reviews_omits_the_pass_rate() -> Result<()> {
+        let store = store()?;
+        store.0.execute_batch(
+            "INSERT INTO tasks (run_id,id,gate_failures) VALUES ('r','a',1);
+            INSERT INTO attempts VALUES ('b1','r','a','build','done','{}',NULL);
+            INSERT INTO attempts VALUES ('v1','r','a','review','active','{}',NULL);
+            INSERT INTO attempt_usage (attempt_id,cost_usd,model) VALUES ('b1',0.25,'m');",
+        )?;
+        let report = reliability(&store, "r")?;
+        assert_eq!(report["tasks_reviewed"], 0);
+        assert_eq!(report["first_review_pass"], 0);
+        for key in [
+            "first_review_pass_rate",
+            "review_rounds",
+            "build_attempts_per_integrated_task",
+        ] {
+            assert!(report.get(key).is_none(), "{key} has no denominator");
+        }
+        assert_eq!(report["gate_failures"], 1);
+        assert_eq!(report["findings"]["total"], 0);
+        let model = &report["by_model"][0];
+        assert_eq!(
+            *model,
+            json!({"model":"m","attempts":1,"cost_usd":0.25,"tasks_first_built":1,
+                "tasks_reviewed":0,"first_review_pass":0})
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn first_review_verdict_and_finding_severity_are_counted() -> Result<()> {
+        let store = store()?;
+        store.0.execute_batch(
+            "INSERT INTO tasks (run_id,id,review_failures) VALUES ('r','a',1),('r','b',0);
+            INSERT INTO attempts VALUES ('b1','r','a','build','done','{}',NULL);
+            INSERT INTO attempts VALUES ('v1','r','a','review','changes_requested','{}',NULL);
+            INSERT INTO attempts VALUES ('b2','r','a','build','done','{}',NULL);
+            INSERT INTO attempts VALUES ('v2','r','a','review','pass','{}',NULL);
+            INSERT INTO attempts VALUES ('b3','r','b','build','done','{}',NULL);
+            INSERT INTO attempts VALUES ('v3','r','b','review','pass','{\"status\":\"changes_requested\"}',NULL);
+            INSERT INTO integrated_tasks VALUES ('r','a','x'),('r','b','y');
+            INSERT INTO review_findings VALUES ('r','a','F-01','resolved','{}','v1','x',1,NULL);
+            INSERT INTO review_findings VALUES ('r','a','F-02','advisory','{\"severity\":\"low\"}','v1','x',1,NULL);",
+        )?;
+        let report = reliability(&store, "r")?;
+        assert_eq!(report["tasks_reviewed"], 2);
+        assert_eq!(report["first_review_pass"], 1);
+        assert_eq!(report["first_review_pass_rate"], 0.5);
+        assert_eq!(report["review_rounds"], json!({"mean":1.5,"max":2}));
+        assert_eq!(report["build_attempts_per_integrated_task"], 1.5);
+        assert_eq!(report["review_failures"], 1);
+        assert_eq!(
+            report["findings"],
+            json!({"total":2,"by_state":{"advisory":1,"resolved":1},
+                "by_severity":{"high":1,"low":1}})
+        );
+        Ok(())
+    }
 }
