@@ -20,6 +20,10 @@ fn main() -> Result<()> {
             delivery_records_dependency_and_review_sha,
         ),
         ("builder_scope_is_enforced", builder_scope_is_enforced),
+        (
+            "build_artifacts_do_not_block_delivery",
+            build_artifacts_do_not_block_delivery,
+        ),
         ("planted_git_hook_blocks_run", planted_git_hook_blocks_run),
         (
             "legacy_build_refs_are_migrated",
@@ -198,6 +202,28 @@ fn builder_scope_is_enforced() -> Result<()> {
         .contains("outside owns"));
     assert_eq!(status["build_handoffs"], json!([]));
     assert_eq!(status["branch_tip"], base);
+    Ok(())
+}
+
+fn build_artifacts_do_not_block_delivery() -> Result<()> {
+    // No .gitignore: builders and reviewers both leave __pycache__/x.pyc.
+    let repo = RepoFixture::new("build-artifacts")?;
+    repo.start(
+        &plan(vec![
+            task("a", "out/a.txt", &[]),
+            // Owning an artifact path by name still commits it.
+            task("b", "keep/__pycache__/kept.pyc", &[]),
+        ]),
+        0,
+        &["--jobs", "2"],
+    )?;
+
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done", "{status:#}");
+    assert_eq!(
+        repo.git(&["ls-tree", "-r", "--name-only", "af/demo"])?,
+        "keep/__pycache__/kept.pyc\nout/a.txt"
+    );
     Ok(())
 }
 

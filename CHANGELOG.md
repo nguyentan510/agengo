@@ -21,6 +21,7 @@
 - agengo warns when one of your branches or tags moves while agents are running.
 
 ### Fixed
+- **Build artifacts left by tests no longer block tasks in repositories without a `.gitignore`.** A Builder or Reviewer that ran `python3 -m unittest` left `__pycache__/*.pyc` behind, so the build was rejected with "files outside owns" and the review with "worktree has uncommitted changes". When agengo captures a build and checks that a worktree is clean, it now also ignores untracked `__pycache__/`, `*.py[cod]`, `.pytest_cache/`, `.mypy_cache/`, `.ruff_cache/`, `node_modules/`, `.DS_Store` and `Thumbs.db`, on top of the repository's own ignore rules. Your `core.excludesFile` and `.git/info/exclude` are left alone, and files Git already tracks are still captured. A task whose `owns` names such a path, or a path inside one, still commits it; owning `pkg` alone does not claim `pkg/__pycache__`. The planner is also told to have the task that sets up a project own and create `.gitignore` when the repository has none for its build outputs.
 - **A check that left a background process running was reported as a timeout.** A command such as `sh -c "server & run-tests"` succeeded, but agengo waited for the background process to close its output and failed the check after `--timeout` (15 minutes by default). agengo now waits 2 seconds after the command exits, then stops what is left in its process group.
 
 ### Changed
