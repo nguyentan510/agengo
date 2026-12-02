@@ -450,6 +450,10 @@ pub fn adapter() -> Result<()> {
                         "sanitize"
                     }
                 ),
+                // An empty file fails `test -s`; the retry sees the failure.
+                "empty-first-build" if request["context"]["last_failure"].is_null() => {
+                    String::new()
+                }
                 // The attempt id makes every retry a real change.
                 _ => format!(
                     "Output for {} ({})\n",

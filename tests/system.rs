@@ -68,6 +68,10 @@ fn main() -> Result<()> {
         ),
         ("decision_b_amends_plan", decision_b_amends_plan),
         (
+            "retry_build_receives_last_failure",
+            retry_build_receives_last_failure,
+        ),
+        (
             "incident_is_answerable_by_code",
             incident_is_answerable_by_code,
         ),
@@ -793,6 +797,50 @@ fn decision_b_amends_plan() -> Result<()> {
         revised["tasks"][0]["goal"]
     );
     assert_eq!(status["decisions"][0]["note"], "Use the new layout");
+    Ok(())
+}
+
+fn retry_build_receives_last_failure() -> Result<()> {
+    let repo = RepoFixture::new("empty-first-build")?;
+    repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 2, &[])?;
+    let status = repo.status()?;
+    let failed = attempts(&status, "build_verify")?;
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0]["state"], "failed");
+    let candidate = status["build_handoffs"][0]["candidate"].clone();
+    let code = status["requests"][0]["code"]
+        .as_str()
+        .context("missing decision request")?;
+    repo.cli(
+        0,
+        &[
+            "respond",
+            "demo",
+            code,
+            "--choice",
+            "A",
+            "--note",
+            "Write the output",
+        ],
+    )?;
+    repo.cli(0, &["resume", "demo"])?;
+
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    let builds = attempts(&status, "build")?;
+    assert_eq!(builds.len(), 2);
+    assert!(builds[0]["request"]["context"]
+        .get("last_failure")
+        .is_none());
+    let last = &builds[1]["request"]["context"]["last_failure"];
+    assert_eq!(last["phase"], "build_verify");
+    assert_eq!(last["command"], json!(["test", "-s", "out/a.txt"]));
+    assert_eq!(last["exit"], 1);
+    assert!(last["output_tail"].is_string());
+    assert_eq!(last["head"], candidate);
+    for review in attempts(&status, "review")? {
+        assert!(review["request"]["context"].get("last_failure").is_none());
+    }
     Ok(())
 }
 

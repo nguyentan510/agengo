@@ -512,18 +512,10 @@ impl<'a> Engine<'a> {
             // Checks run code the agents wrote.
             self.guard()?;
             if !success {
-                let detail = string_or_empty(&report["stderr"]).trim();
-                let detail = if detail.is_empty() {
-                    string_or_empty(&report["stdout"]).trim()
-                } else {
-                    detail
-                };
-                let mut tail: Vec<_> = detail.chars().rev().take(1500).collect();
-                tail.reverse();
                 let message = format!(
                     "check failed ({})\n{}",
                     json!(command),
-                    tail.into_iter().collect::<String>()
+                    context::last_chars(context::failure_text(&report), 1500)
                 );
                 if let Err(error) = result {
                     if error.downcast_ref::<std::io::Error>().is_some_and(|error| {
@@ -612,6 +604,11 @@ impl<'a> Engine<'a> {
             request.decisions = json!(self.store.rows("SELECT id,note FROM decisions WHERE run_id=? AND (task_id IS NULL OR task_id=?) ORDER BY id",
                 &[&self.id,&task_id])?);
             request.context = context::packet(self.store,self.id,task)?;
+            if role == Role::Build {
+                if let Some(failure) = context::last_failure(self.store,self.id,task_id)? {
+                    request.context["last_failure"] = failure;
+                }
+            }
             let mut applied = None;
             if let Some(pending) = self.store.pending(self.id,Some(task_id))?.filter(|row| row["state"] == "received") {
                 request.human_request_id = pending["id"].as_i64();

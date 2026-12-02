@@ -88,11 +88,30 @@
           }
         }}
       }
+    },
+    {
+      "if": {"properties": {"role": {"const": "build"}}},
+      "then": {"properties": {"context": {"properties": {"last_failure": {"$ref": "#/$defs/last_failure", "description": "The most recent failed check of this task that is newer than its latest build attempt. Omitted on the first attempt and when no check failed since."}}}}}
+    },
+    {
+      "if": {"properties": {"role": {"const": "review"}}},
+      "then": {"properties": {"context": {"not": {"required": ["last_failure"]}}}}
     }
   ],
   "$defs": {
     "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"},
     "sha": {"type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"},
-    "edge": {"type": "object", "required": ["task_id"], "properties": {"task_id": {"$ref": "#/$defs/id"}}}
+    "edge": {"type": "object", "required": ["task_id"], "properties": {"task_id": {"$ref": "#/$defs/id"}}},
+    "last_failure": {
+      "type": "object",
+      "required": ["phase", "command", "exit", "output_tail", "head"],
+      "properties": {
+        "phase": {"enum": ["build_verify_setup", "build_verify", "integration_setup", "integration"]},
+        "command": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "The failing check's argv."},
+        "exit": {"type": ["integer", "null"], "description": "The exit code; null when the command could not run."},
+        "output_tail": {"type": "string", "maxLength": 4000, "description": "The last 4000 characters of stderr, or of stdout when stderr is empty."},
+        "head": {"$ref": "#/$defs/sha", "description": "The candidate commit the check ran on."}
+      }
+    }
   }
 }

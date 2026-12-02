@@ -3,7 +3,7 @@ use crate::{
     contract::{identifier, owns, string_or_empty, text},
     plan::{Plan, Task},
     process::Repo,
-    store::Store,
+    store::{parse, Store},
 };
 use anyhow::{bail, Result};
 use rusqlite::params;
@@ -171,6 +171,52 @@ pub fn packet(store: &Store, run: &str, task: &Task) -> Result<Value> {
         packet["spec"] = spec;
     }
     Ok(packet)
+}
+
+/// The most recent failed task check that is newer than the task's latest
+/// build attempt, shaped for the next build request. `None` when there is none.
+pub fn last_failure(store: &Store, run: &str, task: &str) -> Result<Option<Value>> {
+    let Some(row) = store.one(
+        "SELECT a.role,a.request,a.result FROM attempts a
+        WHERE a.run_id=? AND a.task_id=? AND a.state='failed'
+        AND a.role IN ('build_verify_setup','build_verify','integration_setup','integration')
+        AND a.rowid>COALESCE((SELECT MAX(b.rowid) FROM attempts b
+            WHERE b.run_id=a.run_id AND b.task_id=a.task_id AND b.role='build'),0)
+        ORDER BY a.rowid DESC LIMIT 1",
+        &[&run, &task],
+    )?
+    else {
+        return Ok(None);
+    };
+    let request = parse(&row["request"])?;
+    let result = parse(&row["result"])?;
+    Ok(Some(json!({
+        "phase": row["role"],
+        "command": request["command"],
+        "exit": result["exit"],
+        "output_tail": last_chars(failure_text(&result), LAST_FAILURE_CHARS),
+        "head": request["head"],
+    })))
+}
+
+/// Characters of a failed check's output kept for the Builder.
+const LAST_FAILURE_CHARS: usize = 4000;
+
+/// What a failed check reports: its stderr, or its stdout when stderr is empty.
+pub(crate) fn failure_text(report: &Value) -> &str {
+    let stderr = string_or_empty(&report["stderr"]).trim();
+    if stderr.is_empty() {
+        string_or_empty(&report["stdout"]).trim()
+    } else {
+        stderr
+    }
+}
+
+/// The last `limit` characters of `text`.
+pub(crate) fn last_chars(text: &str, limit: usize) -> String {
+    let mut tail: Vec<_> = text.chars().rev().take(limit).collect();
+    tail.reverse();
+    tail.into_iter().collect()
 }
 
 /// Severity of a stored finding. Findings recorded before severities existed
@@ -394,6 +440,18 @@ mod tests {
         // A still-open finding is reason enough, alongside advisory ones.
         review(&["F-01"], "changes_requested", vec![finding(Some("low"))])?;
         Ok(())
+    }
+
+    #[test]
+    fn failure_text_prefers_stderr_and_last_chars_counts_characters() {
+        assert_eq!(
+            failure_text(&json!({"stdout":" out ","stderr":" err\n"})),
+            "err"
+        );
+        assert_eq!(failure_text(&json!({"stdout":" out\n","stderr":""})), "out");
+        assert_eq!(failure_text(&json!({"exit":null})), "");
+        assert_eq!(last_chars("héllo", 3), "llo");
+        assert_eq!(last_chars("ab", 4), "ab");
     }
 
     #[test]
