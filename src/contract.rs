@@ -277,10 +277,14 @@ fn strings(value: &Value, label: &str, required: bool) -> Result<Value> {
     Ok(value.clone())
 }
 fn commands(value: &Value, label: &str, required: bool) -> Result<Value> {
-    let values = value
-        .as_array()
-        .filter(|v| !required || !v.is_empty())
-        .ok_or_else(|| anyhow!("{label} must be an argv list"))?;
+    let values = value.as_array().ok_or_else(|| {
+        anyhow!(
+            "{label} must be a list of commands, each an argv list such as [[\"cargo\", \"test\"]]"
+        )
+    })?;
+    if required && values.is_empty() {
+        bail!("{label} is missing or empty; add at least one command, such as [[\"cargo\", \"test\"]]");
+    }
     for item in values {
         strings(item, label, true)?;
     }
