@@ -179,7 +179,7 @@ pub fn last_failure(store: &Store, run: &str, task: &str) -> Result<Option<Value
     let Some(row) = store.one(
         "SELECT a.role,a.request,a.result FROM attempts a
         WHERE a.run_id=? AND a.task_id=? AND a.state='failed'
-        AND a.role IN ('build_verify_setup','build_verify','integration_setup','integration')
+        AND a.role IN ('build_verify_setup','build_verify','action_verify','integration_setup','integration')
         AND a.rowid>COALESCE((SELECT MAX(b.rowid) FROM attempts b
             WHERE b.run_id=a.run_id AND b.task_id=a.task_id AND b.role='build'),0)
         ORDER BY a.rowid DESC LIMIT 1",
@@ -508,6 +508,25 @@ mod tests {
         assert_eq!(shown["command"], json!(["check", "f2"]));
         assert_eq!(shown["head"], "head-f2");
         assert_eq!(shown["output_tail"], "boom f2");
+
+        // A newer failed row from a non-check role has no command and must
+        // not replace the check.
+        store.0.execute(
+            "INSERT INTO attempts VALUES (?,?,?,?,?,?,?)",
+            params![
+                "dup1",
+                "r",
+                "a",
+                "integration_duplicates",
+                "failed",
+                json!({"head":"head-dup1"}).to_string(),
+                json!({"exit":null,"stderr":"duplicates"}).to_string()
+            ],
+        )?;
+        let shown =
+            last_failure(&store, "r", "a")?.context("failure before a newer non-check row")?;
+        assert_eq!(shown["phase"], "integration");
+        assert_eq!(shown["command"], json!(["check", "f2"]));
 
         // A passing check newer than the failure does not replace it.
         let passed = json!({"command":["check","ok1"],"head":"head-ok1"});
