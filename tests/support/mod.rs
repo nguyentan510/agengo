@@ -427,6 +427,12 @@ pub fn adapter() -> Result<()> {
     }
     let response = match request["role"].as_str() {
         Some("specify") => specify(&request, &scenario)?,
+        // Blocks on a missing verifier until a person answers, then builds.
+        Some("build") if scenario == "action-then-verify" && !answered(&request) => json!({
+            "status":"blocked", "head":head, "summary":"The verifier is not ready",
+            "blocker":{"kind":"action", "recommendation":"Make the verifier available",
+                "reason":"The builder cannot run the checks", "recommended_choice":null, "alternative":null}
+        }),
         Some("build") if scenario == "decide-first" && !answered(&request) => json!({
             "status":"blocked", "head":head, "summary":"Two valid approaches",
             "blocker":{"kind":"decision","recommendation":"Keep the plan","reason":"Smaller change",
@@ -450,6 +456,10 @@ pub fn adapter() -> Result<()> {
                         "sanitize"
                     }
                 ),
+                // An empty file fails `test -s`; the retry sees the failure.
+                "empty-first-build" if request["context"]["last_failure"].is_null() => {
+                    String::new()
+                }
                 // The attempt id makes every retry a real change.
                 _ => format!(
                     "Output for {} ({})\n",

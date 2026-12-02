@@ -3,7 +3,7 @@ use crate::{
     contract::{identifier, owns, string_or_empty, text},
     plan::{Plan, Task},
     process::Repo,
-    store::Store,
+    store::{parse, Store},
 };
 use anyhow::{bail, Result};
 use rusqlite::params;
@@ -173,6 +173,52 @@ pub fn packet(store: &Store, run: &str, task: &Task) -> Result<Value> {
     Ok(packet)
 }
 
+/// The most recent failed task check that is newer than the task's latest
+/// build attempt, shaped for the next build request. `None` when there is none.
+pub fn last_failure(store: &Store, run: &str, task: &str) -> Result<Option<Value>> {
+    let Some(row) = store.one(
+        "SELECT a.role,a.request,a.result FROM attempts a
+        WHERE a.run_id=? AND a.task_id=? AND a.state='failed'
+        AND a.role IN ('build_verify_setup','build_verify','action_verify','integration_setup','integration')
+        AND a.rowid>COALESCE((SELECT MAX(b.rowid) FROM attempts b
+            WHERE b.run_id=a.run_id AND b.task_id=a.task_id AND b.role='build'),0)
+        ORDER BY a.rowid DESC LIMIT 1",
+        &[&run, &task],
+    )?
+    else {
+        return Ok(None);
+    };
+    let request = parse(&row["request"])?;
+    let result = parse(&row["result"])?;
+    Ok(Some(json!({
+        "phase": row["role"],
+        "command": request["command"],
+        "exit": result["exit"],
+        "output_tail": last_chars(failure_text(&result), LAST_FAILURE_CHARS),
+        "head": request["head"],
+    })))
+}
+
+/// Characters of a failed check's output kept for the Builder.
+const LAST_FAILURE_CHARS: usize = 4000;
+
+/// What a failed check reports: its stderr, or its stdout when stderr is empty.
+pub(crate) fn failure_text(report: &Value) -> &str {
+    let stderr = string_or_empty(&report["stderr"]).trim();
+    if stderr.is_empty() {
+        string_or_empty(&report["stdout"]).trim()
+    } else {
+        stderr
+    }
+}
+
+/// The last `limit` characters of `text`.
+pub(crate) fn last_chars(text: &str, limit: usize) -> String {
+    let mut tail: Vec<_> = text.chars().rev().take(limit).collect();
+    tail.reverse();
+    tail.into_iter().collect()
+}
+
 /// Severity of a stored finding. Findings recorded before severities existed
 /// have none and count as `high`, which blocks, as they did then. Metrics
 /// use the same rule.
@@ -325,6 +371,7 @@ pub fn supersede(store: &Store, id: &str, before: &Task, after: Option<&Task>) -
 mod tests {
     use super::*;
     use crate::contract::validate_plan;
+    use anyhow::Context;
     use std::path::PathBuf;
 
     fn request(open: &[&str]) -> Result<Assignment> {
@@ -397,8 +444,112 @@ mod tests {
     }
 
     #[test]
+    fn failure_text_prefers_stderr_and_last_chars_counts_characters() {
+        assert_eq!(
+            failure_text(&json!({"stdout":" out ","stderr":" err\n"})),
+            "err"
+        );
+        assert_eq!(failure_text(&json!({"stdout":" out\n","stderr":""})), "out");
+        assert_eq!(failure_text(&json!({"exit":null})), "");
+        assert_eq!(last_chars("héllo", 3), "llo");
+        assert_eq!(last_chars("ab", 4), "ab");
+    }
+
+    #[test]
     fn stored_findings_without_severity_block() {
         assert!(is_blocking(&json!({"acceptance_id":"AC-1"})));
         assert!(!is_blocking(&json!({"severity":"medium"})));
+    }
+
+    fn attempt_store() -> Result<Store> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch(crate::contract::STATE_SQL)?;
+        Ok(Store(db))
+    }
+
+    fn record(store: &Store, id: &str, task: &str, role: &str, state: &str) -> Result<()> {
+        let request = json!({"command":["check",id],"head":format!("head-{id}")});
+        let result = json!({"exit":1,"stderr":format!("boom {id}"),"stdout":""});
+        store.0.execute(
+            "INSERT INTO attempts VALUES (?,?,?,?,?,?,?)",
+            params![
+                id,
+                "r",
+                task,
+                role,
+                state,
+                request.to_string(),
+                result.to_string()
+            ],
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn last_failure_is_only_the_failure_newer_than_the_latest_build() -> Result<()> {
+        let store = attempt_store()?;
+        assert!(last_failure(&store, "r", "a")?.is_none());
+
+        record(&store, "f1", "a", "build_verify", "failed")?;
+        let shown = last_failure(&store, "r", "a")?.context("failure before any build")?;
+        assert_eq!(shown["command"], json!(["check", "f1"]));
+
+        record(&store, "b1", "a", "build", "done")?;
+        assert!(last_failure(&store, "r", "a")?.is_none());
+
+        record(&store, "other", "b", "integration", "failed")?;
+        record(&store, "review1", "a", "review", "failed")?;
+        record(&store, "b2", "a", "build", "failed")?;
+        assert!(last_failure(&store, "r", "a")?.is_none());
+
+        record(&store, "f2", "a", "integration", "failed")?;
+        let shown = last_failure(&store, "r", "a")?.context("failure after latest build")?;
+        assert_eq!(shown["phase"], "integration");
+        assert_eq!(shown["command"], json!(["check", "f2"]));
+        assert_eq!(shown["head"], "head-f2");
+        assert_eq!(shown["output_tail"], "boom f2");
+
+        // A newer failed row from a non-check role has no command and must
+        // not replace the check.
+        store.0.execute(
+            "INSERT INTO attempts VALUES (?,?,?,?,?,?,?)",
+            params![
+                "dup1",
+                "r",
+                "a",
+                "integration_duplicates",
+                "failed",
+                json!({"head":"head-dup1"}).to_string(),
+                json!({"exit":null,"stderr":"duplicates"}).to_string()
+            ],
+        )?;
+        let shown =
+            last_failure(&store, "r", "a")?.context("failure before a newer non-check row")?;
+        assert_eq!(shown["phase"], "integration");
+        assert_eq!(shown["command"], json!(["check", "f2"]));
+
+        // A passing check newer than the failure does not replace it.
+        let passed = json!({"command":["check","ok1"],"head":"head-ok1"});
+        let passed_result = json!({"exit":0,"stderr":"","stdout":"fine"});
+        store.0.execute(
+            "INSERT INTO attempts VALUES (?,?,?,?,?,?,?)",
+            params![
+                "ok1",
+                "r",
+                "a",
+                "integration_setup",
+                "ok",
+                passed.to_string(),
+                passed_result.to_string()
+            ],
+        )?;
+        let shown =
+            last_failure(&store, "r", "a")?.context("failure before a newer passing check")?;
+        assert_eq!(shown["phase"], "integration");
+        assert_eq!(shown["command"], json!(["check", "f2"]));
+        assert_eq!(shown["exit"], 1);
+        assert_eq!(shown["head"], "head-f2");
+        assert_eq!(shown["output_tail"], "boom f2");
+        Ok(())
     }
 }
