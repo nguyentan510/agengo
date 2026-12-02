@@ -3,12 +3,17 @@ use serde_json::{json, Value};
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
-    process::{Command, Output},
+    process::{Child, Command, Output, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 use tempfile::TempDir;
 
 const FIXTURE_FLAG: &str = "AGENGO_SYSTEM_TEST_AGENT";
 const FIXTURE_SCENARIO: &str = "AGENGO_SYSTEM_TEST_SCENARIO";
+/// Path the `hang-build` builder creates when it starts; it waits until
+/// `<path>.release` exists and writes `<path>.gone` before it exits.
+const FIXTURE_MARKER: &str = "AGENGO_SYSTEM_TEST_MARKER";
 
 pub struct RepoFixture {
     directory: TempDir,
@@ -115,6 +120,25 @@ impl RepoFixture {
         self.cli(expected, &args)
     }
 
+    /// Start run `demo` in the background, as a person would in another
+    /// terminal, so a test can kill its coordinator. `marker` is passed to
+    /// the `hang-build` builder.
+    pub fn spawn(&self, plan: &Value, marker: &Path) -> Result<Child> {
+        let plan_path = self.write_plan("plan.json", plan)?;
+        let adapter = env::current_exe()?;
+        Ok(command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
+            .args(["run", &plan_path, "--id", "demo", "--agent"])
+            .arg(adapter)
+            .env(FIXTURE_FLAG, "1")
+            .env(FIXTURE_SCENARIO, self.scenario)
+            .env(FIXTURE_MARKER, marker)
+            .env("AGENGO_WORKTREES", self.worktrees())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?)
+    }
+
     /// Worktrees registered in the fixture repository besides the main one.
     pub fn extra_worktrees(&self) -> Result<usize> {
         Ok(self
@@ -170,6 +194,34 @@ fn output_text(output: Output, expected: i32, args: &[&str]) -> Result<String> {
         ));
     }
     Ok(stdout)
+}
+
+/// Wait up to a minute for `path` to exist.
+pub fn wait_for(path: &Path) -> Result<()> {
+    let started = Instant::now();
+    while !path.exists() {
+        ensure!(
+            started.elapsed() < Duration::from_secs(60),
+            "{} did not appear",
+            path.display()
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+pub fn release(marker: &Path) -> Result<()> {
+    fs::write(with_suffix(marker, ".release"), "")?;
+    // The builder leaves its worktree before agengo may remove it.
+    wait_for(&with_suffix(marker, ".gone"))?;
+    thread::sleep(Duration::from_millis(200));
+    Ok(())
 }
 
 pub fn plan(tasks: Vec<Value>) -> Value {
@@ -421,6 +473,21 @@ pub fn adapter() -> Result<()> {
     let request: Value = serde_json::from_reader(io::stdin().lock())?;
     let scenario = env::var(FIXTURE_SCENARIO).unwrap_or_default();
     let head = &request["head"];
+    // Stand in for a long build while the test kills the coordinator; a
+    // build started without the marker (by `resume`) runs normally.
+    if let Some(marker) = env::var_os(FIXTURE_MARKER).filter(|_| request["role"] == "build") {
+        let marker = PathBuf::from(marker);
+        let release = with_suffix(&marker, ".release");
+        if !release.exists() {
+            fs::write(&marker, "")?;
+            let started = Instant::now();
+            while !release.exists() && started.elapsed() < Duration::from_secs(120) {
+                thread::sleep(Duration::from_millis(50));
+            }
+            fs::write(with_suffix(&marker, ".gone"), "")?;
+            bail!("the build was abandoned");
+        }
+    }
     if scenario == "crash-once" && !answered(&request) {
         bail!("simulated agent crash");
     }

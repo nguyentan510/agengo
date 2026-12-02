@@ -13,6 +13,10 @@ fn main() -> Result<()> {
     }
 
     let cases: &[SystemCase] = &[
+        (
+            "undriven_run_shows_resume_hint",
+            undriven_run_shows_resume_hint,
+        ),
         ("plan_rejects_unknown_fields", plan_rejects_unknown_fields),
         ("approval_blocks_dispatch", approval_blocks_dispatch),
         (
@@ -203,6 +207,71 @@ fn plan_rejects_unknown_fields() -> Result<()> {
     Ok(())
 }
 
+/// A coordinator killed mid-build (as when the machine runs out of process
+/// resources) leaves the run `running`; status and inbox say so and suggest
+/// resume, without resuming or writing anything themselves.
+fn undriven_run_shows_resume_hint() -> Result<()> {
+    let repo = RepoFixture::new("hang-build")?;
+    let marker = repo.path("build-started");
+    let mut coordinator = repo.spawn(&plan(vec![task("a", "out/a.txt", &[])]), &marker)?;
+    let result = (|| -> Result<()> {
+        support::wait_for(&marker)?;
+        let status = repo.status()?;
+        assert_eq!(status["run"]["state"], "running");
+        assert_eq!(status["driven"], true);
+        assert_eq!(status["resume_command"], Value::Null);
+        let text = repo.cli(0, &["status", "demo"])?;
+        ensure!(!text.contains("No agengo process"), "{text}");
+
+        coordinator.kill()?;
+        coordinator.wait()?;
+        let status = repo.status()?;
+        assert_eq!(status["run"]["state"], "running");
+        assert_eq!(status["driven"], false);
+        assert_eq!(status["resume_command"], "agengo resume demo");
+        let text = repo.cli(0, &["status", "demo"])?;
+        ensure!(
+            text.contains("- No agengo process drives this run")
+                && text.contains("Continue it with agengo resume demo."),
+            "{text}"
+        );
+        ensure!(
+            text.contains("- Stalled: build attempt ") && text.contains(" for a is marked active"),
+            "{text}"
+        );
+        let inbox = repo.cli(0, &["inbox", "demo"])?;
+        ensure!(
+            inbox.contains("No agengo process drives this run")
+                && inbox.contains("agengo resume demo"),
+            "{inbox}"
+        );
+        let inbox: Value = serde_json::from_str(&repo.cli(0, &["inbox", "demo", "--json"])?)?;
+        assert_eq!(inbox["resume_command"], "agengo resume demo");
+        // Reading the status twice wrote nothing: the attempt is still active.
+        let active = repo.status()?["attempts"]
+            .as_array()
+            .context("attempts missing")?
+            .iter()
+            .filter(|attempt| attempt["state"] == "active")
+            .count();
+        assert_eq!(active, 1);
+        Ok(())
+    })();
+    let _ = coordinator.kill();
+    let _ = coordinator.wait();
+    support::release(&marker)?;
+    result?;
+
+    repo.cli(0, &["resume", "demo"])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    assert_eq!(status["driven"], false);
+    assert_eq!(status["resume_command"], Value::Null);
+    let text = repo.cli(0, &["status", "demo"])?;
+    ensure!(!text.contains("No agengo process"), "{text}");
+    Ok(())
+}
+
 fn approval_blocks_dispatch() -> Result<()> {
     let repo = RepoFixture::new("")?;
     repo.start(
@@ -213,6 +282,9 @@ fn approval_blocks_dispatch() -> Result<()> {
 
     let status = repo.status()?;
     assert_eq!(status["run"]["state"], "awaiting_approval");
+    // Stopped for approval on purpose: not driven, and no resume hint.
+    assert_eq!(status["driven"], false);
+    assert_eq!(status["resume_command"], Value::Null);
     assert_eq!(status["attempts"], json!([]));
     assert_eq!(status["branch_tip"], Value::Null);
     let inbox: Value = serde_json::from_str(&repo.cli(0, &["inbox", "demo", "--json"])?)?;
