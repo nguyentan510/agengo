@@ -91,6 +91,7 @@ fn main() -> Result<()> {
         ),
         ("spec_depth_sets_the_limits", spec_depth_sets_the_limits),
         ("plan_from_spec_is_traced", plan_from_spec_is_traced),
+        ("principles_reach_the_agents", principles_reach_the_agents),
         (
             "plan_questions_go_back_to_the_spec",
             plan_questions_go_back_to_the_spec,
@@ -892,7 +893,7 @@ fn init_installs_skill_and_runs_record_auth() -> Result<()> {
         "{agents}"
     );
     let again = repo.cli(0, &["init"])?;
-    assert_eq!(again.matches(": unchanged").count(), 3, "{again}");
+    assert_eq!(again.matches(": unchanged").count(), 4, "{again}");
 
     // Runs default to the subscription login, and resume reads the stored mode.
     repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 0, &[])?;
@@ -1444,6 +1445,41 @@ fn plan_questions_go_back_to_the_spec() -> Result<()> {
     let draft: Value = serde_json::from_str(&repo.cli(0, &plan)?)?;
     assert!(draft.get("questions").is_none(), "{draft}");
     assert_eq!(draft["spec"]["stories"], json!(["US-1"]));
+    Ok(())
+}
+
+fn principles_reach_the_agents() -> Result<()> {
+    let adapter = env::current_exe()?;
+    let agent = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+    let repo = RepoFixture::new("principles")?;
+    let first = repo.cli(0, &["init"])?;
+    assert!(first.contains(".agengo/principles.md: created"), "{first}");
+    let path = repo.path("repo/.agengo/principles.md");
+    let template = fs::read_to_string(&path)?;
+    assert!(template.contains("## Commands"), "{template}");
+
+    fs::write(
+        &path,
+        // Line endings depend on the checkout, so match the heading alone.
+        template.replacen(
+            "## Commands",
+            "## Commands\n\nRun the tests with python3 -m unittest.\n",
+            1,
+        ),
+    )?;
+    let again = repo.cli(0, &["init"])?;
+    assert!(
+        again.contains(".agengo/principles.md: unchanged"),
+        "{again}"
+    );
+    assert!(fs::read_to_string(&path)?.contains("python3 -m unittest"));
+
+    // The fixture adapter checks that both agents receive the principles.
+    repo.cli(2, &["spec", "--idea", "Shop sales app", "--agent", agent])?;
+    approved_spec(&repo)?;
+    repo.cli(0, &["plan", "--spec", "spec.yaml", "--agent", agent])?;
     Ok(())
 }
 

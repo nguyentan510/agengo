@@ -1,6 +1,6 @@
 # Thiết kế: tầng Spec (làm rõ yêu cầu trước khi lập kế hoạch)
 
-Trạng thái: **giai đoạn 1 và 2 đã triển khai** (`agengo spec`, `plan --spec`, cổng C0–C4); giai đoạn 3 xong một phần (skill, AGENTS.md, docs), còn `--interactive`, `principles.md` và ghi ngược câu trả lời · 2026-12-01
+Trạng thái: **giai đoạn 1 và 2 đã triển khai** (`agengo spec`, `plan --spec`, cổng C0–C4); giai đoạn 3 xong một phần (skill, AGENTS.md, docs), còn `--interactive` và ghi ngược câu trả lời · 2026-12-01
 
 ## 1. Vấn đề
 
@@ -33,7 +33,7 @@ Không mục tiêu:
 | D8 | Story có ưu tiên P1/P2/P3. `plan --stories` cắt lát |
 | D9 | FR được chọn mà không có AC nào phủ là **lỗi**. AC không có `refs` là **cảnh báo**. SC đi tới reviewer |
 | D10 | Câu trả lời ở inbox trong lúc run được ghi ngược vào spec: giai đoạn 3 |
-| D11 | `.agengo/principles.md` là ngữ cảnh dự án: giai đoạn 3 |
+| D11 | `.agengo/principles.md` là ngữ cảnh dự án: ✅ đã làm (`init` tạo mẫu, `spec` và `plan` gửi cho agent) |
 
 ## 4. Luồng người dùng
 
@@ -276,6 +276,6 @@ Dùng hạ tầng [tests/system.rs](../../tests/system.rs) với adapter giả q
 
 ## 12. Câu hỏi còn mở
 
-- Ai viết `.agengo/principles.md`: `init` sinh mẫu rỗng để người dùng hoặc Claude điền, hay gọi agent để quét repo? Khuyến nghị: bắt đầu bằng mẫu rỗng, vì `init` hiện chạy không cần mạng.
+- ~~Ai viết `.agengo/principles.md`?~~ Đã chốt: `init` tạo mẫu rỗng, skill đề nghị điền từ repo và chỉ ghi khi người dùng đồng ý.
 - Có nên để `plan --goal` gợi ý chạy `agengo spec` khi goal ngắn (ví dụ dưới 15 từ)? Khuyến nghị: không đưa vào CLI, để SKILL.md quyết định.
 - ~~Ngưỡng 5 câu và 3 vòng có cần đưa thành cờ dòng lệnh không?~~ Đã giải quyết bằng `--depth quick|standard|deep`.

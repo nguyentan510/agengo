@@ -6,11 +6,14 @@
 //! that read `.agents/skills/` look for skills, and adds a short section to
 //! `AGENTS.md` for agents that read only that file. Re-running `init`
 //! refreshes everything it wrote and leaves the rest of `AGENTS.md` alone.
+//! It also creates an empty `.agengo/principles.md` for the project's own
+//! rules, and never overwrites one that exists.
 
 use anyhow::{Context, Result};
 use std::{fs, path::Path};
 
 pub const SKILL: &str = include_str!("../specs/skill/SKILL.md");
+const PRINCIPLES_TEMPLATE: &str = include_str!("../specs/principles-template.md");
 
 const SKILL_PATHS: [&str; 2] = [
     ".claude/skills/agengo/SKILL.md",
@@ -56,6 +59,15 @@ pub fn install(root: &Path, agents_md: bool) -> Result<Vec<(String, Change)>> {
     for relative in SKILL_PATHS {
         changes.push((relative.to_owned(), write(&root.join(relative), SKILL)?));
     }
+    // The principles belong to the project: create the template once and
+    // leave the file alone afterwards.
+    let principles = root.join(crate::spec::PRINCIPLES_PATH);
+    let change = if principles.exists() {
+        Change::Unchanged
+    } else {
+        write(&principles, PRINCIPLES_TEMPLATE)?
+    };
+    changes.push((crate::spec::PRINCIPLES_PATH.to_owned(), change));
     if agents_md {
         let path = root.join("AGENTS.md");
         let existing = match fs::read_to_string(&path) {
@@ -80,6 +92,10 @@ pub fn report(changes: &[(String, Change)]) {
     }
     println!(
         "- Agents that load skills or AGENTS.md now know when to call agengo. Commit these files so everyone working in the repository gets them."
+    );
+    println!(
+        "- Fill in {} with your stack, commands and conventions; agengo gives it to the agents that write specs and plans.",
+        crate::spec::PRINCIPLES_PATH
     );
 }
 
@@ -166,9 +182,15 @@ mod tests {
         let again = install(root.path(), true)?;
         assert!(again.iter().all(|(_, change)| *change == Change::Unchanged));
 
+        // The project's own principles are never overwritten.
+        let principles = root.path().join(crate::spec::PRINCIPLES_PATH);
+        fs::write(&principles, "## Stack\nRust\n")?;
+        install(root.path(), true)?;
+        assert_eq!(fs::read_to_string(&principles)?, "## Stack\nRust\n");
+
         let other = tempfile::tempdir()?;
         let without = install(other.path(), false)?;
-        assert_eq!(without.len(), 2);
+        assert_eq!(without.len(), 3);
         assert!(!other.path().join("AGENTS.md").exists());
         Ok(())
     }

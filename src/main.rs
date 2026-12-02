@@ -300,7 +300,8 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
         let repo = Repo::open(cwd)?;
         let profile = contract::profile(args.roles.as_deref())?;
         let agent = adapter::executable(args.agent.as_deref())?;
-        let mut request = json!({"schema_version":1,"role":"plan","context":args.context});
+        let mut request = json!({"schema_version":1,"role":"plan","context":args.context,
+            "principles":spec::principles(&repo.root)?});
         let mut spec_ref = None;
         if let Some(path) = &args.spec {
             let spec = spec::load(path)?;

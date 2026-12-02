@@ -149,7 +149,7 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 | `metrics --all [--json]` | One row per run in the state database, a combined row and per-model rows (see [Metrics](#metrics)) |
 | `clean ID` | Remove the run's worktrees, and its temporary refs once the run is delivered |
 | `roles [--file F]` | Validate a custom role catalog and its prompts |
-| `init [--no-agents-md]` | Install the agengo skill and an `AGENTS.md` section (see [Agent integration](#agent-integration)) |
+| `init [--no-agents-md]` | Install the agengo skill and an `AGENTS.md` section, and create `.agengo/principles.md` (see [Agent integration](#agent-integration)) |
 
 `-C <dir>` selects the repository; the default is the current directory.
 
@@ -348,6 +348,10 @@ Coding agents only use tools they know about. `agengo init` installs the agengo 
 It also adds a section between `<!-- agengo:begin -->` and `<!-- agengo:end -->` to `AGENTS.md` (created if missing) for agents that read only that file; `--no-agents-md` skips it. Re-running `init` after upgrading agengo refreshes these files. Commit them so everyone working in the repository gets them.
 
 The skill tells the agent to use agengo for multi-task work or when the user mentions agengo or a plan, to settle a rough idea with `agengo spec` first (asking each question through the agent's multiple-choice prompt, `AskUserQuestion` in Claude Code, and leaving the answers and the approval to the user), to get the user's approval of the plan before running it, to put each `Y-xx` request to the user, and to report an agengo failure rather than building the tasks itself.
+
+### Project principles
+
+`agengo init` also creates `.agengo/principles.md`, a short template with four sections: **Stack**, **Commands**, **Conventions** and **Never**. Fill in what applies, in any language. agengo sends the file, without its guidance comments, to the agents that write specs (`agengo spec`) and plans (`agengo plan`), so they use your test commands and conventions instead of guessing them, and do not ask about what the file settles. While every section is empty, agengo ignores the file; it rejects one longer than 32 KiB. Re-running `init` never overwrites it. The skill offers to fill it from the repository the first time, and writes it only after you agree.
 
 ## Authentication
 

@@ -11,6 +11,15 @@ default), runs the plan's `verify` commands, starts a second agent to review
 the exact commit, and merges passing work into the local branch `af/<run-id>`.
 It never touches `main` and never pushes.
 
+## Before the first spec or plan in a repository
+
+agengo gives `.agengo/principles.md` (created by `agengo init`) to the agents
+that write specs and plans. If its sections are still empty, offer to fill
+them from what the repository shows: languages and versions, the commands
+to install, build and test, conventions, and anything agents must not do.
+Show the user the text and write the file only after they agree. Keep it
+short; it is read on every spec and plan.
+
 ## When the request is still a rough idea
 
 If the user describes an app or feature in a sentence or two, without saying
