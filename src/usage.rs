@@ -127,6 +127,18 @@ pub fn dollars(cost: f64) -> String {
     format!("${cost:.4}")
 }
 
+/// `describe`, preceded by the model the agent reported, for a command that
+/// makes one agent call (`spec`, `plan`).
+pub fn describe_call(usage: &Value) -> Option<String> {
+    let model = usage["model"]
+        .as_str()
+        .map(|model| format!("model {model}"));
+    match (model, describe(usage)) {
+        (Some(model), Some(rest)) => Some(format!("{model} · {rest}")),
+        (model, rest) => model.or(rest),
+    }
+}
+
 /// One-line human summary, or `None` when nothing was reported.
 pub fn describe(usage: &Value) -> Option<String> {
     let mut parts = Vec::new();
@@ -157,6 +169,23 @@ pub fn describe(usage: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_single_call_names_the_reported_model_first() {
+        assert_eq!(
+            describe_call(&json!({"model":"m","output_tokens":5,"cost_usd":0.5})).as_deref(),
+            Some("model m · tokens out 5 · $0.5000")
+        );
+        assert_eq!(
+            describe_call(&json!({"model":"m"})).as_deref(),
+            Some("model m")
+        );
+        assert_eq!(
+            describe_call(&json!({"output_tokens":5})).as_deref(),
+            Some("tokens out 5")
+        );
+        assert_eq!(describe_call(&json!({})), None);
+    }
 
     #[test]
     fn claude_envelope_maps_to_neutral_fields() {

@@ -213,19 +213,12 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
         spec["depth"] = json!(depth);
     }
     if command.approve {
-        let failures = readiness(&spec);
-        if !failures.is_empty() {
-            bail!(
-                "{} is not ready to approve:\n- {}",
-                path.display(),
-                failures.join("\n- ")
-            );
-        }
-        spec["approved"] = json!({"digest": digest(&spec), "at": timestamp()});
-        save(&path, &spec)?;
-        report(&spec, &path, command.json)?;
+        lock(&path, &mut spec)?;
+        report(&spec, &path, None, command.json)?;
         return Ok(0);
     }
+    // What the person approves next is the difference this round makes.
+    let before = (!fresh).then(|| spec.clone());
     let mut answers = apply_answers(&mut spec, &command.answers, command.proceed)?;
     answers.extend(apply_decisions(&mut spec, &command.decisions)?);
     if fresh || !answers.is_empty() {
@@ -250,6 +243,11 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
             "max_questions": if finalize { 0 } else { max_questions },
             "principles": principles(&repo.root)?,
         });
+        eprintln!(
+            "agengo: spec round {round} · {} · timeout {}s",
+            adapter::label(agent.as_deref(), command.auth),
+            command.timeout
+        );
         let invocation = adapter::invoke_measured(
             agent.as_deref(),
             command.auth,
@@ -258,7 +256,11 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
             command.timeout,
             &profile,
         );
-        if let Some(summary) = invocation.usage.as_ref().and_then(crate::usage::describe) {
+        if let Some(summary) = invocation
+            .usage
+            .as_ref()
+            .and_then(crate::usage::describe_call)
+        {
             eprintln!("agengo: spec round {round} used {summary}");
         }
         let reply = invocation.reply?;
@@ -267,16 +269,123 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
         spec["approved"] = Value::Null;
         validate(&spec)?;
         save(&path, &spec)?;
+        let revised = before.map(|before| changes(&before, &spec));
+        report(&spec, &path, revised.as_deref(), command.json)?;
+        return Ok(exit_code(&spec));
     } else if changed {
         spec["approved"] = Value::Null;
         save(&path, &spec)?;
     }
-    report(&spec, &path, command.json)?;
-    Ok(if array_or_empty(&spec["questions"]).is_empty() {
+    report(&spec, &path, None, command.json)?;
+    Ok(exit_code(&spec))
+}
+
+/// Exit code 2 while questions are open, as for `run`.
+fn exit_code(spec: &Value) -> i32 {
+    if array_or_empty(&spec["questions"]).is_empty() {
         0
     } else {
         2
-    })
+    }
+}
+
+/// Checks readiness and locks the spec with its digest.
+fn lock(path: &Path, spec: &mut Value) -> Result<()> {
+    let failures = readiness(spec);
+    if !failures.is_empty() {
+        bail!(
+            "{} is not ready to approve:\n- {}",
+            path.display(),
+            failures.join("\n- ")
+        );
+    }
+    spec["approved"] = json!({"digest": digest(spec), "at": timestamp()});
+    save(path, spec)
+}
+
+/// Shortest approval code agengo accepts: long enough that an edited spec
+/// cannot match the code shown for the reviewed one by chance.
+const APPROVAL_CODE_MIN: usize = 6;
+
+/// The code a person passes to approve exactly this version of the spec: the
+/// start of its digest.
+pub fn approval_code(spec: &Value) -> String {
+    digest(spec)["sha256:".len()..][..8].to_owned()
+}
+
+/// Approves the spec at `path` only if it is still the version whose approval
+/// code was shown, so what gets approved is what the person reviewed. An
+/// already approved spec with a matching code is left as it is.
+pub fn approve_shown(path: &Path, spec: &mut Value, code: &str) -> Result<()> {
+    let code = code.trim().to_ascii_lowercase();
+    if code.len() < APPROVAL_CODE_MIN || !code.chars().all(|c| c.is_ascii_hexdigit()) {
+        bail!(
+            "approval code {code:?} is not valid; use the code agengo spec printed for the version you reviewed"
+        );
+    }
+    let current = digest(spec);
+    if !current["sha256:".len()..].starts_with(&code) {
+        bail!(
+            "{} changed since approval code {code} was shown (it is now {}); review it again with agengo spec {}",
+            path.display(),
+            approval_code(spec),
+            shell_word(path)
+        );
+    }
+    if approved(spec) {
+        return Ok(());
+    }
+    lock(path, spec)
+}
+
+/// Items a revision added (`+`), removed (`-`) or changed (`~`) in the parts
+/// of the spec a person approves, one line each.
+pub fn changes(before: &Value, after: &Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    if before["problem"] != after["problem"] {
+        lines.push(format!("~ problem: {}", string_or_empty(&after["problem"])));
+    }
+    for (key, label) in [
+        ("stories", "title"),
+        ("requirements", "text"),
+        ("success_criteria", "text"),
+        ("assumptions", "text"),
+    ] {
+        let old = array_or_empty(&before[key]);
+        let new = array_or_empty(&after[key]);
+        let find =
+            |items: &[Value], id: &Value| items.iter().find(|item| item["id"] == *id).cloned();
+        for item in new {
+            let line = format!(
+                "{} {}",
+                string_or_empty(&item["id"]),
+                string_or_empty(&item[label])
+            );
+            match find(old, &item["id"]) {
+                None => lines.push(format!("+ {line}")),
+                Some(previous) if previous != *item => lines.push(format!("~ {line}")),
+                Some(_) => {}
+            }
+        }
+        for item in old.iter().filter(|item| find(new, &item["id"]).is_none()) {
+            lines.push(format!(
+                "- {} {}",
+                string_or_empty(&item["id"]),
+                string_or_empty(&item[label])
+            ));
+        }
+    }
+    for key in ["actors", "out_of_scope", "constraints", "feasibility"] {
+        let old = array_or_empty(&before[key]);
+        let new = array_or_empty(&after[key]);
+        for item in new.iter().filter(|item| !old.contains(item)) {
+            lines.push(format!("+ {key}: {}", string_or_empty(item)));
+        }
+        for item in old.iter().filter(|item| !new.contains(item)) {
+            lines.push(format!("- {key}: {}", string_or_empty(item)));
+        }
+    }
+    lines
 }
 
 fn empty(idea: &str) -> Value {
@@ -895,6 +1004,123 @@ pub fn planning_view(spec: &Value, stories: &[String]) -> Value {
     })
 }
 
+/// The last draft that `agengo plan --spec` returned with questions, kept in
+/// the state directory per spec and story selection. The next draft from the
+/// same spec revises it with the decisions recorded since, instead of
+/// starting over and possibly asking something new.
+pub struct Drafts {
+    file: PathBuf,
+    spec: String,
+    stories: Vec<String>,
+}
+
+/// How long a kept draft stays usable: about a week, longer than a planner
+/// question normally waits for its answer.
+const DRAFT_MAX_AGE: u64 = 7 * 24 * 60 * 60;
+
+fn now_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
+impl Drafts {
+    pub fn new(repo: &Repo, stored_path: &str, stories: &[String]) -> Self {
+        let key = format!("{stored_path}\n{}", stories.join(","));
+        let hash = Sha256::digest(key.as_bytes());
+        let name: String = hash[..8].iter().map(|byte| format!("{byte:02x}")).collect();
+        Self {
+            file: repo.data.join("drafts").join(format!("{name}.json")),
+            spec: stored_path.to_owned(),
+            stories: stories.to_vec(),
+        }
+    }
+
+    /// The kept draft for the planner, with the decisions the spec recorded
+    /// after it, or `None` when there is no usable draft or no decision since.
+    /// The draft is only a cache: one that cannot be read, belongs to another
+    /// selection or is older than `DRAFT_MAX_AGE` is ignored, never an error.
+    pub fn previous(&self, spec: &Value) -> Result<Option<Value>> {
+        let text = match fs::read_to_string(&self.file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                eprintln!(
+                    "agengo: warning: ignoring the kept draft {}: {error}",
+                    self.file.display()
+                );
+                return Ok(None);
+            }
+        };
+        let kept: Value = match serde_json::from_str(&text) {
+            Ok(kept) => kept,
+            Err(error) => {
+                eprintln!(
+                    "agengo: warning: ignoring the kept draft {}: {error}",
+                    self.file.display()
+                );
+                return Ok(None);
+            }
+        };
+        if kept["spec"] != json!(self.spec) || kept["stories"] != json!(self.stories) {
+            return Ok(None);
+        }
+        // An exchange left unfinished for long is not the one being resumed.
+        let saved = kept["saved_at"].as_u64().unwrap_or(0);
+        if now_seconds().saturating_sub(saved) > DRAFT_MAX_AGE {
+            return Ok(None);
+        }
+        let since = kept["round"].as_u64().unwrap_or(0);
+        let decisions: Vec<Value> = array_or_empty(&spec["clarifications"])
+            .iter()
+            .filter(|item| item["round"].as_u64().is_some_and(|round| round > since))
+            .map(|item| {
+                if item["question"] == DECISION {
+                    json!({"answer": item["answer"]})
+                } else {
+                    json!({"question": item["question"], "answer": item["answer"]})
+                }
+            })
+            .collect();
+        if decisions.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(json!({
+            "tasks": kept["tasks"], "questions": kept["questions"], "decisions": decisions,
+        })))
+    }
+
+    /// Keeps a draft that still has questions; `round` is the spec round it
+    /// was drafted from.
+    pub fn remember(&self, draft: &Value, round: &Value) -> Result<()> {
+        let parent = self.file.parent().context("draft path has no parent")?;
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
+        let kept = json!({
+            "spec": self.spec, "stories": self.stories, "round": round,
+            "saved_at": now_seconds(),
+            "tasks": draft["tasks"], "questions": draft["questions"],
+        });
+        // Write next to the target and rename, so an interrupted write never
+        // leaves a truncated draft behind.
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        file.write_all(&serde_json::to_vec_pretty(&kept)?)?;
+        file.persist(&self.file)
+            .with_context(|| format!("cannot write {}", self.file.display()))?;
+        Ok(())
+    }
+
+    /// Drops the kept draft once a complete plan exists.
+    pub fn forget(&self) -> Result<()> {
+        match fs::remove_file(&self.file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(error).with_context(|| format!("cannot remove {}", self.file.display()))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// How a plan names its spec: relative to the repository root when the file
 /// is inside it, so the plan works from any checkout.
 pub fn stored_path(path: &Path, root: &Path) -> Result<String> {
@@ -920,6 +1146,13 @@ pub fn coverage(plan: &Plan, root: &Path) -> Result<Option<(Value, Vec<String>)>
     let Some(reference) = &plan.spec else {
         return Ok(None);
     };
+    // A path inside the repository is stored relative; refuse one that climbs
+    // out with `..`. An absolute path is how `stored_path` names a spec that
+    // lives outside the repository.
+    if !Path::new(&reference.path).is_absolute() {
+        crate::contract::scope_path(&reference.path)
+            .with_context(|| format!("plan spec path {:?}", reference.path))?;
+    }
     let path = root.join(&reference.path);
     let spec = load(&path)?;
     if !approved(&spec) {
@@ -1064,11 +1297,7 @@ pub fn approved(spec: &Value) -> bool {
 }
 
 fn timestamp() -> String {
-    civil(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs()),
-    )
+    civil(now_seconds())
 }
 
 /// RFC 3339 UTC time from Unix seconds (Howard Hinnant's civil-from-days).
@@ -1100,17 +1329,27 @@ fn shell_word(path: &Path) -> String {
     }
 }
 
-fn report(spec: &Value, path: &Path, json: bool) -> Result<()> {
+/// `changes` lists what this round revised in an existing spec.
+fn report(spec: &Value, path: &Path, changes: Option<&[String]>, json: bool) -> Result<()> {
     let failures = readiness(spec);
     let approved = approved(spec);
     let questions = array_or_empty(&spec["questions"]);
+    // Offered only when approving is the next step.
+    let code =
+        (!approved && questions.is_empty() && failures.is_empty()).then(|| approval_code(spec));
     if json {
-        let summary = json!({
+        let mut summary = json!({
             "path": path.display().to_string(), "round": spec["rounds"], "depth": spec["depth"],
             "questions": questions,
             "readiness": {"ready": failures.is_empty(), "failures": failures},
             "approved": approved,
         });
+        if let Some(changes) = changes {
+            summary["changes"] = json!(changes);
+        }
+        if let Some(code) = &code {
+            summary["approval_code"] = json!(code);
+        }
         println!("{}", serde_json::to_string_pretty(&summary)?);
         return Ok(());
     }
@@ -1139,6 +1378,18 @@ fn report(spec: &Value, path: &Path, json: bool) -> Result<()> {
     let problem = string_or_empty(&spec["problem"]);
     if !problem.trim().is_empty() {
         println!("Problem: {problem}");
+    }
+    match changes {
+        Some([]) => println!(
+            "Changed this round: nothing in the problem, stories, requirements, success criteria, scope or assumptions"
+        ),
+        Some(changes) => {
+            println!("Changed this round:");
+            for change in changes {
+                println!("  {change}");
+            }
+        }
+        None => {}
     }
     if !questions.is_empty() {
         for question in questions {
@@ -1207,8 +1458,9 @@ fn report(spec: &Value, path: &Path, json: bool) -> Result<()> {
     for failure in &failures {
         println!("Not ready — {failure}");
     }
-    if !approved && failures.is_empty() {
+    if let Some(code) = code {
         println!("Command — agengo spec {file} --approve");
+        println!("Command — agengo plan --spec {file} --approve-spec {code}   (approve this version and draft the plan)");
     }
     Ok(())
 }
@@ -1422,6 +1674,17 @@ mod tests {
     }
 
     #[test]
+    fn coverage_refuses_a_spec_path_that_climbs_out_of_the_repository() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let spec = approved_spec(directory.path())?;
+        let mut plan = traced_plan(&spec, &[&["FR-1", "FR-2"]])?;
+        plan.spec.as_mut().unwrap().path = "../spec.yaml".into();
+        let error = coverage(&plan, directory.path()).unwrap_err();
+        assert!(format!("{error:#}").contains("invalid repository-relative path"));
+        Ok(())
+    }
+
+    #[test]
     fn coverage_rules_c1_to_c4() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let spec = approved_spec(directory.path())?;
@@ -1553,6 +1816,109 @@ mod tests {
         let mut edited = loaded;
         edited["problem"] = json!("Something else");
         assert!(!approved(&edited));
+        Ok(())
+    }
+
+    #[test]
+    fn changes_lists_what_a_revision_added_removed_and_changed() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let before = approved_spec(directory.path())?;
+        let mut after = before.clone();
+        after["requirements"][1]["text"] = json!("Lower the stock");
+        after["requirements"]
+            .as_array_mut()
+            .context("requirements")?
+            .remove(2);
+        after["requirements"]
+            .as_array_mut()
+            .context("requirements")?
+            .push(json!({"id": "FR-4", "story": "US-1", "text": "Email receipts"}));
+        after["out_of_scope"] = json!(["Printed receipts"]);
+        let lines = changes(&before, &after);
+        assert!(
+            lines.contains(&"~ FR-2 Lower the stock".to_owned()),
+            "{lines:?}"
+        );
+        assert!(lines.contains(&"- FR-3 Totals".to_owned()), "{lines:?}");
+        assert!(
+            lines.contains(&"+ FR-4 Email receipts".to_owned()),
+            "{lines:?}"
+        );
+        assert!(
+            lines.contains(&"+ out_of_scope: Printed receipts".to_owned()),
+            "{lines:?}"
+        );
+        // Session fields such as the approval are not part of the change.
+        let mut unapproved = before.clone();
+        unapproved["approved"] = Value::Null;
+        assert!(changes(&before, &unapproved).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn approve_shown_locks_only_the_version_whose_code_was_shown() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("spec.yaml");
+        let mut spec = approved_spec(directory.path())?;
+        spec["approved"] = Value::Null;
+        let code = approval_code(&spec);
+        assert_eq!(code.len(), 8);
+
+        let mut edited = spec.clone();
+        edited["problem"] = json!("Something else");
+        let error = approve_shown(&path, &mut edited, &code).unwrap_err();
+        assert!(
+            error.to_string().contains("changed since approval code"),
+            "{error}"
+        );
+        assert!(!approved(&edited));
+        for bad in ["abc", "not-hex!"] {
+            assert!(approve_shown(&path, &mut spec, bad).is_err(), "{bad}");
+        }
+
+        // Upper case and surrounding spaces are fine; approving twice is too.
+        approve_shown(&path, &mut spec, &format!(" {} ", code.to_uppercase()))?;
+        assert!(approved(&spec));
+        assert!(approved(&load(&path)?));
+        approve_shown(&path, &mut spec, &code[..6])?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_kept_draft_is_only_a_cache() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let repo = Repo {
+            root: directory.path().into(),
+            data: directory.path().join("data"),
+            worktrees: directory.path().join("worktrees"),
+        };
+        let stories = vec!["US-1".to_owned()];
+        let drafts = Drafts::new(&repo, ".agengo/spec.yaml", &stories);
+        let draft = json!({"tasks": [{"id": "a"}], "questions": ["Print receipts?"]});
+        let mut spec = json!({"rounds": 1, "clarifications": []});
+        drafts.remember(&draft, &json!(1))?;
+        // Nothing decided since the draft: nothing to revise.
+        assert_eq!(drafts.previous(&spec)?, None);
+        spec["clarifications"] = json!([{"round": 2, "question": DECISION, "answer": "No"}]);
+        let previous = drafts.previous(&spec)?.context("draft kept")?;
+        assert_eq!(previous["decisions"], json!([{"answer": "No"}]));
+        assert_eq!(previous["tasks"], draft["tasks"]);
+
+        // Another story selection has its own draft.
+        let other = Drafts::new(&repo, ".agengo/spec.yaml", &["US-2".to_owned()]);
+        assert_eq!(other.previous(&spec)?, None);
+
+        // A stale or damaged draft is ignored, not an error.
+        let mut kept: Value = serde_json::from_str(&fs::read_to_string(&drafts.file)?)?;
+        kept["saved_at"] = json!(now_seconds() - DRAFT_MAX_AGE - 1);
+        fs::write(&drafts.file, serde_json::to_vec(&kept)?)?;
+        assert_eq!(drafts.previous(&spec)?, None);
+        fs::write(&drafts.file, "{\"spec\": \".agengo/sp")?;
+        assert_eq!(drafts.previous(&spec)?, None);
+
+        drafts.forget()?;
+        assert!(!drafts.file.exists());
+        drafts.forget()?;
         Ok(())
     }
 }

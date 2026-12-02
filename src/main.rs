@@ -55,6 +55,12 @@ enum Command {
         run_id: String,
         #[arg(long)]
         json: bool,
+        /// Print the status and cost again until the run ends, waits for you, or stops.
+        #[arg(long, conflicts_with = "json")]
+        watch: bool,
+        /// Seconds between two --watch reports.
+        #[arg(long, value_name = "SECONDS", default_value = "10", value_parser = positive, requires = "watch")]
+        interval: u64,
     },
     /// List decisions and replies awaiting action.
     Inbox {
@@ -178,6 +184,9 @@ struct Plan {
     /// Stories to plan with --spec: priorities (P1,P2) or story IDs (US-1,US-3). Default: P1.
     #[arg(long, requires = "spec")]
     stories: Option<String>,
+    /// Approve the spec first, but only if it is still the version whose approval code agengo spec printed.
+    #[arg(long, value_name = "CODE", requires = "spec")]
+    approve_spec: Option<String>,
     #[arg(long = "from")]
     source_plan: Option<PathBuf>,
     #[arg(long)]
@@ -303,8 +312,12 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
         let mut request = json!({"schema_version":1,"role":"plan","context":args.context,
             "principles":spec::principles(&repo.root)?});
         let mut spec_ref = None;
+        let mut memory = None;
         if let Some(path) = &args.spec {
-            let spec = spec::load(path)?;
+            let mut spec = spec::load(path)?;
+            if let Some(code) = &args.approve_spec {
+                spec::approve_shown(path, &mut spec, code)?;
+            }
             if !spec::approved(&spec) {
                 bail!(
                     "{} is not approved or changed after approval; run agengo spec {} --approve first",
@@ -318,7 +331,14 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
                 stories.join(", ")
             ));
             request["spec"] = spec::planning_view(&spec, &stories);
-            spec_ref = Some(json!({"path":spec::stored_path(path, &repo.root)?,
+            let stored = spec::stored_path(path, &repo.root)?;
+            let drafts = spec::Drafts::new(&repo, &stored, &stories);
+            if let Some(previous) = drafts.previous(&spec)? {
+                eprintln!("agengo: revising the previous draft with the decisions recorded since");
+                request["previous_draft"] = previous;
+            }
+            memory = Some((drafts, spec["rounds"].clone()));
+            spec_ref = Some(json!({"path":stored,
                 "digest":spec["approved"]["digest"],"stories":stories}));
         } else if let Some(source) = &args.source_plan {
             let existing = json!(adapter::existing_source(source)?);
@@ -327,6 +347,11 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
             let goal = json!(args.goal);
             request["goal"] = json!(text(&goal, "goal")?);
         }
+        eprintln!(
+            "agengo: drafting the plan · {} · timeout {}s",
+            adapter::label(agent.as_deref(), args.auth.into()),
+            args.timeout
+        );
         let invocation = adapter::invoke_measured(
             agent.as_deref(),
             args.auth.into(),
@@ -335,7 +360,7 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
             args.timeout,
             &profile,
         );
-        if let Some(summary) = invocation.usage.as_ref().and_then(usage::describe) {
+        if let Some(summary) = invocation.usage.as_ref().and_then(usage::describe_call) {
             eprintln!("agengo: plan drafting used {summary}");
         }
         let draft = invocation.reply?;
@@ -353,11 +378,25 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
         if let Some(reference) = spec_ref {
             draft["spec"] = reference;
         }
-        if array_or_empty(&draft["questions"]).is_empty() {
+        // A draft that still asks is kept, so the next draft revises it
+        // instead of starting over; a complete one ends the exchange.
+        let complete = array_or_empty(&draft["questions"]).is_empty();
+        let draft = if complete {
             contract::validate_plan(draft)?
         } else {
             draft
+        };
+        if let Some((drafts, round)) = memory {
+            let kept = if complete {
+                drafts.forget()
+            } else {
+                drafts.remember(&draft, &round)
+            };
+            if let Err(error) = kept {
+                eprintln!("agengo: warning: cannot keep the draft for the next one: {error:#}");
+            }
         }
+        draft
     };
     if array_or_empty(&plan["questions"]).is_empty() && plan.get("spec").is_some() {
         let typed = plan::Plan::from_value(plan.clone())?;
@@ -392,7 +431,7 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
             })
             .unwrap_or_else(|| "Plan".into());
         let response = if args.spec.is_some() {
-            "Record each answer in the spec with agengo spec --decision, approve it again and draft the plan again."
+            "Record each answer in the spec with agengo spec --decision, show the user what it changed, then approve that version and draft the plan again with agengo plan --spec --approve-spec <code>."
         } else {
             "Answer the questions and draft the plan again with --context."
         };
@@ -476,10 +515,11 @@ fn spec_questions(questions: &[Value], spec: &std::path::Path, stories: Option<&
     }
     let stories = stories.map_or(String::new(), |stories| format!(" --stories {stories}"));
     text += &format!(
-        "Next: record each answer in the spec, approve it again and draft the plan again:
+        "Next: record each answer in the spec; agengo shows what it changed and an approval code:
            agengo spec {spec} --decision \"<question and answer in one sentence>\"
-           agengo spec {spec} --approve
-           agengo plan --spec {spec}{stories}
+         Once the user has reviewed those changes, approve that version and draft the plan again,
+         which revises this draft instead of starting over:
+           agengo plan --spec {spec}{stories} --approve-spec <code>
          An answer that changes nothing the user gets can instead go to this command with --context \"<answer>\".
 "
     );
@@ -542,6 +582,22 @@ fn checked_spec(plan: &plan::Plan, repo: &Repo) -> Result<Option<Value>> {
     }))
 }
 
+/// The run ID a plan file names: its file name without the extension, for a
+/// plan kept in `.agengo/plans/` whose name is a valid run ID
+/// (`.agengo/plans/p1-admin.yaml` → `p1-admin`). Plans elsewhere, such as a
+/// reused `plan.yaml`, keep getting a generated ID.
+fn run_id_from(plan_file: &std::path::Path) -> Option<String> {
+    if !plan_file
+        .parent()?
+        .ends_with(std::path::Path::new(init::PLANS_DIR))
+    {
+        return None;
+    }
+    let stem = plan_file.file_stem()?.to_str()?;
+    identifier(stem, "run id").ok()?;
+    Some(stem.to_owned())
+}
+
 fn start(repo: &Repo, args: Run) -> Result<bool> {
     let plan = contract::load_plan(&args.plan_file)?;
     let spec_body = checked_spec(&plan, repo)?;
@@ -553,7 +609,13 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
         None if agent.is_some() => "commit",
         None => "worktree",
     };
-    let id = args.id.unwrap_or_else(|| engine::id()[..12].to_owned());
+    // Without --id the run is named after the plan file, so the plan, the
+    // branch af/<run-id> and the reports share one name.
+    let named = args.id.is_none();
+    let id = args
+        .id
+        .or_else(|| run_id_from(&args.plan_file))
+        .unwrap_or_else(|| engine::id()[..12].to_owned());
     identifier(&id, "run id")?;
     let _lock = store::lock(&repo.data, &id)?;
     let store = Store::open(&repo.data)?;
@@ -561,9 +623,19 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
         .one("SELECT 1 FROM runs WHERE id=?", &[&id])?
         .is_some()
     {
+        if named {
+            bail!(
+                "run already exists: {id} (named after the plan file); use agengo resume {id}, or pass --id for a new run"
+            );
+        }
         bail!("run already exists: {id}; use resume");
     }
     if repo.current(&engine::reference(&id))?.is_some() {
+        if named {
+            bail!(
+                "integration branch already exists: af/{id} (the run is named after the plan file); pass --id for another name"
+            );
+        }
         bail!("integration branch already exists: af/{id}");
     }
     let base = repo.sha(&args.base)?;
@@ -572,6 +644,15 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
     let timeout = i64::try_from(args.timeout).context("--timeout is too large")?;
     let review_limit = i64::try_from(args.review_limit).context("--review-limit is too large")?;
     let gate_limit = i64::try_from(args.gate_limit).context("--gate-limit is too large")?;
+    eprintln!(
+        "agengo: run {id} · {} · handoff {mode} · jobs {jobs} · review limit {review_limit} · gate limit {gate_limit} · timeout {timeout}s per attempt{}",
+        adapter::label(agent.as_deref(), args.auth.into()),
+        if args.await_approval {
+            " · waits for plan approval"
+        } else {
+            ""
+        }
+    );
     let notice = store.atomic(|| {
         store.0.execute("INSERT INTO runs (id,base,tip,state,jobs,agent,timeout,review_limit,gate_limit) VALUES (?,?,?,?,?,?,?,?,?)",
             params![id,base,base,if args.await_approval {"awaiting_approval"} else {"running"},jobs,agent,timeout,review_limit,gate_limit])?;
@@ -653,7 +734,10 @@ fn execution(cli: Cli) -> Result<i32> {
     if let Command::Roles { file } = cli.command {
         let roles = contract::profile(file.as_deref())?;
         let mut summary = json!({"schema_version":roles["schema_version"],"roles":{}});
-        for (name, role) in roles["roles"].as_object().unwrap() {
+        for (name, role) in roles["roles"]
+            .as_object()
+            .context("the roles profile has no roles table")?
+        {
             summary["roles"][name] =
                 json!({"purpose":role["purpose"],"file_access":role["file_access"]});
         }
@@ -693,6 +777,14 @@ fn execution(cli: Cli) -> Result<i32> {
     identifier(id, "run id")?;
     let store = Store::open(&repo.data)?;
     match cli.command {
+        Command::Status {
+            watch: true,
+            interval,
+            ..
+        } => {
+            drop(store);
+            control::watch(&repo, id, interval)?;
+        }
         Command::Status { json, .. } => {
             let transaction = store.0.unchecked_transaction()?;
             control::status(&repo, &store, id, json)?;
@@ -848,7 +940,27 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::closed_output;
+    use super::{closed_output, run_id_from};
+    use std::path::Path;
+
+    #[test]
+    fn a_plan_file_names_its_run() {
+        assert_eq!(
+            run_id_from(Path::new(".agengo/plans/p1-admin.yaml")).as_deref(),
+            Some("p1-admin")
+        );
+        assert_eq!(
+            run_id_from(Path::new("/work/repo/.agengo/plans/fix_login.json")).as_deref(),
+            Some("fix_login")
+        );
+        // Plans elsewhere, and names that are not valid run IDs, leave the
+        // ID to agengo.
+        assert_eq!(run_id_from(Path::new("plan.yaml")), None);
+        assert_eq!(run_id_from(Path::new("plans/p1-admin.yaml")), None);
+        assert_eq!(run_id_from(Path::new(".agengo/plans/old/p1.yaml")), None);
+        assert_eq!(run_id_from(Path::new(".agengo/plans/plan v2.yaml")), None);
+        assert_eq!(run_id_from(Path::new(".agengo/plans/.yaml")), None);
+    }
 
     #[test]
     fn only_printing_to_a_closed_stream_exits_quietly() {

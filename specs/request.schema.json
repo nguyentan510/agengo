@@ -65,7 +65,8 @@
         "properties": {
           "context": {"type": ["string", "null"]},
           "principles": {"type": ["string", "null"], "description": "The project's .agengo/principles.md without its guidance comments, or null when it is missing or empty."},
-          "spec": {"type": "object", "description": "With plan --spec: the chosen stories, their requirements, success criteria, out of scope, constraints, assumptions and feasibility."}
+          "spec": {"type": "object", "description": "With plan --spec: the chosen stories, their requirements, success criteria, out of scope, constraints, assumptions and feasibility."},
+          "previous_draft": {"type": "object", "required": ["tasks", "questions", "decisions"], "description": "With plan --spec, when the last draft from this spec and story selection asked questions and the spec has recorded decisions since: that draft's tasks and questions, and the decisions ({answer} or {question, answer}) to revise it with."}
         }
       }
     },

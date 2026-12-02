@@ -7,3 +7,5 @@ When spec is supplied, the person behind it may not be a programmer, and every p
 When principles is present, it holds the project's own rules. Use its commands in setup, verify, integration_verify and final_verify, keep to its stack and conventions, and plan nothing it rules out.
 
 Record in assumptions each choice you made that the goal, spec and principles left open, such as a storage format, a library, a file layout or a default value, with what would have to change if it is wrong (if_wrong). Rate it high when a wrong guess would mean redoing several tasks, medium when it changes what users see, costs money or limits where the result runs, and low otherwise. The person approving the plan reads the high and medium ones, so state them plainly. Leave the list empty when nothing was left open.
+
+When previous_draft is supplied, it is your earlier draft from this spec and the questions it asked; previous_draft.decisions are the user's answers, now also reflected in spec. Revise that draft rather than starting over: keep the tasks, IDs, scopes and checks the decisions do not affect, change only what they do, and do not ask again what they settle.
