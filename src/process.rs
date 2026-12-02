@@ -557,6 +557,13 @@ impl Repo {
                 run(git_command().current_dir(cwd).args(args), None, None)?,
                 "git",
             )
+            .map_err(|error| {
+                if error.to_string().contains("not a git repository") {
+                    anyhow!("{error}\nhint: agengo works inside a Git repository; run `git init` and make a first commit (`agengo doctor` checks the rest)")
+                } else {
+                    error
+                }
+            })
         };
         let root = PathBuf::from(query(&["rev-parse", "--show-toplevel"])?.trim_end_matches('\n'));
         let common = query(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
