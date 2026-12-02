@@ -68,6 +68,14 @@ fn main() -> Result<()> {
         ),
         ("decision_b_amends_plan", decision_b_amends_plan),
         (
+            "retry_build_receives_last_failure",
+            retry_build_receives_last_failure,
+        ),
+        (
+            "action_verify_failure_reaches_next_build",
+            action_verify_failure_reaches_next_build,
+        ),
+        (
             "incident_is_answerable_by_code",
             incident_is_answerable_by_code,
         ),
@@ -793,6 +801,113 @@ fn decision_b_amends_plan() -> Result<()> {
         revised["tasks"][0]["goal"]
     );
     assert_eq!(status["decisions"][0]["note"], "Use the new layout");
+    Ok(())
+}
+
+fn retry_build_receives_last_failure() -> Result<()> {
+    let repo = RepoFixture::new("empty-first-build")?;
+    repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 2, &[])?;
+    let status = repo.status()?;
+    let failed = attempts(&status, "build_verify")?;
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0]["state"], "failed");
+    let candidate = status["build_handoffs"][0]["candidate"].clone();
+    let code = status["requests"][0]["code"]
+        .as_str()
+        .context("missing decision request")?;
+    repo.cli(
+        0,
+        &[
+            "respond",
+            "demo",
+            code,
+            "--choice",
+            "A",
+            "--note",
+            "Write the output",
+        ],
+    )?;
+    repo.cli(0, &["resume", "demo"])?;
+
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    let builds = attempts(&status, "build")?;
+    assert_eq!(builds.len(), 2);
+    assert!(builds[0]["request"]["context"]
+        .get("last_failure")
+        .is_none());
+    let last = &builds[1]["request"]["context"]["last_failure"];
+    assert_eq!(last["phase"], "build_verify");
+    assert_eq!(last["command"], json!(["test", "-s", "out/a.txt"]));
+    assert_eq!(last["exit"], 1);
+    assert!(last["output_tail"].is_string());
+    assert_eq!(last["head"], candidate);
+    for review in attempts(&status, "review")? {
+        assert!(review["request"]["context"].get("last_failure").is_none());
+    }
+    Ok(())
+}
+
+/// A failed `action_verify` check (the task verify run after an action
+/// answer) is the last failure the next build request receives.
+fn action_verify_failure_reaches_next_build() -> Result<()> {
+    let repo = RepoFixture::new("action-then-verify")?;
+    let checker = repo.path("verify-check");
+    write_flaky_checker(
+        &checker,
+        &repo.path("verify-first"),
+        &repo.path("verify-second"),
+    )?;
+    let mut item = task("a", "out/a.txt", &[]);
+    item["verify"] = json!([[checker]]);
+    repo.launch(&plan(vec![item]), 2, "commit", &[])?;
+
+    let status = repo.status()?;
+    let request = &status["requests"][0];
+    assert_eq!(request["kind"], "action");
+    let code = request["code"].as_str().context("missing action request")?;
+    repo.cli(0, &["respond", "demo", code, "--note", "Verifier ready"])?;
+    repo.cli(2, &["resume", "demo"])?;
+
+    // The first check passes, the task verify rerun after the answer fails.
+    let status = repo.status()?;
+    let failed = attempts(&status, "action_verify")?;
+    assert_eq!(failed.len(), 1, "{status:#}");
+    assert_eq!(failed[0]["state"], "failed");
+    let open = status["requests"]
+        .as_array()
+        .context("missing requests")?
+        .iter()
+        .find(|request| request["state"] == "open")
+        .context("missing incident request")?;
+    assert_eq!(open["kind"], "decision");
+    let code = open["code"].as_str().context("missing incident code")?;
+    repo.cli(
+        0,
+        &["respond", "demo", code, "--choice", "A", "--note", "Retry"],
+    )?;
+    repo.cli(0, &["resume", "demo"])?;
+
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done", "{status:#}");
+    let builds = attempts(&status, "build")?;
+    assert_eq!(builds.len(), 3, "{status:#}");
+    assert!(builds[0]["request"]["context"]
+        .get("last_failure")
+        .is_none());
+    assert!(builds[1]["request"]["context"]
+        .get("last_failure")
+        .is_none());
+    let last = &builds[2]["request"]["context"]["last_failure"];
+    assert_eq!(last["phase"], "action_verify");
+    assert_eq!(last["command"], json!([checker]));
+    assert_eq!(last["exit"], 1);
+    assert!(last["output_tail"].is_string());
+    assert_eq!(last["head"], failed[0]["request"]["head"]);
+    assert_eq!(last["head"].as_str().map(str::len), Some(40));
+    for review in attempts(&status, "review")? {
+        assert!(review["request"]["context"].get("last_failure").is_none());
+    }
     Ok(())
 }
 
@@ -1619,6 +1734,38 @@ fn claude_code_end_to_end() -> Result<()> {
 }
 
 /// A verify command that passes once the builder wrote out/a.txt.
+/// Passes on its first call, fails on the second, passes afterwards.
+fn write_flaky_checker(
+    path: &std::path::Path,
+    first: &std::path::Path,
+    second: &std::path::Path,
+) -> Result<()> {
+    let (first, second) = (first.display(), second.display());
+    if cfg!(windows) {
+        let mut script = path.as_os_str().to_owned();
+        script.push(".cmd");
+        fs::write(
+            script,
+            format!(
+                "@if exist \"{second}\" exit /b 0\r\n\
+                 @if exist \"{first}\" (\r\n@type nul > \"{second}\"\r\n@exit /b 1\r\n)\r\n\
+                 @type nul > \"{first}\"\r\n@exit /b 0\r\n"
+            ),
+        )?;
+        return Ok(());
+    }
+    fs::write(
+        path,
+        format!(
+            "#!/bin/sh\nif [ -e \"{second}\" ]; then exit 0; fi\n\
+             if [ -e \"{first}\" ]; then : > \"{second}\"; exit 1; fi\n: > \"{first}\"\n"
+        ),
+    )?;
+    #[cfg(unix)]
+    fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    Ok(())
+}
+
 fn write_output_checker(path: &std::path::Path) -> Result<()> {
     if cfg!(windows) {
         // Plans name the command without an extension; agengo finds the
