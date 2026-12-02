@@ -178,8 +178,8 @@ Commands are argv arrays and never go through a shell. Use `["sh", "-c", "..."]`
 | Command | Purpose |
 |---|---|
 | `plan --file F` / `--goal G` / `--from F` | Validate a plan, or have the agent draft one |
-| `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run; without `--id` it is named after the plan file (`--review-limit`, `--gate-limit`, `--timeout`, `--builder-handoff worktree\|commit`, `--agent`, `--auth subscription\|api`, `--await-approval`) |
-| `status ID --watch [SECONDS]` | Print progress and cost again every 10 s (or SECONDS) until the run ends, waits for you or stops |
+| `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run; without `--id` a plan in `.agengo/plans/` names it (`--review-limit`, `--gate-limit`, `--timeout`, `--builder-handoff worktree\|commit`, `--agent`, `--auth subscription\|api`, `--await-approval`) |
+| `status ID --watch [--interval SECONDS]` | Print progress and cost again every 10 s (or SECONDS) until the run ends, waits for you or stops |
 | `resume ID` / `resume ID --task T` / `pause ID --task T` | Continue a run, unpause a task, pause a task |
 | `status ID [--json]` · `inbox ID [--json]` · `metrics ID [--json]` | Progress, pending requests, timing, tokens, cost and reliability figures |
 | `metrics --all [--json]` | Reliability and cost for every run in the repository, combined and per model |

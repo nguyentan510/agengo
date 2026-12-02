@@ -55,10 +55,12 @@ enum Command {
         run_id: String,
         #[arg(long)]
         json: bool,
-        /// Print the status and cost again every SECONDS (default 10) until the run ends, waits for you, or stops.
-        #[arg(long, value_name = "SECONDS", num_args = 0..=1, default_missing_value = "10",
-            value_parser = positive, conflicts_with = "json")]
-        watch: Option<u64>,
+        /// Print the status and cost again until the run ends, waits for you, or stops.
+        #[arg(long, conflicts_with = "json")]
+        watch: bool,
+        /// Seconds between two --watch reports.
+        #[arg(long, value_name = "SECONDS", default_value = "10", value_parser = positive, requires = "watch")]
+        interval: u64,
     },
     /// List decisions and replies awaiting action.
     Inbox {
@@ -580,9 +582,17 @@ fn checked_spec(plan: &plan::Plan, repo: &Repo) -> Result<Option<Value>> {
     }))
 }
 
-/// The run ID a plan file names: its file name without the extension, when
-/// that is a valid run ID (`.agengo/plans/p1-admin.yaml` → `p1-admin`).
+/// The run ID a plan file names: its file name without the extension, for a
+/// plan kept in `.agengo/plans/` whose name is a valid run ID
+/// (`.agengo/plans/p1-admin.yaml` → `p1-admin`). Plans elsewhere, such as a
+/// reused `plan.yaml`, keep getting a generated ID.
 fn run_id_from(plan_file: &std::path::Path) -> Option<String> {
+    if !plan_file
+        .parent()?
+        .ends_with(std::path::Path::new(init::PLANS_DIR))
+    {
+        return None;
+    }
     let stem = plan_file.file_stem()?.to_str()?;
     identifier(stem, "run id").ok()?;
     Some(stem.to_owned())
@@ -621,6 +631,11 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
         bail!("run already exists: {id}; use resume");
     }
     if repo.current(&engine::reference(&id))?.is_some() {
+        if named {
+            bail!(
+                "integration branch already exists: af/{id} (the run is named after the plan file); pass --id for another name"
+            );
+        }
         bail!("integration branch already exists: af/{id}");
     }
     let base = repo.sha(&args.base)?;
@@ -760,7 +775,8 @@ fn execution(cli: Cli) -> Result<i32> {
     let store = Store::open(&repo.data)?;
     match cli.command {
         Command::Status {
-            watch: Some(interval),
+            watch: true,
+            interval,
             ..
         } => {
             drop(store);
@@ -931,12 +947,16 @@ mod tests {
             Some("p1-admin")
         );
         assert_eq!(
-            run_id_from(Path::new("fix_login.json")).as_deref(),
+            run_id_from(Path::new("/work/repo/.agengo/plans/fix_login.json")).as_deref(),
             Some("fix_login")
         );
-        // A name that is not a valid run ID leaves the ID to agengo.
-        assert_eq!(run_id_from(Path::new("plan v2.yaml")), None);
-        assert_eq!(run_id_from(Path::new("plans/.yaml")), None);
+        // Plans elsewhere, and names that are not valid run IDs, leave the
+        // ID to agengo.
+        assert_eq!(run_id_from(Path::new("plan.yaml")), None);
+        assert_eq!(run_id_from(Path::new("plans/p1-admin.yaml")), None);
+        assert_eq!(run_id_from(Path::new(".agengo/plans/old/p1.yaml")), None);
+        assert_eq!(run_id_from(Path::new(".agengo/plans/plan v2.yaml")), None);
+        assert_eq!(run_id_from(Path::new(".agengo/plans/.yaml")), None);
     }
 
     #[test]

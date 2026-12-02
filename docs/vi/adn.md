@@ -89,7 +89,7 @@ Mặc định mỗi repository một spec. Với một dòng sản phẩm thứ 
 | Nhánh | `af/<run-id>`, do agengo tạo | `af/p1-admin` |
 | Task ID | cụm danh từ hoặc động từ ngắn dạng kebab-case, không trùng trong kế hoạch | `admin-login`, `voucher-api` |
 
-Không có `--id`, `agengo run` đặt tên run theo file kế hoạch, để kế hoạch, nhánh và `status`/`inbox`/`metrics` dùng chung một tên. Tên file không phải run ID hợp lệ thì agengo tự sinh. Nếu đã có run trùng tên, agengo dừng và gợi ý `resume` hoặc `--id`.
+Không có `--id`, `agengo run` đặt tên run theo file kế hoạch nằm trong `.agengo/plans/`, để kế hoạch, nhánh và `status`/`inbox`/`metrics` dùng chung một tên. Kế hoạch ở chỗ khác (như `plan.yaml` dùng lại) hoặc tên file không phải run ID hợp lệ thì agengo tự sinh. Nếu đã có run trùng tên, agengo dừng và gợi ý `resume` hoặc `--id`.
 
 Các ID do agengo cấp không bao giờ bị đổi tên hay dùng lại: `US-n` (story), `FR-n` (yêu cầu), `SC-n` (tiêu chí thành công), `Q-n` (câu hỏi), `AC-n` (tiêu chí nghiệm thu), `F-nn` (finding review), `Y-xx` (yêu cầu gửi con người).
 

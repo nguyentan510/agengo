@@ -10,6 +10,9 @@ use std::{
     time::Duration,
 };
 
+/// Extra attempts, 100 ms apart, before a held run lock is an error.
+const LOCK_RETRIES: u32 = 10;
+
 pub fn lock(data: &Path, id: &str) -> Result<File> {
     let directory = data.join("locks");
     fs::create_dir_all(&directory)?;
@@ -20,6 +23,14 @@ pub fn lock(data: &Path, id: &str) -> Result<File> {
         .write(true)
         .truncate(false)
         .open(directory.join(id))?;
+    // Retry briefly: `status --watch` probes the lock for an instant, and a
+    // command started in that instant should not fail because of it.
+    for _ in 0..LOCK_RETRIES {
+        if fs2::FileExt::try_lock_exclusive(&file).is_ok() {
+            return Ok(file);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
     fs2::FileExt::try_lock_exclusive(&file)
         .with_context(|| format!("run {id} already has an active coordinator"))?;
     Ok(file)

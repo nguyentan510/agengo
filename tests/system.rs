@@ -900,9 +900,12 @@ fn init_installs_skill_and_runs_record_auth() -> Result<()> {
     repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 0, &[])?;
     assert_eq!(repo.status()?["run"]["auth"], "subscription");
 
-    // Without --id the run is named after the plan file, and the command
+    // Without --id a plan in .agengo/plans names the run, and the command
     // says which agent and limits it uses before any agent starts.
-    let named = repo.write_plan("p1-greet.json", &plan(vec![task("b", "out/b.txt", &[])]))?;
+    let named = repo.write_plan(
+        "repo/.agengo/plans/p1-greet.json",
+        &plan(vec![task("b", "out/b.txt", &[])]),
+    )?;
     let adapter = env::current_exe()?;
     let adapter = adapter
         .to_str()
@@ -923,7 +926,7 @@ fn init_installs_skill_and_runs_record_auth() -> Result<()> {
     let status: Value = serde_json::from_str(&repo.cli(0, &["status", "p1-greet", "--json"])?)?;
     assert_eq!(status["run"]["state"], "done");
     // Watching a finished run prints it once with the cost so far and stops.
-    let watched = repo.cli(0, &["status", "p1-greet", "--watch", "1"])?;
+    let watched = repo.cli(0, &["status", "p1-greet", "--watch", "--interval", "1"])?;
     assert!(
         watched.contains("--- p1-greet · watching for 0m"),
         "{watched}"
@@ -934,6 +937,7 @@ fn init_installs_skill_and_runs_record_auth() -> Result<()> {
         "{watched}"
     );
     repo.cli(2, &["status", "p1-greet", "--watch", "--json"])?;
+    repo.cli(2, &["status", "p1-greet", "--interval", "1"])?;
     let error = repo.cli(1, &args)?;
     assert!(
         error.contains("run already exists: p1-greet (named after the plan file)"),

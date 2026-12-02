@@ -89,7 +89,7 @@ One spec per repository is the default. For a second, independent product line, 
 | Branch | `af/<run-id>`, created by agengo | `af/p1-admin` |
 | Task ID | short kebab-case noun or verb phrase, unique in the plan | `admin-login`, `voucher-api` |
 
-Without `--id`, `agengo run` names the run after the plan file, so the plan, the branch and `status`/`inbox`/`metrics` all use the same name. A file name that is not a valid run ID gets a generated one. If a run with that name exists, agengo stops and suggests `resume` or `--id`.
+Without `--id`, `agengo run` names the run after a plan file kept in `.agengo/plans/`, so the plan, the branch and `status`/`inbox`/`metrics` all use the same name. A plan elsewhere (such as a reused `plan.yaml`), or a file name that is not a valid run ID, gets a generated one. If a run with that name exists, agengo stops and suggests `resume` or `--id`.
 
 IDs that agengo assigns are never renamed or reused: `US-n` (story), `FR-n` (requirement), `SC-n` (success criterion), `Q-n` (question), `AC-n` (acceptance criterion), `F-nn` (review finding), `Y-xx` (request for a person).
 
