@@ -1,0 +1,46 @@
+# cargo-deny checks the dependency tree: known vulnerabilities, licenses that
+# are compatible with agengo's MIT license, and where crates come from.
+# CI runs `cargo deny check` when dependencies change, on main and weekly.
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+# Check the crates of every platform agengo is released for.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+]
+
+[advisories]
+# Vulnerabilities and yanked versions fail the check. Unmaintained crates are
+# reported only for direct dependencies, which agengo can replace itself.
+unmaintained = "workspace"
+yanked = "deny"
+ignore = []
+
+[licenses]
+# Permissive licenses that can ship inside an MIT-licensed binary.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Several versions of one crate are normal in a Rust tree; report them only.
+multiple-versions = "warn"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

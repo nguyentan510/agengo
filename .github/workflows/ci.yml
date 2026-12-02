@@ -33,6 +33,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       platform: ${{ steps.filter.outputs.platform }}
+      deps: ${{ steps.filter.outputs.deps }}
     steps:
       - id: filter
         if: github.event_name == 'pull_request'
@@ -57,6 +58,41 @@ jobs:
               - '!LICENSE'
               - '!specs/**'
               - '!tests/**'
+            # One pattern: with "every", alternatives go in braces.
+            deps:
+              - '{Cargo.toml,Cargo.lock,deny.toml,.github/workflows/ci.yml}'
+
+  # Build with the oldest Rust that Cargo.toml promises (rust-version), so a
+  # newer language or library feature does not slip in unnoticed.
+  msrv:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - id: msrv
+        name: Read rust-version from Cargo.toml
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --locked --all-targets
+
+  # Known vulnerabilities, licenses and crate sources (deny.toml). Pull
+  # requests run it when dependencies change; main and the weekly run always
+  # do, so a newly published advisory shows up within a week.
+  dependencies:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.deps == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories licenses bans sources
 
   test:
     needs: changes
@@ -105,7 +141,7 @@ jobs:
   # passed or was skipped on purpose, so jobs can be added or renamed
   # without touching the protection rules.
   ci-ok:
-    needs: [changes, test, build-windows-arm64]
+    needs: [changes, test, msrv, dependencies, build-windows-arm64]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

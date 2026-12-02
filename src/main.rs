@@ -18,7 +18,7 @@ mod store;
 mod usage;
 mod verification;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use contract::{array_or_empty, count, identifier, string_or_empty, text};
 use process::{Repo, INTERRUPTED};
@@ -542,9 +542,14 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
         bail!("integration branch already exists: af/{id}");
     }
     let base = repo.sha(&args.base)?;
+    // SQLite integers are signed 64-bit.
+    let jobs = i64::try_from(args.jobs).context("--jobs is too large")?;
+    let timeout = i64::try_from(args.timeout).context("--timeout is too large")?;
+    let review_limit = i64::try_from(args.review_limit).context("--review-limit is too large")?;
+    let gate_limit = i64::try_from(args.gate_limit).context("--gate-limit is too large")?;
     let notice = store.atomic(|| {
         store.0.execute("INSERT INTO runs (id,base,tip,state,jobs,agent,timeout,review_limit,gate_limit) VALUES (?,?,?,?,?,?,?,?,?)",
-            params![id,base,base,if args.await_approval {"awaiting_approval"} else {"running"},args.jobs,agent,args.timeout,args.review_limit,args.gate_limit])?;
+            params![id,base,base,if args.await_approval {"awaiting_approval"} else {"running"},jobs,agent,timeout,review_limit,gate_limit])?;
         store.0.execute("INSERT INTO plans VALUES (?,1,?)",params![id,plan.to_value().to_string()])?;
         store.0.execute("INSERT INTO run_handoff VALUES (?,?)",params![id,mode])?;
         store.0.execute("INSERT INTO run_auth VALUES (?,?)",params![id,adapter::Auth::from(args.auth).as_str()])?;

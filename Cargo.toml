@@ -31,7 +31,7 @@ harness = false
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 fs2 = "0.4"
-rusqlite = { version = "0.37", features = ["bundled"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_yaml_ng = "0.10"

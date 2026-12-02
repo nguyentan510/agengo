@@ -1,6 +1,13 @@
 # Audit CI: tối ưu cho việc push PR liên tục
 
-Trạng thái: **đã làm đợt 1 và 2**; đợt 3 chưa làm · 2026-12-01
+Trạng thái: **đã làm cả 3 đợt** · 2026-12-02
+
+Đợt 3:
+- Branch protection: ruleset "Protect main" bắt buộc `ci-ok` và bắt buộc đi qua PR, cấm force-push và cấm xóa `main`. Admin được phép bỏ qua. Repo cũng đã bật "Allow auto-merge".
+- Job `msrv` đọc `rust-version` từ `Cargo.toml` rồi chạy `cargo check --locked --all-targets` với đúng phiên bản đó (hiện là 1.90).
+- Job `dependencies` chạy `cargo-deny` theo `deny.toml`, kiểm tra lỗ hổng (RustSec), license và nguồn crate cho mọi nền tảng phát hành. PR chạy job này khi `Cargo.toml`, `Cargo.lock`, `deny.toml` hoặc `ci.yml` thay đổi; trên `main` và lần chạy hàng tuần thì luôn chạy.
+- Lần chạy `cargo-deny` đầu tiên tìm ra **RUSTSEC-2026-0459** trong SQLite đóng gói kèm `rusqlite` 0.37. Đã nâng lên `rusqlite` 0.43 (SQLite 3.54). Bản này không còn hỗ trợ ghi `u64` vào SQLite, nên các tham số `--jobs`, `--timeout`, `--review-limit` và `--gate-limit` được đổi sang `i64` có kiểm tra tràn.
+- Dependabot cập nhật crate và action mỗi tuần, gom thành nhóm. Dependabot bỏ qua các action mà `release.yml` dùng, vì file đó do cargo-dist sinh ra và kiểm tra lại; các action này được cập nhật khi nâng cargo-dist.
 
 Những điểm triển khai khác với kế hoạch:
 - Giữ `homepage` trong `Cargo.toml` (C13): crates.io và SEO kit vẫn dùng trường này, còn cảnh báo kia chỉ là gợi ý.
