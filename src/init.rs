@@ -21,6 +21,8 @@ const SKILL_PATHS: [&str; 2] = [
 ];
 /// Where a repository keeps one plan file per run, named after the run ID.
 pub const PLANS_DIR: &str = ".agengo/plans";
+/// Text every agengo skill contains, to tell it from one the user wrote.
+const OWN_MARKER: &str = "agengo is a command-line tool";
 const BEGIN: &str = "<!-- agengo:begin -->";
 const END: &str = "<!-- agengo:end -->";
 const SECTION: &str = "\
@@ -62,7 +64,18 @@ impl Change {
 pub fn install(root: &Path, agents_md: bool) -> Result<Vec<(String, Change)>> {
     let mut changes = Vec::new();
     for relative in SKILL_PATHS {
-        changes.push((relative.to_owned(), write(&root.join(relative), SKILL)?));
+        let path = root.join(relative);
+        // A skill that is not an agengo skill was written by the user:
+        // keep it beside the new one instead of overwriting it silently.
+        if let Ok(existing) = fs::read_to_string(&path) {
+            if existing != SKILL && !existing.contains(OWN_MARKER) {
+                let backup = format!("{relative}.bak");
+                fs::write(root.join(&backup), existing)
+                    .with_context(|| format!("cannot write {backup}"))?;
+                changes.push((backup, Change::Created));
+            }
+        }
+        changes.push((relative.to_owned(), write(&path, SKILL)?));
     }
     // The principles belong to the project: create the template once and
     // leave the file alone afterwards.
@@ -100,8 +113,8 @@ pub fn install(root: &Path, agents_md: bool) -> Result<Vec<(String, Change)>> {
     Ok(changes)
 }
 
-pub fn report(changes: &[(String, Change)]) {
-    println!("[INIT] agengo skill");
+pub fn report(root: &Path, changes: &[(String, Change)]) {
+    println!("[INIT] agengo skill in {}", root.display());
     for (path, change) in changes {
         println!("- {path}: {}", change.label());
     }
@@ -111,6 +124,19 @@ pub fn report(changes: &[(String, Change)]) {
     println!(
         "- Fill in {} with your stack, commands and conventions; agengo gives it to the agents that write specs and plans.",
         crate::spec::PRINCIPLES_PATH
+    );
+    if changes.iter().any(|(path, _)| path.ends_with(".bak")) {
+        println!(
+            "- A skill you wrote was replaced; the previous text is saved as the .bak file above."
+        );
+    }
+    if let Ok(claude_md) = fs::read_to_string(root.join("CLAUDE.md")) {
+        if !claude_md.contains("AGENTS.md") {
+            println!("- Claude Code reads CLAUDE.md, not AGENTS.md: it learns about agengo from the skill. To share the AGENTS.md section too, add the line `@AGENTS.md` to CLAUDE.md.");
+        }
+    }
+    println!(
+        "- Next: open your coding agent here and describe what you want built, or run `agengo doctor` to check this machine."
     );
 }
 
@@ -183,6 +209,28 @@ mod tests {
         let refreshed = with_section(&stale);
         assert_eq!(refreshed, first.clone() + "## Later\n");
         assert_eq!(refreshed.matches(BEGIN).count(), 1);
+    }
+
+    #[test]
+    fn a_skill_written_by_the_user_is_backed_up_not_lost() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join(".claude/skills/agengo/SKILL.md");
+        fs::create_dir_all(path.parent().unwrap())?;
+        fs::write(&path, "my own skill")?;
+        let changes = install(root.path(), false)?;
+        assert!(changes
+            .iter()
+            .any(|(name, _)| name == ".claude/skills/agengo/SKILL.md.bak"));
+        assert_eq!(
+            fs::read_to_string(path.with_extension("md.bak"))?,
+            "my own skill"
+        );
+        assert_eq!(fs::read_to_string(&path)?, SKILL);
+        // An older agengo skill is upgraded without a backup.
+        fs::write(&path, format!("old\n{OWN_MARKER}"))?;
+        let again = install(root.path(), false)?;
+        assert!(!again.iter().any(|(name, _)| name.ends_with(".bak")));
+        Ok(())
     }
 
     #[test]

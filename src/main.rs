@@ -645,6 +645,11 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
         bail!("this repository has no commits yet; run `git add -A && git commit -m \"Initial commit\"` so agengo has a base to build on");
     }
     let base = repo.sha(&args.base)?;
+    if matches!(args.auth, AuthMode::Subscription)
+        && std::env::var_os("ANTHROPIC_API_KEY").is_some()
+    {
+        eprintln!("agengo: note: ANTHROPIC_API_KEY is set but agengo removes it for agents (--auth subscription); pass --auth api to bill the key instead.");
+    }
     let pending = repo.git(&["status", "--porcelain"])?;
     if !pending.is_empty() {
         eprintln!(
@@ -745,7 +750,7 @@ fn execution(cli: Cli) -> Result<i32> {
             bail!("agengo init must run inside a Git repository; run `git init` and make a first commit, then try again (`agengo doctor` checks the rest)");
         }
         let root = PathBuf::from(String::from_utf8(output.stdout)?.trim_end_matches('\n'));
-        init::report(&init::install(&root, !no_agents_md)?);
+        init::report(&root, &init::install(&root, !no_agents_md)?);
         return Ok(0);
     }
     if let Command::Roles { file } = cli.command {
