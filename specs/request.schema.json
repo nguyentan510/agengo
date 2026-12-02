@@ -92,7 +92,7 @@
     },
     {
       "if": {"properties": {"role": {"const": "build"}}},
-      "then": {"properties": {"context": {"properties": {"last_failure": {"$ref": "#/$defs/last_failure", "description": "The most recent failed check of this task that is newer than its latest build attempt. Omitted on the first attempt and when no check failed since."}}}}}
+      "then": {"properties": {"context": {"properties": {"last_failure": {"$ref": "#/$defs/last_failure", "description": "The most recent failed check of this task that is newer than its latest completed build (state done); builds that were interrupted, failed or blocked do not clear it. Omitted on the first attempt and when no check failed since."}}}}}
     },
     {
       "if": {"properties": {"role": {"const": "review"}}},
