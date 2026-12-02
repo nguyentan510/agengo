@@ -174,14 +174,16 @@ pub fn packet(store: &Store, run: &str, task: &Task) -> Result<Value> {
 }
 
 /// The most recent failed task check that is newer than the task's latest
-/// build attempt, shaped for the next build request. `None` when there is none.
+/// completed build, shaped for the next build request. `None` when there is
+/// none. Builds that were interrupted, failed or blocked produced no new
+/// candidate, so the failure still applies to the next attempt.
 pub fn last_failure(store: &Store, run: &str, task: &str) -> Result<Option<Value>> {
     let Some(row) = store.one(
         "SELECT a.role,a.request,a.result FROM attempts a
         WHERE a.run_id=? AND a.task_id=? AND a.state='failed'
         AND a.role IN ('build_verify_setup','build_verify','action_verify','integration_setup','integration')
         AND a.rowid>COALESCE((SELECT MAX(b.rowid) FROM attempts b
-            WHERE b.run_id=a.run_id AND b.task_id=a.task_id AND b.role='build'),0)
+            WHERE b.run_id=a.run_id AND b.task_id=a.task_id AND b.role='build' AND b.state='done'),0)
         ORDER BY a.rowid DESC LIMIT 1",
         &[&run, &task],
     )?
@@ -550,6 +552,17 @@ mod tests {
         assert_eq!(shown["exit"], 1);
         assert_eq!(shown["head"], "head-f2");
         assert_eq!(shown["output_tail"], "boom f2");
+
+        // Builds that produced no candidate (interrupted, for example when the
+        // coordinator stopped, or failed or blocked) leave the failure in place.
+        for (id, state) in [("b3", "interrupted"), ("b4", "error"), ("b5", "blocked")] {
+            record(&store, id, "a", "build", state)?;
+            let shown = last_failure(&store, "r", "a")?
+                .with_context(|| format!("failure after the {state} build"))?;
+            assert_eq!(shown["command"], json!(["check", "f2"]));
+        }
+        record(&store, "b6", "a", "build", "done")?;
+        assert!(last_failure(&store, "r", "a")?.is_none());
         Ok(())
     }
 }
