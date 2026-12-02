@@ -1,6 +1,6 @@
 # agengo user guide
 
-This is the complete reference for agengo 0.4. It covers installation, the plan format, every CLI command, the workflow and its states, how to answer requests, quality gates, storage and cleanup, the adapter protocol, security limits and testing. For an overview, start with the [README](../README.md). Terms are defined in the [glossary](glossary.md). A Vietnamese translation is available: [docs/vi/huong-dan.md](vi/huong-dan.md).
+This is the complete reference for agengo 0.4. It covers installation, the plan format, every CLI command, the workflow and its states, how to answer requests, quality gates, storage and cleanup, the adapter protocol, security limits and testing. For an overview, start with the [README](../README.md); for the rules agengo never bends, its repository layout and naming conventions, read [The agengo DNA](dna.md). Terms are defined in the [glossary](glossary.md). A Vietnamese translation is available: [docs/vi/huong-dan.md](vi/huong-dan.md).
 
 **Contents:** [Requirements](#requirements) · [Quick start](#quick-start) · [Clarifying an idea](#clarifying-an-idea) · [Plan format](#plan-format) · [Commands](#commands) · [Workflow and states](#workflow-and-states) · [Answering requests](#answering-requests) · [Quality gates](#quality-gates) · [Metrics](#metrics) · [Storage and cleanup](#storage-and-cleanup) · [Adapter protocol](#adapter-protocol) · [Security](#security-limits) · [Testing](#testing)
 
@@ -30,7 +30,7 @@ npm and the shell and PowerShell installers download the binary for your platfor
 ## Quick start
 
 0. Once per repository, run `agengo init` so Claude Code, Codex and other agents working there know when to hand work to agengo (see [Agent integration](#agent-integration)).
-1. Write `plan.yaml`, or let the agent draft one with `agengo plan --goal "..." --format yaml > plan.yaml`. If the goal is still a rough idea, settle it first with `agengo spec` (see [Clarifying an idea](#clarifying-an-idea)).
+1. Write `.agengo/plans/demo.yaml` (one plan file per run, named after the run ID; see [The agengo DNA](dna.md#naming)), or let the agent draft one with `agengo plan --goal "..." --format yaml > .agengo/plans/demo.yaml`. `agengo init` creates the `.agengo/plans/` folder. If the goal is still a rough idea, settle it first with `agengo spec` (see [Clarifying an idea](#clarifying-an-idea)).
 
 ```yaml
 schema_version: 1
@@ -51,8 +51,8 @@ tasks:
 final_verify: [["python3", "-m", "pytest", "-q"]]
 ```
 
-2. Validate the plan without calling an agent: `agengo plan --file plan.yaml --brief`.
-3. Run it: `agengo run plan.yaml --id demo --jobs 2`. Add `--await-approval` if you want to approve the plan before any agent starts.
+2. Validate the plan without calling an agent: `agengo plan --file .agengo/plans/demo.yaml --brief`.
+3. Run it: `agengo run .agengo/plans/demo.yaml --id demo --jobs 2`. Add `--await-approval` if you want to approve the plan before any agent starts.
 4. Follow progress with `agengo status demo` and `agengo inbox demo`. Each request that needs you comes with the exact `agengo respond ...` command.
 5. When the run prints `[DELIVERED]`, inspect the result with `git log af/demo`, then merge it yourself.
 
@@ -60,21 +60,21 @@ Exit codes: `0` delivered · `2` waiting for your answer (run `resume` after ans
 
 ## Clarifying an idea
 
-A one-line idea leaves the planner guessing, and its guesses are invisible. `agengo spec` turns the idea into `spec.yaml`, which states what to build and why without saying how: the problem, the people who use the result, prioritized user stories (P1 is the smallest useful slice) with Given/When/Then scenarios, requirements `FR-n`, measurable success criteria `SC-n`, what will not be built, and the assumptions the agent made, each with what would change if it is wrong.
+A one-line idea leaves the planner guessing, and its guesses are invisible. `agengo spec` turns the idea into `.agengo/spec.yaml`, which states what to build and why without saying how: the problem, the people who use the result, prioritized user stories (P1 is the smallest useful slice) with Given/When/Then scenarios, requirements `FR-n`, measurable success criteria `SC-n`, what will not be built, and the assumptions the agent made, each with what would change if it is wrong.
 
 ```sh
 agengo spec --idea "a sales app for my clothes shop"      # round 1; exit 2 while questions are open
-agengo spec spec.yaml --answer Q-1=B --answer Q-2=yes     # answer, and the spec is revised
-agengo spec spec.yaml --proceed                           # accept every remaining recommendation
-agengo spec spec.yaml --approve                           # check readiness, lock with a digest
+agengo spec .agengo/spec.yaml --answer Q-1=B --answer Q-2=yes     # answer, and the spec is revised
+agengo spec .agengo/spec.yaml --proceed                           # accept every remaining recommendation
+agengo spec .agengo/spec.yaml --approve                           # check readiness, lock with a digest
 ```
 
 - The agent (role `specify`, read-only) proposes questions only where the answer changes scope, privacy or what users experience. Each question has a reason, 2–4 options with their consequences in plain words, and a recommended option. Technical choices are never asked: the agent decides them and records assumptions.
 - agengo, not the agent, enforces the limits. It drops questions that break these rules (for example a technology question or a single option), keeps at most **5** open questions (with the default depth), most important first, and numbers them `Q-n` without ever reusing a number. Round **3**, or `--proceed`, is final: remaining uncertainty becomes assumptions.
 - Answer with an option key, `yes` for the recommendation, or your own words (`--answer "Q-3=only on weekdays"`). Answers are kept under `clarifications` with their round and source.
-- `--depth quick|standard|deep` sets how much to ask: up to 3 questions per round over 2 rounds, 5 over 3 (the default), or 8 over 4. These are ceilings; the agent asks fewer when fewer matter. The depth is kept in the spec, and `agengo spec spec.yaml --depth …` changes it.
+- `--depth quick|standard|deep` sets how much to ask: up to 3 questions per round over 2 rounds, 5 over 3 (the default), or 8 over 4. These are ceilings; the agent asks fewer when fewer matter. The depth is kept in the spec, and `agengo spec .agengo/spec.yaml --depth …` changes it.
 - The recommended option favours results that can be checked automatically where the agents run, and `feasibility` says which part, if any, you will have to check by hand.
-- `agengo spec spec.yaml` shows the spec without calling the agent; `--json` prints the open questions and readiness for scripts and agents.
+- `agengo spec .agengo/spec.yaml` shows the spec without calling the agent; `--json` prints the open questions and readiness for scripts and agents.
 - `--approve` requires: no open high-impact question, at least one P1 story, a scenario for every story, a requirement for every P1 story, a success criterion, a non-empty `out_of_scope`, and a stated problem and actors. It stores `approved: {digest, at}`; any later edit makes the digest stale, and the spec shows as not approved.
 
 The file format is [specs/spec.schema.json](../specs/spec.schema.json). The design is in [docs/design/spec-stage.md](design/spec-stage.md).
@@ -82,8 +82,8 @@ The file format is [specs/spec.schema.json](../specs/spec.schema.json). The desi
 ### Planning from a spec
 
 ```sh
-agengo plan --spec spec.yaml --format yaml > plan.yaml     # the P1 stories
-agengo plan --spec spec.yaml --stories P2 --format yaml    # or US-3,US-4
+agengo plan --spec .agengo/spec.yaml --format yaml > .agengo/plans/p1-sales.yaml     # the P1 stories
+agengo plan --spec .agengo/spec.yaml --stories P2 --format yaml > .agengo/plans/p2-sales.yaml   # or US-3,US-4
 ```
 
 The planner sees only the chosen stories and their requirements, plus the success criteria, out-of-scope items, constraints, assumptions and feasibility notes. Each acceptance criterion it writes carries `refs` naming the requirements (`FR-n`) and success criteria (`SC-n`) it checks, and the plan records `spec: {path, digest, stories}`. agengo checks the plan against the spec whenever it is drafted, validated (`plan --file`), run, amended or replaced:
@@ -99,9 +99,9 @@ The planner sees only the chosen stories and their requirements, plus the succes
 With a spec, the planner decides technical and verification matters itself. When part of the result cannot be checked where the agents run (a Windows program built on Linux, for example), the plan checks automatically what it can and the task's goal says what you must check by hand. It asks only when the answer would change what you get or how the success criteria are judged. If a draft still has `questions`, `plan --spec` prints the draft, lists the questions on stderr with the next step, and exits with code `2`; `agengo run` refuses such a draft. Record the answer in the spec, so the approved spec stays the one place where decisions live:
 
 ```sh
-agengo spec spec.yaml --decision "Receipts are not printed"   # revise the spec with the decision
-agengo spec spec.yaml --approve                                # approve the revised spec
-agengo plan --spec spec.yaml --format yaml > plan.yaml        # draft again
+agengo spec .agengo/spec.yaml --decision "Receipts are not printed"   # revise the spec with the decision
+agengo spec .agengo/spec.yaml --approve                                # approve the revised spec
+agengo plan --spec .agengo/spec.yaml --format yaml > .agengo/plans/p1-sales.yaml        # draft again
 ```
 
 `--decision` runs one more spec round with the decision as an answer (kept under `clarifications` with a fresh `Q-n` ID) and clears the approval. An answer that changes nothing you get can instead go to the planner directly with `--context "..."`.
@@ -149,7 +149,7 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 | `metrics --all [--json]` | One row per run in the state database, a combined row and per-model rows (see [Metrics](#metrics)) |
 | `clean ID` | Remove the run's worktrees, and its temporary refs once the run is delivered |
 | `roles [--file F]` | Validate a custom role catalog and its prompts |
-| `init [--no-agents-md]` | Install the agengo skill and an `AGENTS.md` section, and create `.agengo/principles.md` (see [Agent integration](#agent-integration)) |
+| `init [--no-agents-md]` | Install the agengo skill and an `AGENTS.md` section, and create `.agengo/principles.md` and `.agengo/plans/` (see [Agent integration](#agent-integration)) |
 
 `-C <dir>` selects the repository; the default is the current directory.
 
@@ -265,6 +265,7 @@ These figures compare agents and models only as well as the runs allow: tasks di
 
 | Data | Location |
 |---|---|
+| Project principles, spec and plans | `.agengo/principles.md`, `.agengo/spec.yaml`, `.agengo/plans/<run-id>.yaml`. Commit them; they record what was decided and planned |
 | State and evidence | `.git/agent-flow/state.sqlite3` (shared by all worktrees of the repository) |
 | Agent worktrees | `~/.cache/agengo/worktrees/<repo>-<id>/<run>/<step>/<attempt>`. Precedence: `$AGENGO_WORKTREES`, then `$XDG_CACHE_HOME/agengo/worktrees`, then on Windows `%LOCALAPPDATA%\agengo\worktrees`. The location chosen first is recorded in `.git/agent-flow/worktree-root` |
 | Result branch | `refs/heads/af/<run>` |
@@ -351,7 +352,7 @@ The skill tells the agent to use agengo for multi-task work or when the user men
 
 ### Project principles
 
-`agengo init` also creates `.agengo/principles.md`, a short template with four sections: **Stack**, **Commands**, **Conventions** and **Never**. Fill in what applies, in any language. agengo sends the file, without its guidance comments, to the agents that write specs (`agengo spec`) and plans (`agengo plan`), so they use your test commands and conventions instead of guessing them, and do not ask about what the file settles. While every section is empty, agengo ignores the file; it rejects one longer than 32 KiB. Re-running `init` never overwrites it. The skill offers to fill it from the repository the first time, and writes it only after you agree.
+`agengo init` also creates `.agengo/principles.md`, a short template with four sections: **Stack**, **Commands**, **Conventions** and **Never**. Fill in what applies, in any language. agengo sends the file, without its guidance comments, to the agents that write specs (`agengo spec`) and plans (`agengo plan`), so they use your test commands and conventions instead of guessing them, and do not ask about what the file settles. While every section is empty, agengo ignores the file; it rejects one longer than 32 KiB. Re-running `init` never overwrites it. `init` also creates the empty folder `.agengo/plans/`, where each run's plan is kept as `<run-id>.yaml`. The skill offers to fill it from the repository the first time, and writes it only after you agree.
 
 ## Authentication
 

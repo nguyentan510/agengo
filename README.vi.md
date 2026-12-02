@@ -39,6 +39,31 @@ Chạy một agent AI trực tiếp trên repo thì nhanh, nhưng khó kiểm so
 | Gián đoạn là mất dấu | Trạng thái lưu trong SQLite; `resume` chạy tiếp đúng chỗ dừng, kể cả sau Ctrl‑C |
 | Hỏi đáp rải rác trong chat | Hộp quyết định (`agengo inbox`) với mã `Y-xx`, kèm sẵn câu lệnh để trả lời |
 
+## Nguyên tắc
+
+agengo không viết code; nó quyết định khi nào kết quả của agent được chấp nhận. Tám quy tắc định nghĩa agengo, và không tuỳ chọn hay preset nào được nới chúng:
+
+1. **Nhánh của bạn không bao giờ bị động tới.** Kết quả chỉ nằm trên `af/<run-id>`; agengo không merge vào `main` và không push.
+2. **Xong nghĩa là đã kiểm tra.** Lệnh `verify` của bạn phải đạt trên worktree sạch, và `final_verify` phải đạt trên nhánh cuối.
+3. **Không ai tự review việc của mình.** Một Reviewer riêng kiểm tra đúng commit. Review có thể nhẹ hơn, nhưng không thể tắt.
+4. **Phạm vi được cưỡng chế.** Mỗi việc chỉ sửa các đường dẫn trong `owns`; các việc chồng phạm vi không bao giờ chạy cùng lúc.
+5. **Con người quyết, agent đề xuất.** Câu hỏi spec, các lần duyệt và yêu cầu `Y-xx` do con người trả lời, không bao giờ do agent.
+6. **Mỗi quyết định một nơi ghi.** Quyết định về sản phẩm nằm trong spec đã duyệt, khóa bằng digest.
+7. **Run nào cũng tiếp tục và kiểm toán được.** Trạng thái lưu bền; mỗi lượt giữ request, kết quả, thời gian, token và chi phí.
+8. **Agent nào cũng được, một giao thức.** agengo ghi lại model và chi phí agent báo; nó không chọn thay bạn.
+
+agengo giữ file của nó trong một thư mục, để gốc repo vẫn là của bạn:
+
+```
+.agengo/
+├── principles.md        # stack, lệnh và quy ước của dự án, agent viết spec và kế hoạch sẽ đọc
+├── spec.yaml            # spec đã duyệt, từ `agengo spec --idea`
+└── plans/
+    └── p1-admin.yaml    # mỗi run một kế hoạch, đặt tên theo run ID → nhánh af/p1-admin
+```
+
+Quy tắc đầy đủ, quy ước đặt tên, cách chia việc và cách đánh giá một đề xuất thay đổi nằm trong [ADN của agengo](docs/vi/adn.md).
+
 ## Tính năng
 
 - 🤖 **Quy trình nhiều agent:** Builder → kiểm tra → Reviewer → tích hợp → kiểm tra cuối. Hỗ trợ **Claude Code** sẵn, hoặc bất kỳ agent nào qua [giao thức adapter JSON](docs/vi/huong-dan.md#giao-thức-adapter).
@@ -82,7 +107,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://github.com/nguyentan510/ageng
 cargo install agengo --locked  # build từ mã nguồn, cần Rust 1.90+ và trình biên dịch C
 ```
 
-Viết kế hoạch `plan.yaml`:
+Viết kế hoạch `.agengo/plans/demo.yaml`:
 
 ```yaml
 schema_version: 1
@@ -99,17 +124,19 @@ final_verify: [["python3", "-m", "pytest", "-q"]]
 Chạy và theo dõi:
 
 ```bash
-agengo init                                # một lần cho mỗi repo: để agent biết khi nào gọi agengo
-agengo plan --file plan.yaml --brief       # kiểm tra kế hoạch, chưa gọi agent
-agengo run plan.yaml --id demo             # build → review → tích hợp → bàn giao
-agengo status demo                         # tiến độ
-agengo inbox demo                          # các yêu cầu đang chờ bạn, kèm lệnh trả lời
-git log --oneline main..af/demo            # xem kết quả trước khi merge
+agengo init                                          # một lần cho mỗi repo: skill, .agengo/principles.md, .agengo/plans/
+agengo plan --file .agengo/plans/demo.yaml --brief   # kiểm tra kế hoạch, chưa gọi agent
+agengo run .agengo/plans/demo.yaml --id demo         # build → review → tích hợp → bàn giao
+agengo status demo                                   # tiến độ
+agengo inbox demo                                    # các yêu cầu đang chờ bạn, kèm lệnh trả lời
+git log --oneline main..af/demo                      # xem kết quả trước khi merge
 ```
 
 <img src="assets/demo-terminal.png" alt="Output thật của agengo sau một lần chạy với Claude Code" width="100%">
 
-Chưa có kế hoạch? Nhờ agent soạn nháp: `agengo plan --goal "Thêm API đăng nhập" --format yaml > plan.yaml`. Mới chỉ có ý tưởng? Chốt nó trước bằng `agengo spec --idea "app đặt lịch cho tiệm cắt tóc"`, rồi soạn kế hoạch buộc phải phủ spec đó bằng `agengo plan --spec spec.yaml` (xem [Làm rõ ý tưởng](docs/vi/huong-dan.md#làm-rõ-ý-tưởng)).
+Chưa có kế hoạch? Nhờ agent soạn nháp: `agengo plan --goal "Thêm API đăng nhập" --format yaml > .agengo/plans/p1-login.yaml`. Mới chỉ có ý tưởng? Chốt nó trước bằng `agengo spec --idea "app đặt lịch cho tiệm cắt tóc"` (ghi ra `.agengo/spec.yaml`), rồi soạn kế hoạch buộc phải phủ spec đó bằng `agengo plan --spec .agengo/spec.yaml` (xem [Làm rõ ý tưởng](docs/vi/huong-dan.md#làm-rõ-ý-tưởng)).
+
+Đặt tên mỗi run theo dạng `<giai-đoạn>-<phạm-vi>` (`p1-login`, `p2-voucher`) và đặt tên file kế hoạch theo run đó, để kế hoạch, nhánh `af/<run-id>` và các báo cáo dùng chung một tên.
 
 👉 Xem đầy đủ trong **[Hướng dẫn sử dụng](docs/vi/huong-dan.md)**: định dạng kế hoạch, mọi lệnh, quy trình, giao thức adapter và bảo mật.
 
@@ -138,7 +165,7 @@ Có. Truyền `--agent <executable>`: agengo gửi yêu cầu JSON qua stdin và
 Mỗi lượt có timeout (`--timeout`, mặc định 900 giây). Khi agent lỗi, quá thời gian hoặc trả lời sai định dạng, việc đó chuyển sang `blocked` kèm yêu cầu `Y-xx`. Bạn trả lời bằng `agengo respond`, rồi `agengo resume`.
 
 **Dữ liệu được lưu ở đâu?**
-Trạng thái nằm trong `.git/agent-flow/state.sqlite3` của repo. Worktree tạm nằm trong `~/.cache/agengo/worktrees` (trên Windows là `%LOCALAPPDATA%\agengo\worktrees`; đổi được qua `AGENGO_WORKTREES`) và được dọn sau khi bàn giao, hoặc bằng `agengo clean <run>`.
+Nguyên tắc dự án, spec và kế hoạch nằm trong `.agengo/`; hãy commit thư mục này. Trạng thái run nằm trong `.git/agent-flow/state.sqlite3` của repo, gồm cả bản sao mỗi kế hoạch đã duyệt, nên ghi đè file kế hoạch không làm thay đổi run. Worktree tạm nằm trong `~/.cache/agengo/worktrees` (trên Windows là `%LOCALAPPDATA%\agengo\worktrees`; đổi được qua `AGENGO_WORKTREES`) và được dọn sau khi bàn giao, hoặc bằng `agengo clean <run>`.
 
 **Có an toàn để chạy trên mã không tin cậy không?**
 agengo kiểm tra phạm vi file, commit SHA, index và nhánh sau mỗi lượt, bỏ qua Git hook trong các lệnh của chính nó và dừng run nếu agent sửa hook hoặc cấu hình Git của repo, nhưng **không phải sandbox**. Agent có quyền Bash. Với mã hoặc agent không tin cậy, hãy chạy trong container hoặc VM. Xem [giới hạn bảo mật](docs/vi/huong-dan.md#giới-hạn-bảo-mật).
@@ -153,6 +180,7 @@ Bản thân agengo miễn phí. Chi phí phát sinh từ agent bạn dùng, ví 
 
 | Tài liệu | Nội dung |
 |---|---|
+| [ADN của agengo](docs/vi/adn.md) | agengo cam kết gì, các quy tắc không được nới, bố cục repo và đặt tên. Đọc trước khi đề xuất thay đổi |
 | [Hướng dẫn sử dụng](docs/vi/huong-dan.md) | Tham chiếu đầy đủ: kế hoạch, lệnh, quy trình, adapter, bảo mật |
 | [Bảng thuật ngữ](docs/glossary.md) | Thuật ngữ chuẩn (tiếng Anh) và nhãn output CLI, kèm nghĩa tiếng Việt |
 | [Mục lục tài liệu](docs/README.md) | Tổng quan các tài liệu và schema |

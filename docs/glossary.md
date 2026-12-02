@@ -1,6 +1,6 @@
 # Glossary
 
-agengo uses English as its single source language: code, CLI output, specs and documentation. This glossary fixes the canonical terms. Use them consistently in code, messages and docs. The Vietnamese column is for translators and for [README.vi.md](../README.vi.md) / [docs/vi/](vi/huong-dan.md); it is never used in the program itself.
+agengo uses English as its single source language: code, CLI output, specs and documentation. This glossary fixes the canonical terms. Use them consistently in code, messages and docs. The Vietnamese column is for translators and for [README.vi.md](../README.vi.md) / [docs/vi/](vi/huong-dan.md); it is never used in the program itself. The rules these terms serve, and the repository layout and naming conventions, are in [The agengo DNA](dna.md).
 
 ## Core concepts
 
@@ -11,7 +11,10 @@ agengo uses English as its single source language: code, CLI output, specs and d
 | **plan revision** | A numbered version of the plan approved during a run (`amend`, choice B) | phiên bản kế hoạch |
 | **task** | One unit of work in a plan, with `owns`, `acceptance` and `verify` | đầu việc (task) |
 | **attempt** | One execution of a role or check for a task; has its own worktree, timing and usage | lượt (attempt) |
-| **role** | `plan`, `build` or `review`; also internal check roles such as `build_verify`, `integration`, `final` | vai trò |
+| **role** | `specify`, `plan`, `build`, `review` or `verify`; also internal check roles such as `build_verify`, `integration`, `final` | vai trò |
+| **spec** | What to build and why, in the user's words: stories `US-n`, requirements `FR-n`, success criteria `SC-n`; kept in `.agengo/spec.yaml` and locked by a digest when approved | đặc tả (spec) |
+| **principles** | The project's own rules for agents, in `.agengo/principles.md` | nguyên tắc dự án |
+| **invariant** | One of the rules D1–D8 in [The agengo DNA](dna.md) that no option may weaken | bất biến |
 | **Builder** | The agent in the `build` role; changes code within the task's scope | Builder |
 | **Reviewer** | The agent in the `review` role; checks the exact candidate SHA against acceptance criteria | Reviewer |
 | **adapter** | An executable that speaks the JSON protocol so agengo can drive any agent | adapter |
@@ -23,7 +26,8 @@ agengo uses English as its single source language: code, CLI output, specs and d
 |---|---|---|
 | **scope** (`owns`) | Paths a task may change | phạm vi |
 | **acceptance criteria** | Statements a task must satisfy, with IDs `AC-1`, … | tiêu chí nghiệm thu |
-| **verify** | A task's own check commands | lệnh kiểm tra của task |
+| **verify** | A task's own check commands (`tasks[].verify`). In prose, prefer "checks" or "verify commands" | lệnh kiểm tra của task |
+| **finding verifier** | The optional `verify` role (`quality.verify_findings`) that tries to refute blocking review findings; it runs no tests. Never call it just "verify" | bộ phản biện finding |
 | **candidate** | The commit produced by a build attempt, before review | commit ứng viên |
 | **handoff** | How a Builder returns work: `worktree` (agengo commits) or `commit` (Builder commits) | bàn giao của Builder |
 | **finding** | A review problem tied to an acceptance criterion, with ID `F-01`, … | finding (vấn đề review) |

@@ -893,7 +893,8 @@ fn init_installs_skill_and_runs_record_auth() -> Result<()> {
         "{agents}"
     );
     let again = repo.cli(0, &["init"])?;
-    assert_eq!(again.matches(": unchanged").count(), 4, "{again}");
+    assert_eq!(again.matches(": unchanged").count(), 5, "{again}");
+    assert!(repo.path("repo/.agengo/plans").is_dir());
 
     // Runs default to the subscription login, and resume reads the stored mode.
     repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 0, &[])?;
@@ -1052,7 +1053,7 @@ fn spec_interview_reaches_an_approved_spec() -> Result<()> {
     let agent = adapter
         .to_str()
         .context("test executable path is not UTF-8")?;
-    let spec_path = repo.path("repo/spec.yaml");
+    let spec_path = repo.path("repo/.agengo/spec.yaml");
     let read =
         || -> Result<Value> { Ok(serde_yaml_ng::from_str(&fs::read_to_string(&spec_path)?)?) };
     let ids = |spec: &Value| -> Vec<String> {
@@ -1098,10 +1099,17 @@ fn spec_interview_reaches_an_approved_spec() -> Result<()> {
     assert!(error.contains("already exists"), "{error}");
     let error = repo.cli(
         1,
-        &["spec", "spec.yaml", "--answer", "Q-9=A", "--agent", agent],
+        &[
+            "spec",
+            ".agengo/spec.yaml",
+            "--answer",
+            "Q-9=A",
+            "--agent",
+            agent,
+        ],
     )?;
     assert!(error.contains("Q-9 is not an open question"), "{error}");
-    let error = repo.cli(1, &["spec", "spec.yaml", "--approve"])?;
+    let error = repo.cli(1, &["spec", ".agengo/spec.yaml", "--approve"])?;
     assert!(
         error.contains("R1: answer the high-impact questions Q-1, Q-2, Q-3"),
         "{error}"
@@ -1112,7 +1120,7 @@ fn spec_interview_reaches_an_approved_spec() -> Result<()> {
         2,
         &[
             "spec",
-            "spec.yaml",
+            ".agengo/spec.yaml",
             "--answer",
             "Q-1=B",
             "--answer",
@@ -1141,13 +1149,16 @@ fn spec_interview_reaches_an_approved_spec() -> Result<()> {
     assert_eq!(spec["actors"], json!(["shop owner", "staff"]));
 
     // Without answers nothing is sent to the agent.
-    let shown = repo.cli(2, &["spec", "spec.yaml", "--json"])?;
+    let shown = repo.cli(2, &["spec", ".agengo/spec.yaml", "--json"])?;
     let summary: Value = serde_json::from_str(&shown)?;
     assert_eq!(summary["round"], 2);
     assert_eq!(summary["readiness"]["ready"], false);
 
     // Round 3: --proceed takes the recommendations and finalizes.
-    let output = repo.cli(0, &["spec", "spec.yaml", "--proceed", "--agent", agent])?;
+    let output = repo.cli(
+        0,
+        &["spec", ".agengo/spec.yaml", "--proceed", "--agent", agent],
+    )?;
     assert!(output.contains("ready to approve"), "{output}");
     assert!(output.contains("Assumed A-1"), "{output}");
     let spec = read()?;
@@ -1155,19 +1166,21 @@ fn spec_interview_reaches_an_approved_spec() -> Result<()> {
     assert_eq!(spec["rounds"], 3);
     assert_eq!(spec["clarifications"].as_array().map(Vec::len), Some(5));
 
-    let output = repo.cli(0, &["spec", "spec.yaml", "--approve"])?;
+    let output = repo.cli(0, &["spec", ".agengo/spec.yaml", "--approve"])?;
     assert!(output.contains("approved"), "{output}");
     let spec = read()?;
     assert!(spec["approved"]["digest"]
         .as_str()
         .is_some_and(|digest| digest.starts_with("sha256:")));
-    let summary: Value = serde_json::from_str(&repo.cli(0, &["spec", "spec.yaml", "--json"])?)?;
+    let summary: Value =
+        serde_json::from_str(&repo.cli(0, &["spec", ".agengo/spec.yaml", "--json"])?)?;
     assert_eq!(summary["approved"], true);
 
     // A hand edit after approval invalidates it.
     let edited = fs::read_to_string(&spec_path)?.replace("under 30 seconds", "under 10 seconds");
     fs::write(&spec_path, edited)?;
-    let summary: Value = serde_json::from_str(&repo.cli(0, &["spec", "spec.yaml", "--json"])?)?;
+    let summary: Value =
+        serde_json::from_str(&repo.cli(0, &["spec", ".agengo/spec.yaml", "--json"])?)?;
     assert_eq!(summary["approved"], false);
     assert_eq!(summary["readiness"]["ready"], true);
 
@@ -1254,7 +1267,7 @@ fn spec_depth_sets_the_limits() -> Result<()> {
         0,
         &[
             "spec",
-            "spec.yaml",
+            ".agengo/spec.yaml",
             "--answer",
             "Q-1=B",
             "--answer",
@@ -1266,12 +1279,16 @@ fn spec_depth_sets_the_limits() -> Result<()> {
         ],
     )?;
     assert!(output.contains("round 2 of 2 (quick depth)"), "{output}");
-    let spec: Value = serde_yaml_ng::from_str(&fs::read_to_string(repo.path("repo/spec.yaml"))?)?;
+    let spec: Value =
+        serde_yaml_ng::from_str(&fs::read_to_string(repo.path("repo/.agengo/spec.yaml"))?)?;
     assert_eq!(spec["questions"], json!([]));
     assert_eq!(spec["depth"], "quick");
 
     // Changing the depth of an existing spec is saved without calling the agent.
-    let changed = summary(&repo.cli(0, &["spec", "spec.yaml", "--depth", "deep", "--json"])?)?;
+    let changed = summary(&repo.cli(
+        0,
+        &["spec", ".agengo/spec.yaml", "--depth", "deep", "--json"],
+    )?)?;
     assert_eq!(changed["depth"], "deep");
     Ok(())
 }

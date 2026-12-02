@@ -138,6 +138,8 @@ pub struct Command {
 
 /// Where a repository keeps the project's own rules for agents.
 pub const PRINCIPLES_PATH: &str = ".agengo/principles.md";
+/// Where `agengo spec --idea` writes the spec unless `--output` says otherwise.
+pub const SPEC_PATH: &str = ".agengo/spec.yaml";
 /// More than this is no longer a short list of rules, and every spec and
 /// plan request would carry it.
 const PRINCIPLES_LIMIT: usize = 32 * 1024;
@@ -189,7 +191,7 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
             let path = command
                 .output
                 .clone()
-                .unwrap_or_else(|| PathBuf::from("spec.yaml"));
+                .unwrap_or_else(|| PathBuf::from(SPEC_PATH));
             if path.exists() && !command.force {
                 bail!(
                     "{} already exists; pass --force to replace it",
@@ -325,6 +327,9 @@ fn save(path: &Path, spec: &Value) -> Result<()> {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
+    // The default path is inside `.agengo/`, which may not exist yet.
+    fs::create_dir_all(directory)
+        .with_context(|| format!("cannot create {}", directory.display()))?;
     // Write next to the target and rename, so an interrupted write never
     // leaves a truncated spec behind.
     let mut file = tempfile::NamedTempFile::new_in(directory)?;

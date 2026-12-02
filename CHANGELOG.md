@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **The agengo DNA** ([docs/dna.md](docs/dna.md), Vietnamese [docs/vi/adn.md](docs/vi/adn.md)): one page for users, coding agents and contributors with what agengo promises, the eight invariants D1–D8 that no option may weaken (your branches are never touched, done means checked, nobody reviews their own work, scope is enforced, people decide, one record per decision, every run can be resumed and audited, any agent through one protocol), what agengo is not, the repository layout, naming conventions, task-shaping advice, where each kind of decision is recorded, and how to judge a proposed change. The README gains a short Principles section, and the glossary separates task checks (`verify`) from the finding verifier.
+- **`agengo init` creates `.agengo/plans/`**, so `agengo plan … > .agengo/plans/<run-id>.yaml` works straight away.
+
+### Changed
+- **agengo keeps its files in `.agengo/`.** `agengo spec --idea` now writes `.agengo/spec.yaml` instead of `spec.yaml` at the repository root, creating the folder if needed; `-o` still chooses another path, and existing specs keep working wherever they are. The README, the user guide, the `AGENTS.md` section and the skill now keep one plan per run in `.agengo/plans/<run-id>.yaml` and name runs `<phase>-<scope>` (such as `p1-admin`), so the plan file, the branch `af/<run-id>` and the reports share one name. Re-run `agengo init` to refresh the skill.
+
 ## 0.4.0
 
 ### Added
