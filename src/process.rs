@@ -1108,4 +1108,46 @@ mod tests {
         );
         Ok(())
     }
+
+    #[test]
+    fn checked_returns_stdout_and_explains_failures() -> Result<()> {
+        let mut ok = shell("printf hi", "echo hi");
+        let text = checked(run(&mut ok, None, Some(30))?, "say")?;
+        assert_eq!(text.trim(), "hi");
+
+        // The error stream explains a failure; stdout is the fallback.
+        let mut bad = shell("echo boom >&2; exit 3", "echo boom 1>&2 & exit 3");
+        let error = checked(run(&mut bad, None, Some(30))?, "build").unwrap_err();
+        assert_eq!(error.to_string(), "build: boom");
+        let mut quiet = shell("echo only; exit 1", "echo only& exit 1");
+        let error = checked(run(&mut quiet, None, Some(30))?, "build").unwrap_err();
+        assert_eq!(error.to_string(), "build: only");
+        Ok(())
+    }
+
+    #[test]
+    fn argv_splits_program_and_arguments_and_rejects_an_empty_command() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        assert!(argv(&[], directory.path()).is_err());
+        let command = argv(
+            &["git".into(), "--version".into(), "x y".into()],
+            directory.path(),
+        )?;
+        assert_eq!(command.get_current_dir(), Some(directory.path()));
+        let arguments: Vec<_> = command.get_args().collect();
+        assert_eq!(
+            arguments,
+            ["--version", "x y"],
+            "arguments are not re-split"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_command_that_exits_nonzero_is_not_a_timeout() -> Result<()> {
+        let mut command = shell("exit 7", "exit 7");
+        let output = run(&mut command, None, Some(30))?;
+        assert_eq!(output.status.code(), Some(7));
+        Ok(())
+    }
 }
