@@ -162,6 +162,40 @@ fn authentication_action(agent: Option<&str>, auth: Auth, message: &str) -> Acti
     }
 }
 
+/// Commands and files the Builder and Reviewer may not touch. Passed with
+/// `--settings`, so it applies to this run only and leaves the user's own
+/// Claude Code settings alone. This narrows what a mistaken or manipulated
+/// agent can do by accident; it is not a sandbox, because prefix rules can be
+/// bypassed (for example through `bash -c` or a script the agent writes).
+const DENIED_TOOLS: [&str; 22] = [
+    "Bash(curl:*)",
+    "Bash(wget:*)",
+    "Bash(ssh:*)",
+    "Bash(scp:*)",
+    "Bash(nc:*)",
+    "Bash(sudo:*)",
+    "Bash(su:*)",
+    "Bash(git push:*)",
+    "Bash(git config:*)",
+    "Bash(git remote:*)",
+    "Bash(git worktree:*)",
+    "Bash(git update-ref:*)",
+    "Bash(git branch -D:*)",
+    "Bash(rm -rf /:*)",
+    "Bash(rm -rf ~:*)",
+    "Read(~/.ssh/**)",
+    "Read(~/.aws/**)",
+    "Read(~/.config/gh/**)",
+    "Read(~/.gnupg/**)",
+    "Read(~/.netrc)",
+    "Read(**/.env)",
+    "Read(**/.env.*)",
+];
+
+fn guard_settings() -> String {
+    serde_json::json!({"permissions": {"deny": DENIED_TOOLS}}).to_string()
+}
+
 fn call(
     agent: Option<&str>,
     auth: Auth,
@@ -217,6 +251,9 @@ fn call(
         ]);
         if let Some(allowed) = allowed {
             command.args(["--allowedTools", allowed]);
+            // Deny rules win over the allow rule above, so Bash stays usable
+            // for building and checking while the riskiest commands are refused.
+            command.args(["--settings", &guard_settings()]);
         }
         let mut prompt = string_or_empty(&config["instructions"]).to_owned();
         if role == "build" {
@@ -287,6 +324,22 @@ pub fn existing_source(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn guard_settings_deny_network_push_and_secret_reads() -> Result<()> {
+        let settings: Value = serde_json::from_str(&guard_settings())?;
+        let deny: Vec<&str> = settings["permissions"]["deny"]
+            .as_array()
+            .map(|rules| rules.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        assert_eq!(deny.len(), DENIED_TOOLS.len());
+        for rule in ["Bash(curl:*)", "Bash(git push:*)", "Read(~/.ssh/**)"] {
+            assert!(deny.contains(&rule), "{rule} is not denied");
+        }
+        // Building and checking still need Bash itself.
+        assert!(!deny.contains(&"Bash"));
+        Ok(())
+    }
 
     #[test]
     fn label_names_the_agent_and_how_it_logs_in() {
