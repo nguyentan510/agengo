@@ -20,11 +20,20 @@ pub fn skill() -> String {
     SKILL_TEMPLATE.replace("{{version}}", env!("CARGO_PKG_VERSION"))
 }
 
-/// The version stamped in an installed skill, if it has one.
+/// The version stamped in an installed skill, if it has one: `metadata.version`
+/// in the frontmatter, or the HTML comment that agengo 0.4.0 wrote.
 pub fn skill_version(text: &str) -> Option<&str> {
+    let front = text.strip_prefix("---\n")?.split_once("\n---\n")?.0;
+    if let Some(line) = front
+        .lines()
+        .find_map(|line| line.strip_prefix("  version: "))
+    {
+        return Some(line.trim_matches('"'));
+    }
     let rest = text.split_once("<!-- agengo-skill: ")?.1;
     rest.split_whitespace().next()
 }
+
 const PRINCIPLES_TEMPLATE: &str = include_str!("../specs/principles-template.md");
 
 const SKILL_PATHS: [&str; 2] = [
@@ -227,6 +236,33 @@ mod tests {
             .expect("description");
         // Claude Code and Codex both cap skill descriptions at 1024 characters.
         assert!(description.len() <= 1024, "{}", description.len());
+        // Claude Code shows `<` and `>` in a description as `&lt;` and `&gt;`.
+        assert!(!description.contains(['<', '>']), "{description}");
+        // The Agent Skills standard: the name matches the folder, and
+        // `compatibility` is at most 500 characters.
+        assert!(SKILL_PATHS
+            .iter()
+            .all(|path| path.contains("/skills/agengo/")));
+        let compatibility = front
+            .lines()
+            .find_map(|line| line.strip_prefix("compatibility: "))
+            .expect("compatibility");
+        assert!(compatibility.len() <= 500);
+        assert_eq!(skill_version(&text), Some(env!("CARGO_PKG_VERSION")));
+        assert!(front.lines().any(|line| line == "license: MIT"));
+    }
+
+    #[test]
+    fn reads_both_version_stamps() {
+        assert_eq!(
+            skill_version("---\nname: agengo\nmetadata:\n  version: \"0.5.0\"\n---\nbody"),
+            Some("0.5.0")
+        );
+        assert_eq!(
+            skill_version("---\nname: agengo\n---\n\n<!-- agengo-skill: 0.4.0 (x) -->\n"),
+            Some("0.4.0")
+        );
+        assert_eq!(skill_version("---\nname: agengo\n---\nbody"), None);
     }
 
     #[test]

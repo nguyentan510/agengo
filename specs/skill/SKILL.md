@@ -1,9 +1,11 @@
 ---
 name: agengo
-description: Hand multi-step coding work to agengo, which builds each task with a separate coding agent in its own Git worktree, runs the project's checks, has an independent reviewer approve it, and merges the result into a branch named af/<run-id>. Use when the user mentions agengo, a plan file, or "run the plan"; when they ask to build a feature or change that splits into several tasks, to run work in parallel or in the background, or to have it reviewed before it lands; or when the work should be checked by tests before anyone sees it; or when they describe a rough idea for an app or feature that needs clarifying before it can be built. Not for a one-line fix, a question, or reading code.
+description: Hand multi-step coding work to agengo, which builds each task with a separate coding agent in its own Git worktree, runs the project's checks, has an independent reviewer approve it, and merges the result into a branch named af/[run-id]. Use when the user mentions agengo, a plan file, or "run the plan"; when they ask to build a feature or change that splits into several tasks, to run work in parallel or in the background, or to have it reviewed before it lands; or when the work should be checked by tests before anyone sees it; or when they describe a rough idea for an app or feature that needs clarifying before it can be built. Not for a one-line fix, a question, or reading code.
+license: MIT
+compatibility: Needs the agengo command-line tool on PATH, Git 2.31 or newer, and a coding agent such as Claude Code.
+metadata:
+  version: "{{version}}"
 ---
-
-<!-- agengo-skill: {{version}} (written by `agengo init`; re-run it after upgrading) -->
 
 # agengo
 
