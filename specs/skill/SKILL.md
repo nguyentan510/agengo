@@ -29,8 +29,8 @@ it that way (the full list is in `docs/dna.md` of the agengo repository):
 - `.agengo/spec.yaml`: the spec (`agengo spec --idea` writes it there).
 - `.agengo/plans/<run-id>.yaml`: one plan per run. Name the run
   `<phase>-<scope>` in lowercase, such as `p1-admin` or `fix-login`, and pass
-  the same name to `--id`, so the plan, the branch `af/<run-id>` and the
-  reports share it.
+  the plan file after it; `agengo run` takes the run ID from the file name,
+  so the plan, the branch `af/<run-id>` and the reports share it.
 
 ## Before the first spec or plan in a repository
 
@@ -102,13 +102,23 @@ lists each open question with `id`, `question`, `why`, `options` (`key`,
    say what it decides for them, name no tools or code, and offer 2 to 4
    concrete answers, the safest first with " (Recommended)" (the tool adds
    its own free-text option). Then record every answer in the spec as one
-   self-contained sentence, approve the revised spec with the user as in
-   step 3, and draft the plan again:
+   self-contained sentence:
    ```sh
-   agengo spec .agengo/spec.yaml --decision "<the question's subject and the user's answer>"
-   agengo spec .agengo/spec.yaml --approve
-   agengo plan --spec .agengo/spec.yaml --format yaml > .agengo/plans/<run-id>.yaml
+   agengo spec .agengo/spec.yaml --decision "<the question's subject and the user's answer>" --json
    ```
+   If the exit code is `2`, the revision raised new questions and there is no
+   `approval_code` yet: ask them as in step 1, record the answers, and come
+   back here once the exit code is `0`. Never invent or reuse an approval
+   code. Show the user every line of `changes` (what the revision added,
+   removed or changed, which can be more than their answer) and ask whether to
+   approve. On yes, approve exactly that version and draft the plan again in
+   one step, passing the `approval_code` from that output:
+   ```sh
+   agengo plan --spec .agengo/spec.yaml --approve-spec <approval_code> --format yaml > .agengo/plans/<run-id>.yaml
+   ```
+   The planner revises its earlier draft instead of starting over. If agengo
+   says the spec changed since the code was shown, show the user the spec
+   again before approving.
    Never answer a planner question yourself. A question about a technical
    or checking matter that changes nothing the user gets is not theirs to
    answer either: pass your decision with `--context "<decision>"` on the
@@ -144,7 +154,7 @@ Never answer the spec's questions or approve the spec on the user's behalf.
    your environment allows, and pick a short run id:
 
    ```sh
-   agengo run .agengo/plans/<run-id>.yaml --id <run-id>   # add --jobs N for parallel tasks
+   agengo run .agengo/plans/<run-id>.yaml          # run ID from the file name; add --jobs N for parallel tasks
    ```
 
 4. **Read the exit code.**
@@ -157,7 +167,8 @@ Never answer the spec's questions or approve the spec on the user's behalf.
    - `1`: an error. Show the user the message.
    - `130`: interrupted. `agengo resume <run-id>` continues.
 
-   `agengo status <run-id>` shows progress; `agengo metrics <run-id>` shows
+   `agengo status <run-id>` shows progress (`--watch` repeats it until the
+   run ends or needs the user); `agengo metrics <run-id>` shows
    tokens and cost.
 
 ## If agengo fails

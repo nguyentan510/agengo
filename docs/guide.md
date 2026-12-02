@@ -99,12 +99,22 @@ The planner sees only the chosen stories and their requirements, plus the succes
 With a spec, the planner decides technical and verification matters itself. When part of the result cannot be checked where the agents run (a Windows program built on Linux, for example), the plan checks automatically what it can and the task's goal says what you must check by hand. It asks only when the answer would change what you get or how the success criteria are judged. If a draft still has `questions`, `plan --spec` prints the draft, lists the questions on stderr with the next step, and exits with code `2`; `agengo run` refuses such a draft. Record the answer in the spec, so the approved spec stays the one place where decisions live:
 
 ```sh
-agengo spec .agengo/spec.yaml --decision "Receipts are not printed"   # revise the spec with the decision
-agengo spec .agengo/spec.yaml --approve                                # approve the revised spec
-agengo plan --spec .agengo/spec.yaml --format yaml > .agengo/plans/p1-sales.yaml        # draft again
+agengo spec .agengo/spec.yaml --decision "Receipts are not printed"
+# [SPEC] … · ready to approve
+# Changed this round:
+#   + out_of_scope: Printed receipts
+# Command — agengo plan --spec .agengo/spec.yaml --approve-spec 3f9a2c71   (approve this version and draft the plan)
+
+agengo plan --spec .agengo/spec.yaml --approve-spec 3f9a2c71 --format yaml > .agengo/plans/p1-sales.yaml
 ```
 
-`--decision` runs one more spec round with the decision as an answer (kept under `clarifications` with a fresh `Q-n` ID) and clears the approval. An answer that changes nothing you get can instead go to the planner directly with `--context "..."`.
+`--decision` runs one more spec round with the decision as an answer (kept under `clarifications` with a fresh `Q-n` ID), clears the approval, and lists what the round changed: each story, requirement, success criterion or assumption added (`+`), removed (`-`) or changed (`~`), and each change to the problem, actors, scope, constraints or feasibility notes. Review those lines; the agent may change more than the decision itself.
+
+The approval code is the start of the revised spec's digest. `plan --spec S --approve-spec CODE` approves the spec and drafts the plan in one step, but only if the spec is still exactly the version that code was printed for; an edit or another round in between makes agengo refuse and ask you to review it again. `agengo spec S --approve` followed by `plan --spec S` still works. With `--json`, `agengo spec` reports `changes` and `approval_code`.
+
+When a draft from a spec has questions, agengo keeps it in `.git/agent-flow/drafts/`. The next `plan --spec` for the same spec and stories sends the planner that draft as `previous_draft`, with the decisions recorded since, and asks it to revise the draft instead of starting over: tasks the decisions do not affect keep their IDs, scopes and checks. A complete plan removes the kept draft; one older than a week, or one that cannot be read, is ignored.
+
+An answer that changes nothing you get can instead go to the planner directly with `--context "..."`.
 
 A run keeps a copy of the spec, so later edits to the file do not change what its agents read. Builders and Reviewers receive `context.spec`: the requirements their task's criteria refer to (every requirement of the run's stories for the whole-branch review), all success criteria and what is out of scope. `status` shows the spec, its digest and the stories.
 
@@ -136,11 +146,12 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 | Command | Purpose |
 |---|---|
 | `spec --idea I` / `spec FILE` | Turn an idea into a spec by answering questions (`--answer Q-n=…`, `--decision`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`). Exit `2` while questions are open |
-| `plan --file F` / `--goal G` / `--from F` / `--spec S` | Validate a plan, or have the agent draft one (`--brief`, `--format yaml`, `--context`; `--stories` with `--spec`). Exit `2` when a `--spec` draft has questions |
-| `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run. Other options: `--review-limit` (default 3), `--gate-limit` (default 2), `--timeout` seconds per agent attempt (default 900), `--builder-handoff worktree\|commit`, `--agent`, `--auth subscription\|api` (default `subscription`, see [Authentication](#authentication)), `--roles`, `--await-approval` |
+| `plan --file F` / `--goal G` / `--from F` / `--spec S` | Validate a plan, or have the agent draft one (`--brief`, `--format yaml`, `--context`; `--stories` and `--approve-spec CODE` with `--spec`). Exit `2` when a `--spec` draft has questions |
+| `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run. Without `--id`, a plan kept in `.agengo/plans/` whose file name is a valid run ID names the run (`.agengo/plans/p1-admin.yaml` → `p1-admin`); otherwise agengo generates one, so rerunning a reused `plan.yaml` still works. If that run or its branch `af/<id>` already exists, pass `--id` (or `agengo resume <id>`). Before any agent starts, it prints the agent, how it logs in, the handoff mode, jobs, limits and timeout. Other options: `--review-limit` (default 3), `--gate-limit` (default 2), `--timeout` seconds per agent attempt (default 900), `--builder-handoff worktree\|commit`, `--agent`, `--auth subscription\|api` (default `subscription`, see [Authentication](#authentication)), `--roles`, `--await-approval` |
 | `resume ID` | Continue or recover a run |
 | `resume ID --task T` / `pause ID --task T` | Unpause / pause one task |
 | `status ID [--json]` | Plan, task states, requests and evidence (`--json` includes every attempt's request and result) |
+| `status ID --watch [--interval SECONDS]` | Print the status and the attempts and cost so far every 10 seconds (or SECONDS). Stops when the run is delivered or failed, a request waits for you, no agengo process drives the run, or on Ctrl+C. Read-only |
 | `inbox ID [--json]` | Pending requests, each with the command that answers it |
 | `respond ID Y-xx ...` | Answer a request (see below) |
 | `resolve ID T --note N` | Record guidance and reopen a blocked task |

@@ -14,6 +14,24 @@ pub fn executable(agent: Option<&str>) -> Result<Option<String>> {
     }
 }
 
+/// How a command names the agent it starts, for the line it prints before
+/// calling it. `agent` is what `executable` returned: `None` for Claude Code.
+pub fn label(agent: Option<&str>, auth: Auth) -> String {
+    let name = agent.map_or_else(
+        || "Claude Code".to_owned(),
+        |path| {
+            Path::new(path)
+                .file_name()
+                .map_or_else(|| path.to_owned(), |name| name.to_string_lossy().into())
+        },
+    );
+    let login = match auth {
+        Auth::Subscription => "subscription login",
+        Auth::Api => "API keys",
+    };
+    format!("agent {name} ({login})")
+}
+
 /// The program that runs Claude Code. On Windows `claude` is usually
 /// `claude.cmd` (npm) or `claude.exe`, which `Command` does not find by name.
 fn claude() -> std::ffi::OsString {
@@ -269,6 +287,19 @@ pub fn existing_source(path: &Path) -> Result<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn label_names_the_agent_and_how_it_logs_in() {
+        assert_eq!(
+            label(None, Auth::Subscription),
+            "agent Claude Code (subscription login)"
+        );
+        let path = Path::new("tools").join("codex-adapter.cmd");
+        assert_eq!(
+            label(path.to_str(), Auth::Api),
+            "agent codex-adapter.cmd (API keys)"
+        );
+    }
 
     /// An adapter that reports which API key variables it can see, or fails
     /// the way Codex does without a login.

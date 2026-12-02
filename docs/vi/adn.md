@@ -89,7 +89,7 @@ Mặc định mỗi repository một spec. Với một dòng sản phẩm thứ 
 | Nhánh | `af/<run-id>`, do agengo tạo | `af/p1-admin` |
 | Task ID | cụm danh từ hoặc động từ ngắn dạng kebab-case, không trùng trong kế hoạch | `admin-login`, `voucher-api` |
 
-Truyền run ID rõ ràng bằng `--id` và giữ nó trùng với tên file kế hoạch, để kế hoạch, nhánh và `status`/`inbox`/`metrics` dùng chung một tên. Nếu không có `--id`, agengo tự sinh một ID ngẫu nhiên.
+Không có `--id`, `agengo run` đặt tên run theo file kế hoạch nằm trong `.agengo/plans/`, để kế hoạch, nhánh và `status`/`inbox`/`metrics` dùng chung một tên. Kế hoạch ở chỗ khác (như `plan.yaml` dùng lại) hoặc tên file không phải run ID hợp lệ thì agengo tự sinh. Nếu đã có run trùng tên, agengo dừng và gợi ý `resume` hoặc `--id`.
 
 Các ID do agengo cấp không bao giờ bị đổi tên hay dùng lại: `US-n` (story), `FR-n` (yêu cầu), `SC-n` (tiêu chí thành công), `Q-n` (câu hỏi), `AC-n` (tiêu chí nghiệm thu), `F-nn` (finding review), `Y-xx` (yêu cầu gửi con người).
 
@@ -104,7 +104,7 @@ Các ID do agengo cấp không bao giờ bị đổi tên hay dùng lại: `US-n
 
 | Câu hỏi là về… | Ghi bằng | Vì sao |
 |---|---|---|
-| Người dùng nhận được gì (phạm vi, hành vi, ưu tiên) | `agengo spec .agengo/spec.yaml --decision "…"`, rồi `--approve`, rồi soạn lại kế hoạch | Spec là nơi duy nhất ghi quyết định về sản phẩm (D6) |
+| Người dùng nhận được gì (phạm vi, hành vi, ưu tiên) | `agengo spec .agengo/spec.yaml --decision "…"`, xem các thay đổi nó liệt kê, rồi `agengo plan --spec .agengo/spec.yaml --approve-spec <mã>` | Spec là nơi duy nhất ghi quyết định về sản phẩm (D6) |
 | Cách build hoặc kiểm tra, không đổi gì với người dùng | `agengo plan … --context "…"` | Không phải câu hỏi của người dùng; hãy nói rõ đã quyết gì |
 | Một task bị chặn trong lúc chạy | `agengo respond`, `agengo resolve` hoặc `agengo amend` | Được ghi gắn với run (D7) |
 
@@ -135,7 +135,7 @@ Mọi đề xuất thay đổi agengo phải trả lời bốn câu:
 | Gom file của agengo vào `.agengo/` (`principles.md`, `spec.yaml`, `plans/`) | Chấp nhận | Gốc repository gọn, mỗi run một file kế hoạch |
 | Đặt tên run `<giai-đoạn>-<phạm-vi>` và đặt tên file kế hoạch theo run ID | Chấp nhận như quy ước | Kế hoạch, nhánh và báo cáo dùng chung một tên; agengo không ép mẫu |
 | Chia code theo tính năng để `owns` không chồng nhau | Chấp nhận như hướng dẫn | Phạm vi chồng nhau đã bị xếp chạy lần lượt (D4); phạm vi rời nhau mới có song song |
-| Cho `agengo plan --resolve` ghi thẳng câu trả lời vào spec | Từ chối như đề xuất | Nó sẽ sửa một spec đã khóa mà không có lần duyệt mới (D5, D6). Hướng được chấp nhận: một lệnh ghi quyết định, cùng người dùng duyệt lại spec và soạn lại kế hoạch |
-| In agent và model khi bắt đầu lệnh | Chấp nhận một phần | Agent và các giới hạn biết trước; model chỉ biết khi agent đã báo (D8) |
+| Cho `agengo plan --resolve` ghi thẳng câu trả lời vào spec | Từ chối như đề xuất; giải bằng cách khác | Nó sẽ sửa một spec đã khóa mà không có lần duyệt mới (D5, D6). Thay vào đó `spec --decision` liệt kê những gì đã đổi kèm mã duyệt, `plan --spec --approve-spec MÃ` duyệt đúng phiên bản đó rồi soạn lại, và planner sửa bản nháp trước (`previous_draft`): còn hai lệnh thay vì ba, và lần duyệt gắn với đúng thứ người dùng đã thấy |
+| In agent và model khi bắt đầu lệnh | Chấp nhận | `spec`, `plan` và `run` in agent, cách đăng nhập và các giới hạn trước khi agent nào chạy; model được in khi agent báo, vì agengo không chọn model (D8) |
 | Preset `--fast` bỏ qua agent review | Từ chối | Nó bàn giao việc chưa review (D3). Được phép làm review nhẹ hơn (`--review-limit`, bỏ review toàn nhánh, `spec --depth quick`) |
-| Chế độ `--watch` xem tiến độ và chi phí trực tiếp | Đang mở | Đọc dữ liệu agengo đã ghi; không chạm bất biến nào |
+| Chế độ `--watch` xem tiến độ và chi phí trực tiếp | Chấp nhận | `status ID --watch` đọc dữ liệu agengo đã ghi; không chạm bất biến nào |
