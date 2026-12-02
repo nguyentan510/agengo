@@ -76,7 +76,7 @@ agengo spec spec.yaml --approve                          # kiểm tra độ sẵ
 - `agengo spec spec.yaml` hiện spec mà không gọi agent; `--json` in câu hỏi đang mở và độ sẵn sàng cho script và agent.
 - `--approve` đòi hỏi: không còn câu hỏi impact cao, có ít nhất một story P1, story nào cũng có kịch bản, story P1 nào cũng có yêu cầu, có tiêu chí thành công, `out_of_scope` không rỗng, đã nêu bài toán và người dùng. Lệnh ghi `approved: {digest, at}`; sửa spec sau đó làm digest lệch và spec hiện là chưa duyệt.
 
-Định dạng file: [specs/spec.schema.json](../../specs/spec.schema.json). Thiết kế nằm ở [docs/design/spec-stage.md](../design/spec-stage.md).
+Định dạng file: [specs/spec.schema.json](../../specs/spec.schema.json). Thiết kế nằm ở [thiet-ke-spec.md](thiet-ke-spec.md).
 
 ### Lập kế hoạch từ spec
 

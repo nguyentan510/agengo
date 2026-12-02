@@ -1357,6 +1357,15 @@ fn plan_from_spec_is_traced() -> Result<()> {
 
     // Editing the spec after approval invalidates plans drafted from it.
     let plan_path = repo.write_plan("traced.json", &draft)?;
+    // The approver sees the planner's medium and high assumptions.
+    assert_eq!(draft["assumptions"].as_array().map(Vec::len), Some(2));
+    let brief = repo.cli(0, &["plan", "--file", &plan_path, "--brief"])?;
+    assert!(brief.contains("1 assumption to confirm"), "{brief}");
+    assert!(
+        brief.contains("- Assumed [medium]: Sales are kept in a local file (if wrong: Storage moves to a database)"),
+        "{brief}"
+    );
+    assert!(!brief.contains("lower case"), "{brief}");
     let edited =
         fs::read_to_string(repo.path("repo/spec.yaml"))?.replace("Lower the stock", "Lower stock");
     fs::write(repo.path("repo/spec.yaml"), edited)?;

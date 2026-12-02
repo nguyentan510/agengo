@@ -395,6 +395,9 @@ fn plan_draft(request: &Value, scenario: &str) -> Result<Value> {
     Ok(json!({
         "goal":"Shop sales", "setup":[], "integration_verify":[], "final_verify":[["true"]],
         "questions":questions,
+        "assumptions":[
+            {"text":"Sales are kept in a local file","impact":"medium","if_wrong":"Storage moves to a database"},
+            {"text":"File names use lower case","impact":"low","if_wrong":"Rename the files"}],
         "tasks":[{"id":"a", "title":"Sales", "goal":"Create out/a.txt", "depends":[],
             "owns":["out/a.txt"], "acceptance":acceptance, "setup":[],
             "verify":[["test","-s","out/a.txt"]], "dependency_context":[], "related_to":[]}],

@@ -170,6 +170,30 @@
         }
       }
     },
+    "assumptions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "impact": {
+            "type": "string",
+            "enum": ["high", "medium", "low"]
+          },
+          "if_wrong": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "impact",
+          "if_wrong"
+        ],
+        "additionalProperties": false
+      }
+    },
     "questions": {
       "type": "array",
       "items": {
@@ -215,6 +239,7 @@
     "integration_verify",
     "final_verify",
     "questions",
+    "assumptions",
     "quality"
   ],
   "additionalProperties": false

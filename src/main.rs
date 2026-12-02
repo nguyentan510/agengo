@@ -399,7 +399,11 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
         let (kind, detail) = if questions.is_empty() {
             (
                 "approval",
-                json!({"situation":format!("{} with scopes and acceptance checks.",count(array_or_empty(&plan["tasks"]).len(),"task")),
+                json!({"situation":format!("{} with scopes and acceptance checks{}.",count(array_or_empty(&plan["tasks"]).len(),"task"),
+                    match notable_assumptions(&plan).len() {
+                        0 => String::new(),
+                        n => format!("; {} to confirm", count(n, "assumption")),
+                    }),
                 "recommendation":"Approve if the plan matches the goal and scope.",
                 "reason":"agengo run executes the plan's tasks and check commands.",
                 "response":"Approve by passing the YAML or JSON plan to agengo run, or edit the plan first."}),
@@ -425,6 +429,14 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
                 task["title"]
                     .as_str()
                     .unwrap_or_else(|| string_or_empty(&task["goal"]))
+            );
+        }
+        for assumption in notable_assumptions(&plan) {
+            println!(
+                "- Assumed [{}]: {} (if wrong: {})",
+                string_or_empty(&assumption["impact"]),
+                string_or_empty(&assumption["text"]),
+                string_or_empty(&assumption["if_wrong"])
             );
         }
     } else {
@@ -472,6 +484,19 @@ fn spec_questions(questions: &[Value], spec: &std::path::Path, stories: Option<&
 "
     );
     text
+}
+
+/// The planner's high and medium assumptions, high first: the guesses the
+/// person approving the plan should confirm.
+fn notable_assumptions(plan: &Value) -> Vec<&Value> {
+    ["high", "medium"]
+        .iter()
+        .flat_map(|impact| {
+            array_or_empty(&plan["assumptions"])
+                .iter()
+                .filter(move |item| item["impact"] == *impact)
+        })
+        .collect()
 }
 
 /// The planner returns acceptance criteria as `{id, text, refs}`. Without a

@@ -173,6 +173,20 @@
       "type": "array",
       "maxItems": 0
     },
+    "assumptions": {
+      "description": "Choices the planner made that the goal, spec and principles left open. Shown by plan --brief; they do not change the run.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {"$ref": "#/$defs/nonempty"},
+          "impact": {"enum": ["high", "medium", "low"]},
+          "if_wrong": {"$ref": "#/$defs/nonempty"}
+        },
+        "required": ["text", "impact", "if_wrong"],
+        "additionalProperties": false
+      }
+    },
     "spec": {
       "description": "The approved spec this plan implements, written by agengo plan --spec. The CLI checks the digest and that every requirement of the chosen stories is covered by an acceptance criterion.",
       "type": "object",
