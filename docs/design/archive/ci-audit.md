@@ -1,6 +1,6 @@
 # Audit CI: tối ưu cho việc push PR liên tục
 
-Trạng thái: **đã làm cả 3 đợt** · 2026-12-02
+Loại: ADR lưu trữ (đã hoàn tất) · Trạng thái: **đã làm cả 3 đợt** · 2026-12-02
 
 Đợt 3:
 - Branch protection: ruleset "Protect main" bắt buộc `ci-ok` và bắt buộc đi qua PR, cấm force-push và cấm xóa `main`. Admin được phép bỏ qua. Repo cũng đã bật "Allow auto-merge".

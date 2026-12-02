@@ -112,7 +112,7 @@ Quy ước:
   - Chấp nhận `specify` là role tùy chọn. File roles cũ không có `specify` thì dùng bản cài sẵn, giống cách đang làm với `verify`.
   - Ghép tên role kỳ vọng thành tập `{build, plan, review}` cộng thêm `verify`/`specify` tùy chọn, thay vì so sánh danh sách cố định.
   - `expected_schema` cho `specify` là `specify-output.schema.json`.
-- [adapter.rs:179](../../src/adapter.rs:179): `"specify" => ("Read,Grep,Glob", "default", None)`.
+- [`src/adapter.rs`](../../src/adapter.rs) (hàm chọn công cụ theo role): `"specify" => ("Read,Grep,Glob", "default", None)`.
 - `builtin_asset` thêm `prompts/specify.md` và `specify-output.schema.json`.
 
 ### 6.2 Request (stdin)

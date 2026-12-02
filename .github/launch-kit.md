@@ -40,7 +40,7 @@ developer-tools  devtools  cli  rust  human-in-the-loop  sqlite  tree-sitter
 
 **Social preview:** upload [assets/social-preview.png](../assets/social-preview.png) (1280×640) under Settings → General → Social preview.
 
-**Release `v0.3.0`:** title *agengo 0.3.0 — Claude Code works end to end, English-first CLI, automatic worktree cleanup, token and cost metrics*; body from [CHANGELOG](../CHANGELOG.md).
+**Each release `vX.Y.Z`:** title `agengo X.Y.Z — <headline of the release from the CHANGELOG>`; body from [CHANGELOG](../CHANGELOG.md). The release is created by the `Release` workflow; check the version in `Cargo.toml` first.
 
 **CI badge:** already in the README:
 

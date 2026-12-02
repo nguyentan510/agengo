@@ -9,7 +9,6 @@ English is the canonical language of the project. Translations follow the Englis
 | [User guide](guide.md) · [Tiếng Việt](vi/huong-dan.md) | Users | Requirements, plan format, every CLI command, workflow and states, answering `Y-xx` requests, quality gates, storage and cleanup, adapter protocol, Claude Code permissions, security limits, testing |
 | [Glossary](glossary.md) | Everyone | Canonical terms, CLI output labels, Vietnamese equivalents |
 | [CHANGELOG](../CHANGELOG.md) | Upgraders | Changes per release and upgrade notes |
-| [SEO and launch kit](seo.md) | Maintainers | Messaging, GitHub About and topics, crates.io metadata, website meta tags, keywords, launch checklist |
 | [Brand assets](../assets/src/README.md) | Maintainers | Logo, colors, fonts, and how to regenerate the images |
 
 ## Machine-readable specs
