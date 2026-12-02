@@ -815,7 +815,7 @@ fn execution(cli: Cli) -> Result<i32> {
         Command::Inbox { json, .. } | Command::Metrics { json, .. } => {
             let transaction = store.0.unchecked_transaction()?;
             if matches!(cli.command, Command::Inbox { .. }) {
-                inbox::view(&store, id, json)?;
+                inbox::view(&store, &repo.data, id, json)?;
             } else {
                 metrics::show(&store, id, json)?;
             }

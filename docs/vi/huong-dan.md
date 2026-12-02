@@ -57,6 +57,8 @@ final_verify: [["python3", "-m", "pytest", "-q"]]
 
 Mã thoát: `0` là đã bàn giao, `2` là đang chờ người trả lời (dùng `resume` sau khi trả lời), `1` là lỗi, `130` là bị ngắt bằng Ctrl‑C (dùng `resume` để chạy tiếp).
 
+Nếu chính tiến trình agengo bị tắt (đóng terminal, máy khởi động lại hoặc hết tài nguyên), run vẫn ở trạng thái `running`. Khi đó `agengo status ID` và `agengo inbox ID` báo rằng không còn tiến trình agengo nào điều khiển run, liệt kê các lượt còn đánh dấu active là bị treo, và in `agengo resume ID`. Hai lệnh này không bao giờ tự resume.
+
 ## Làm rõ ý tưởng
 
 Ý tưởng một dòng buộc planner phải đoán, và những gì nó đoán không hiện ra ở đâu. `agengo spec` biến ý tưởng thành `.agengo/spec.yaml`, nói rõ làm gì và vì sao, không nói làm thế nào: bài toán, người dùng, các user story có ưu tiên (P1 là lát nhỏ nhất dùng được) kèm kịch bản Given/When/Then, yêu cầu `FR-n`, tiêu chí thành công đo được `SC-n`, những gì không làm, và các giả định agent đã đặt ra, mỗi giả định ghi rõ điều gì phải đổi nếu nó sai.

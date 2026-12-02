@@ -63,11 +63,9 @@ pub fn watch(repo: &Repo, id: &str, interval: u64) -> Result<()> {
             println!("- Watch ends: a request waits for you; see agengo inbox {id}.");
             return Ok(());
         }
-        // Taking the run's lock succeeds only when no coordinator holds it.
-        if crate::store::lock(&repo.data, id).is_ok() {
-            println!(
-                "- Watch ends: no agengo process is driving this run; continue it with agengo resume {id}."
-            );
+        // The status above already printed the resume command.
+        if !crate::store::is_driven(&repo.data, id)? {
+            println!("- Watch ends: no agengo process is driving this run.");
             return Ok(());
         }
         drop(store);
@@ -80,8 +78,21 @@ pub fn watch(repo: &Repo, id: &str, interval: u64) -> Result<()> {
     }
 }
 
+/// The command that continues run `id` when it is marked `running` but no
+/// agengo process drives it, for example because its coordinator was killed.
+/// `None` while a coordinator holds the run's lock or the run is not
+/// `running`. It only probes the lock; nothing is written (D5: agengo reports
+/// and suggests, a person resumes).
+pub fn undriven(data: &std::path::Path, run: &Value, id: &str) -> Result<Option<String>> {
+    if run["state"] != "running" || crate::store::is_driven(data, id)? {
+        return Ok(None);
+    }
+    Ok(Some(format!("agengo resume {id}")))
+}
+
 pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()> {
     let mut run = store.run(id)?;
+    let resume = undriven(&repo.data, &run, id)?;
     run["builder_handoff"] = json!(store.handoff_mode(id)?);
     let plan = store.plan(&run)?;
     let tasks = rows(store, id)?;
@@ -143,7 +154,8 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
         let state = json!({"run":run,"plan":plan,"spec":spec,"tasks":plan.tasks.iter().map(|task| &tasks[task.id.as_str()]).collect::<Vec<_>>(),
             "branch_tip":branch,"notices":notices,"requests":notices.iter().filter(|row| request_kind(row)).collect::<Vec<_>>(),
             "paused_tasks":held,"findings":store.findings(id,None)?,"build_handoffs":handoffs,"attempts":attempts,
-            "decisions":store.rows("SELECT * FROM decisions WHERE run_id=? ORDER BY id",&[&id])?});
+            "decisions":store.rows("SELECT * FROM decisions WHERE run_id=? ORDER BY id",&[&id])?,
+            "driven":resume.is_none() && run["state"] == "running","resume_command":resume});
         println!("{}", serde_json::to_string_pretty(&state)?);
         return Ok(());
     }
@@ -166,6 +178,28 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
             &json!({"kind":"progress","run_id":id,"title":plan.goal,"detail":json!({
             "situation":format!("Plan v{}. {situation}",run["revision"])}).to_string()}),
         )?;
+    }
+    if let Some(command) = &resume {
+        let waiting = notices.iter().any(|row| row["state"] == "open");
+        println!(
+            "- No agengo process drives this run{}. Continue it with {command}.",
+            if waiting {
+                "; answer the requests below first if you want them applied"
+            } else {
+                ", so it is not making progress"
+            }
+        );
+        for attempt in store.rows(
+            "SELECT id, task_id, role FROM attempts WHERE run_id=? AND state='active' ORDER BY rowid",
+            &[&id],
+        )? {
+            println!(
+                "- Stalled: {} attempt {} for {} is marked active, but nothing runs it.",
+                string_or_empty(&attempt["role"]),
+                string_or_empty(&attempt["id"]),
+                attempt["task_id"].as_str().unwrap_or("the whole branch")
+            );
+        }
     }
     if let Some(spec) = &spec {
         let stories: Vec<String> =

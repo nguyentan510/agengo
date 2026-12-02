@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Write},
+    path::Path,
 };
 
 pub fn waiting_dependents<'a>(
@@ -150,8 +151,10 @@ impl Entry {
     }
 }
 
-pub fn view(store: &Store, run: &str, machine: bool) -> Result<()> {
-    let plan = store.plan(&store.run(run)?)?;
+pub fn view(store: &Store, data: &Path, run: &str, machine: bool) -> Result<()> {
+    let row = store.run(run)?;
+    let plan = store.plan(&row)?;
+    let resume = crate::control::undriven(data, &row, run)?;
     let tasks = rows(store, run)?;
     let mut immediate = Vec::new();
     let mut milestone = Vec::new();
@@ -176,10 +179,16 @@ pub fn view(store: &Store, run: &str, machine: bool) -> Result<()> {
         println!(
             "{}",
             serde_json::to_string_pretty(
-                &json!({"run_id":run,"immediate":immediate,"at_milestone":milestone,"received":received})
+                &json!({"run_id":run,"immediate":immediate,"at_milestone":milestone,"received":received,
+                    "resume_command":resume})
             )?
         );
-    } else if immediate.is_empty() && milestone.is_empty() && received.is_empty() {
+        return Ok(());
+    }
+    if let Some(command) = &resume {
+        println!("[INBOX] {run} · No agengo process drives this run · Continue it with {command}");
+    }
+    if immediate.is_empty() && milestone.is_empty() && received.is_empty() {
         println!("[INBOX] {run} · No pending requests.");
     } else {
         for (heading, entries) in [

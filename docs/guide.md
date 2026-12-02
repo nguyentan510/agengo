@@ -58,6 +58,8 @@ final_verify: [["python3", "-m", "pytest", "-q"]]
 
 Exit codes: `0` delivered · `2` waiting for your answer (run `resume` after answering) · `1` error · `130` interrupted with Ctrl‑C (run `resume` to continue).
 
+If the agengo process itself dies (the terminal closes, the machine restarts or runs out of resources), the run stays `running`. `agengo status ID` and `agengo inbox ID` then say that no agengo process drives it, list attempts left marked active as stalled, and print `agengo resume ID`. They never resume it for you.
+
 ## Clarifying an idea
 
 A one-line idea leaves the planner guessing, and its guesses are invisible. `agengo spec` turns the idea into `.agengo/spec.yaml`, which states what to build and why without saying how: the problem, the people who use the result, prioritized user stories (P1 is the smallest useful slice) with Given/When/Then scenarios, requirements `FR-n`, measurable success criteria `SC-n`, what will not be built, and the assumptions the agent made, each with what would change if it is wrong.
