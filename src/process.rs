@@ -1070,7 +1070,11 @@ mod tests {
         } else {
             shell(&format!("sleep 60 & echo $! > '{target}'; wait"), "")
         };
-        let error = run(&mut command, None, Some(8)).expect_err("the command must time out");
+        // PowerShell can take many seconds to start on a busy CI runner; the
+        // timeout must leave it time to record the child's PID, and stay
+        // below the 60 seconds the child lives.
+        let timeout = if cfg!(windows) { 30 } else { 8 };
+        let error = run(&mut command, None, Some(timeout)).expect_err("the command must time out");
         assert!(format!("{error:#}").contains("exceeded the timeout"));
         let pid = fs::read_to_string(&record)?.trim().to_owned();
         thread::sleep(Duration::from_millis(500));

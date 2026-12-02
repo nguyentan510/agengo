@@ -316,6 +316,24 @@ mod tests {
         Ok(path.to_string_lossy().into_owned())
     }
 
+    /// Calls a test adapter. On Linux, a script just written can fail to
+    /// start with "Text file busy" (os error 26) while a process another
+    /// test forks at that moment still holds the write handle until its own
+    /// exec, so that error alone is retried.
+    fn call(agent: &str, auth: Auth, directory: &Path) -> Result<Value> {
+        for _ in 0..20 {
+            let reply =
+                invoke_measured(Some(agent), auth, &json!({}), directory, 30, &Value::Null).reply;
+            match &reply {
+                Err(error) if format!("{error:#}").contains("os error 26") => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                _ => return reply,
+            }
+        }
+        invoke_measured(Some(agent), auth, &json!({}), directory, 30, &Value::Null).reply
+    }
+
     #[test]
     fn subscription_mode_hides_api_keys_from_the_agent() -> Result<()> {
         let directory = tempfile::tempdir()?;
@@ -328,17 +346,7 @@ mod tests {
         env::set_var("ANTHROPIC_API_KEY", "sk-ant-test");
         env::set_var("OPENAI_API_KEY", "sk-openai-test");
         env::set_var("CLAUDE_CODE_OAUTH_TOKEN", "oauth-test");
-        let seen = |auth| {
-            invoke_measured(
-                Some(&agent),
-                auth,
-                &json!({}),
-                directory.path(),
-                30,
-                &Value::Null,
-            )
-            .reply
-        };
+        let seen = |auth| call(&agent, auth, directory.path());
         let subscription = seen(Auth::Subscription)?;
         let api = seen(Auth::Api)?;
         env::remove_var("ANTHROPIC_API_KEY");
@@ -363,16 +371,7 @@ mod tests {
             "echo 'Error: 401 Unauthorized: Missing bearer authentication in header' >&2\nexit 1",
             "echo Error: 401 Unauthorized: Missing bearer authentication in header 1>&2\r\nexit /b 1",
         )?;
-        let error = invoke_measured(
-            Some(&agent),
-            Auth::Subscription,
-            &json!({}),
-            directory.path(),
-            30,
-            &Value::Null,
-        )
-        .reply
-        .unwrap_err();
+        let error = call(&agent, Auth::Subscription, directory.path()).unwrap_err();
         let action = error.downcast_ref::<Action>().expect("an action request");
         assert!(action.recommendation.contains("codex login"));
         assert!(action.reason.contains("OPENAI_API_KEY"));
@@ -382,16 +381,7 @@ mod tests {
             "echo 'segfault' >&2\nexit 1",
             "echo segfault 1>&2\r\nexit /b 1",
         )?;
-        let error = invoke_measured(
-            Some(&crash),
-            Auth::Subscription,
-            &json!({}),
-            directory.path(),
-            30,
-            &Value::Null,
-        )
-        .reply
-        .unwrap_err();
+        let error = call(&crash, Auth::Subscription, directory.path()).unwrap_err();
         assert!(error.downcast_ref::<Action>().is_none());
         Ok(())
     }
