@@ -36,6 +36,33 @@ pub fn lock(data: &Path, id: &str) -> Result<File> {
     Ok(file)
 }
 
+/// Whether an agengo process holds run `id`'s lock right now. It tries the
+/// lock once, without the retries of [`lock`], and releases it at once, so it
+/// never waits and never blocks a coordinator for longer than that instant.
+/// A run that never took the lock has no lock file and is not driven; the
+/// probe does not create one.
+pub fn is_driven(data: &Path, id: &str) -> Result<bool> {
+    let file = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(data.join("locks").join(id))
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error).context("cannot read the run lock"),
+    };
+    match fs2::FileExt::try_lock_exclusive(&file) {
+        Ok(()) => {
+            fs2::FileExt::unlock(&file)?;
+            Ok(false)
+        }
+        Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => {
+            Ok(true)
+        }
+        Err(error) => Err(error).context("cannot probe the run lock"),
+    }
+}
+
 pub struct Store(pub Connection);
 
 /// Typed view of the per-run settings stored in the `runs` table.
@@ -408,6 +435,26 @@ pub fn line(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_driven_reports_a_held_run_lock_without_waiting() -> Result<()> {
+        let data = tempfile::tempdir()?;
+        assert!(!is_driven(data.path(), "demo")?);
+        assert!(
+            !data.path().join("locks").exists(),
+            "the probe must not create lock files"
+        );
+        let held = lock(data.path(), "demo")?;
+        let started = std::time::Instant::now();
+        assert!(is_driven(data.path(), "demo")?);
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(!is_driven(data.path(), "other")?);
+        drop(held);
+        assert!(!is_driven(data.path(), "demo")?);
+        // The probe released the lock, so a coordinator can take it again.
+        let _again = lock(data.path(), "demo")?;
+        Ok(())
+    }
 
     #[test]
     fn settings_are_read_from_a_run_row() -> Result<()> {
