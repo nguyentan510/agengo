@@ -106,8 +106,11 @@ lists each open question with `id`, `question`, `why`, `options` (`key`,
    ```sh
    agengo spec .agengo/spec.yaml --decision "<the question's subject and the user's answer>" --json
    ```
-   Show the user every line of `changes` (what the revision added, removed
-   or changed, which can be more than their answer) and ask whether to
+   If the exit code is `2`, the revision raised new questions and there is no
+   `approval_code` yet: ask them as in step 1, record the answers, and come
+   back here once the exit code is `0`. Never invent or reuse an approval
+   code. Show the user every line of `changes` (what the revision added,
+   removed or changed, which can be more than their answer) and ask whether to
    approve. On yes, approve exactly that version and draft the plan again in
    one step, passing the `approval_code` from that output:
    ```sh

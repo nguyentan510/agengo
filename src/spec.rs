@@ -1005,6 +1005,16 @@ pub struct Drafts {
     stories: Vec<String>,
 }
 
+/// How long a kept draft stays usable: about a week, longer than a planner
+/// question normally waits for its answer.
+const DRAFT_MAX_AGE: u64 = 7 * 24 * 60 * 60;
+
+fn now_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
 impl Drafts {
     pub fn new(repo: &Repo, stored_path: &str, stories: &[String]) -> Self {
         let key = format!("{stored_path}\n{}", stories.join(","));
@@ -1018,17 +1028,37 @@ impl Drafts {
     }
 
     /// The kept draft for the planner, with the decisions the spec recorded
-    /// after it, or `None` when there is no draft or no decision since.
+    /// after it, or `None` when there is no usable draft or no decision since.
+    /// The draft is only a cache: one that cannot be read, belongs to another
+    /// selection or is older than `DRAFT_MAX_AGE` is ignored, never an error.
     pub fn previous(&self, spec: &Value) -> Result<Option<Value>> {
-        let kept: Value = match fs::read_to_string(&self.file) {
-            Ok(text) => serde_json::from_str(&text)
-                .with_context(|| format!("cannot read {}", self.file.display()))?,
+        let text = match fs::read_to_string(&self.file) {
+            Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => {
-                return Err(error).with_context(|| format!("cannot read {}", self.file.display()))
+                eprintln!(
+                    "agengo: warning: ignoring the kept draft {}: {error}",
+                    self.file.display()
+                );
+                return Ok(None);
+            }
+        };
+        let kept: Value = match serde_json::from_str(&text) {
+            Ok(kept) => kept,
+            Err(error) => {
+                eprintln!(
+                    "agengo: warning: ignoring the kept draft {}: {error}",
+                    self.file.display()
+                );
+                return Ok(None);
             }
         };
         if kept["spec"] != json!(self.spec) || kept["stories"] != json!(self.stories) {
+            return Ok(None);
+        }
+        // An exchange left unfinished for long is not the one being resumed.
+        let saved = kept["saved_at"].as_u64().unwrap_or(0);
+        if now_seconds().saturating_sub(saved) > DRAFT_MAX_AGE {
             return Ok(None);
         }
         let since = kept["round"].as_u64().unwrap_or(0);
@@ -1059,10 +1089,16 @@ impl Drafts {
             .with_context(|| format!("cannot create {}", parent.display()))?;
         let kept = json!({
             "spec": self.spec, "stories": self.stories, "round": round,
+            "saved_at": now_seconds(),
             "tasks": draft["tasks"], "questions": draft["questions"],
         });
-        fs::write(&self.file, serde_json::to_vec_pretty(&kept)?)
-            .with_context(|| format!("cannot write {}", self.file.display()))
+        // Write next to the target and rename, so an interrupted write never
+        // leaves a truncated draft behind.
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        file.write_all(&serde_json::to_vec_pretty(&kept)?)?;
+        file.persist(&self.file)
+            .with_context(|| format!("cannot write {}", self.file.display()))?;
+        Ok(())
     }
 
     /// Drops the kept draft once a complete plan exists.
@@ -1245,11 +1281,7 @@ pub fn approved(spec: &Value) -> bool {
 }
 
 fn timestamp() -> String {
-    civil(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs()),
-    )
+    civil(now_seconds())
 }
 
 /// RFC 3339 UTC time from Unix seconds (Howard Hinnant's civil-from-days).
@@ -1822,6 +1854,44 @@ mod tests {
         assert!(approved(&spec));
         assert!(approved(&load(&path)?));
         approve_shown(&path, &mut spec, &code[..6])?;
+        Ok(())
+    }
+
+    #[test]
+    fn a_kept_draft_is_only_a_cache() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let repo = Repo {
+            root: directory.path().into(),
+            data: directory.path().join("data"),
+            worktrees: directory.path().join("worktrees"),
+        };
+        let stories = vec!["US-1".to_owned()];
+        let drafts = Drafts::new(&repo, ".agengo/spec.yaml", &stories);
+        let draft = json!({"tasks": [{"id": "a"}], "questions": ["Print receipts?"]});
+        let mut spec = json!({"rounds": 1, "clarifications": []});
+        drafts.remember(&draft, &json!(1))?;
+        // Nothing decided since the draft: nothing to revise.
+        assert_eq!(drafts.previous(&spec)?, None);
+        spec["clarifications"] = json!([{"round": 2, "question": DECISION, "answer": "No"}]);
+        let previous = drafts.previous(&spec)?.context("draft kept")?;
+        assert_eq!(previous["decisions"], json!([{"answer": "No"}]));
+        assert_eq!(previous["tasks"], draft["tasks"]);
+
+        // Another story selection has its own draft.
+        let other = Drafts::new(&repo, ".agengo/spec.yaml", &["US-2".to_owned()]);
+        assert_eq!(other.previous(&spec)?, None);
+
+        // A stale or damaged draft is ignored, not an error.
+        let mut kept: Value = serde_json::from_str(&fs::read_to_string(&drafts.file)?)?;
+        kept["saved_at"] = json!(now_seconds() - DRAFT_MAX_AGE - 1);
+        fs::write(&drafts.file, serde_json::to_vec(&kept)?)?;
+        assert_eq!(drafts.previous(&spec)?, None);
+        fs::write(&drafts.file, "{\"spec\": \".agengo/sp")?;
+        assert_eq!(drafts.previous(&spec)?, None);
+
+        drafts.forget()?;
+        assert!(!drafts.file.exists());
+        drafts.forget()?;
         Ok(())
     }
 }
