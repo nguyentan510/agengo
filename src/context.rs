@@ -47,10 +47,11 @@ pub fn relationships(
         let row = &rows[dep];
         let sha = recorded.get(dep).cloned().unwrap_or(Value::Null);
         let proof = sha.as_str().or_else(|| row["head"].as_str());
-        if row["state"] != "integrated"
-            || proof.is_none()
-            || !repo.ancestor(proof.unwrap(), start)?
-        {
+        let reachable = match proof {
+            Some(proof) => repo.ancestor(proof, start)?,
+            None => false,
+        };
+        if row["state"] != "integrated" || !reachable {
             return Err(crate::failure::DependencyMissing {
                 task: id.into(),
                 start: start.into(),
