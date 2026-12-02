@@ -48,6 +48,7 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 | `metrics --all [--json]` | Mỗi run trong cơ sở dữ liệu trạng thái một dòng, thêm một dòng tổng hợp và các dòng theo model (xem [Số liệu](#số-liệu)) |
 | `clean ID` | Xoá worktree của run. Với run đã bàn giao thì xoá cả các ref tạm |
 | `init [--no-agents-md]` | Cài skill agengo cho Claude Code (`.claude/skills/agengo/`) và Codex (`.agents/skills/agengo/`), thêm một mục vào `AGENTS.md`, để agent trong repo biết khi nào giao việc cho agengo, và tạo `.agengo/principles.md` cùng thư mục `.agengo/plans/` |
+| `doctor` | Kiểm tra git (2.31+, danh tính), repo đã có commit và cây làm việc sạch, đã chạy `init`, Claude Code có trên `PATH` và đã đăng nhập. Thoát với mã 1 nếu một lần chạy sẽ thất bại |
 | `roles [--file F]` | Kiểm tra bộ vai trò và prompt tuỳ chỉnh |
 
 `-C <dir>` (`--repo`) chọn repo, mặc định là thư mục hiện tại.

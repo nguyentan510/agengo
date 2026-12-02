@@ -3,6 +3,7 @@ mod agent;
 mod context;
 mod contract;
 mod control;
+mod doctor;
 mod engine;
 mod failure;
 mod handoff;
@@ -117,6 +118,8 @@ enum Command {
         #[arg(long)]
         no_agents_md: bool,
     },
+    /// Check that git, the repository and Claude Code are ready for a run.
+    Doctor,
     /// Validate a YAML role catalog and its prompt references.
     Roles {
         #[arg(long)]
@@ -638,7 +641,18 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
         }
         bail!("integration branch already exists: af/{id}");
     }
+    if repo.current("HEAD")?.is_none() {
+        bail!("this repository has no commits yet; run `git add -A && git commit -m \"Initial commit\"` so agengo has a base to build on");
+    }
     let base = repo.sha(&args.base)?;
+    let pending = repo.git(&["status", "--porcelain"])?;
+    if !pending.is_empty() {
+        eprintln!(
+            "agengo: warning: {} file(s) are not committed. Agents build from {}, so they will not see those changes; commit them first if the run needs them.",
+            pending.lines().count(),
+            args.base
+        );
+    }
     // SQLite integers are signed 64-bit.
     let jobs = i64::try_from(args.jobs).context("--jobs is too large")?;
     let timeout = i64::try_from(args.timeout).context("--timeout is too large")?;
@@ -716,6 +730,9 @@ fn execution(cli: Cli) -> Result<i32> {
     if let Command::Plan(args) = cli.command {
         return plan(args, &cli.repo);
     }
+    if let Command::Doctor = cli.command {
+        return Ok(if doctor::report(&cli.repo)? { 0 } else { 1 });
+    }
     if let Command::Init { no_agents_md } = cli.command {
         let output = process::run(
             std::process::Command::new("git")
@@ -725,7 +742,7 @@ fn execution(cli: Cli) -> Result<i32> {
             None,
         )?;
         if !output.status.success() {
-            bail!("agengo init must run inside a Git repository");
+            bail!("agengo init must run inside a Git repository; run `git init` and make a first commit, then try again (`agengo doctor` checks the rest)");
         }
         let root = PathBuf::from(String::from_utf8(output.stdout)?.trim_end_matches('\n'));
         init::report(&init::install(&root, !no_agents_md)?);
