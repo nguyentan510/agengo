@@ -142,7 +142,7 @@ Coding agents only use tools they know about. `agengo init` installs the agengo 
 | `.claude/skills/agengo/SKILL.md` | Claude Code |
 | `.agents/skills/agengo/SKILL.md` | Codex and other agents that load skills from `.agents/skills` |
 
-It also adds a section between `<!-- agengo:begin -->` and `<!-- agengo:end -->` to `AGENTS.md` (created if missing) for agents that read only that file; `--no-agents-md` skips it. Re-running `init` after upgrading agengo refreshes these files; a skill there that agengo did not write is saved as `SKILL.md.bak` first. Claude Code reads `CLAUDE.md`, not `AGENTS.md`, so it learns about agengo from the skill; add `@AGENTS.md` to `CLAUDE.md` to share the section too. Run `agengo doctor` to check git, the repository and Claude Code before the first run. Commit them so everyone working in the repository gets them.
+It also adds a section between `<!-- agengo:begin -->` and `<!-- agengo:end -->` to `AGENTS.md` (created if missing) for agents that read only that file; `--no-agents-md` skips it. Re-running `init` after upgrading agengo refreshes these files; a skill there that agengo did not write is saved as `SKILL.md.bak` first. Claude Code reads `CLAUDE.md`, not `AGENTS.md`, so it learns about agengo from the skill; add `@AGENTS.md` to `CLAUDE.md` to share the section too. The skill carries the agengo version that wrote it, and `agengo doctor` warns when it is out of date. When `init` creates `.agengo/principles.md` it fills Stack and Commands from what it finds (`Cargo.toml`, `package.json`, `pyproject.toml`, `requirements.txt`, `go.mod`), marked as detected so you check it; it ends by printing the `git add` command for what it wrote. Run `agengo doctor` to check git, the repository and Claude Code before the first run. Commit them so everyone working in the repository gets them.
 
 The skill tells the agent to use agengo for multi-task work or when the user mentions agengo or a plan, to settle a rough idea with `agengo spec` first (asking each question through the agent's multiple-choice prompt, `AskUserQuestion` in Claude Code, and leaving the answers and the approval to the user), to get the user's approval of the plan before running it, to put each `Y-xx` request to the user, and to report an agengo failure rather than building the tasks itself.
 
@@ -178,6 +178,7 @@ The mode is stored with the run, so `resume` uses the same one. Runs started bef
 │   ├── principles.md              # your stack, commands, conventions, and what agents must never do
 │   ├── spec.yaml                  # the approved spec (default output of `agengo spec --idea`)
 │   └── plans/
+│       ├── .gitkeep               # keeps the folder in a fresh clone
 │       ├── p1-admin.yaml          # one plan per run, named after its run ID
 │       └── p2-voucher.yaml
 ├── .claude/skills/agengo/SKILL.md # installed by `agengo init` (Claude Code)

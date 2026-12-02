@@ -12,7 +12,19 @@
 use anyhow::{Context, Result};
 use std::{fs, path::Path};
 
-pub const SKILL: &str = include_str!("../specs/skill/SKILL.md");
+const SKILL_TEMPLATE: &str = include_str!("../specs/skill/SKILL.md");
+
+/// The skill text this binary installs, stamped with its version so `doctor`
+/// can tell when the installed copy is out of date.
+pub fn skill() -> String {
+    SKILL_TEMPLATE.replace("{{version}}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The version stamped in an installed skill, if it has one.
+pub fn skill_version(text: &str) -> Option<&str> {
+    let rest = text.split_once("<!-- agengo-skill: ")?.1;
+    rest.split_whitespace().next()
+}
 const PRINCIPLES_TEMPLATE: &str = include_str!("../specs/principles-template.md");
 
 const SKILL_PATHS: [&str; 2] = [
@@ -63,19 +75,20 @@ impl Change {
 
 pub fn install(root: &Path, agents_md: bool) -> Result<Vec<(String, Change)>> {
     let mut changes = Vec::new();
+    let skill = skill();
     for relative in SKILL_PATHS {
         let path = root.join(relative);
         // A skill that is not an agengo skill was written by the user:
         // keep it beside the new one instead of overwriting it silently.
         if let Ok(existing) = fs::read_to_string(&path) {
-            if existing != SKILL && !existing.contains(OWN_MARKER) {
+            if existing != skill && !existing.contains(OWN_MARKER) {
                 let backup = format!("{relative}.bak");
                 fs::write(root.join(&backup), existing)
                     .with_context(|| format!("cannot write {backup}"))?;
                 changes.push((backup, Change::Created));
             }
         }
-        changes.push((relative.to_owned(), write(&path, SKILL)?));
+        changes.push((relative.to_owned(), write(&path, &skill)?));
     }
     // The principles belong to the project: create the template once and
     // leave the file alone afterwards.
@@ -83,16 +96,22 @@ pub fn install(root: &Path, agents_md: bool) -> Result<Vec<(String, Change)>> {
     let change = if principles.exists() {
         Change::Unchanged
     } else {
-        write(&principles, PRINCIPLES_TEMPLATE)?
+        write(
+            &principles,
+            &crate::detect::fill(PRINCIPLES_TEMPLATE, &crate::detect::guess(root)),
+        )?
     };
     changes.push((crate::spec::PRINCIPLES_PATH.to_owned(), change));
     // Plans are kept one file per run, so `agengo plan ... > .agengo/plans/<run-id>.yaml`
     // works without the user creating the directory first.
     let plans = root.join(PLANS_DIR);
-    let change = if plans.is_dir() {
+    // Git does not keep an empty folder, so a `.gitkeep` makes a clone have it too.
+    let keep = plans.join(".gitkeep");
+    let change = if keep.exists() {
         Change::Unchanged
     } else {
         fs::create_dir_all(&plans).with_context(|| format!("cannot create {}", plans.display()))?;
+        fs::write(&keep, "").with_context(|| format!("cannot write {}", keep.display()))?;
         Change::Created
     };
     changes.push((format!("{PLANS_DIR}/"), change));
@@ -125,6 +144,16 @@ pub fn report(root: &Path, changes: &[(String, Change)]) {
         "- Fill in {} with your stack, commands and conventions; agengo gives it to the agents that write specs and plans.",
         crate::spec::PRINCIPLES_PATH
     );
+    let tracked: Vec<&str> = [
+        ".agengo",
+        ".claude/skills/agengo",
+        ".agents/skills/agengo",
+        "AGENTS.md",
+    ]
+    .into_iter()
+    .filter(|path| root.join(path).exists())
+    .collect();
+    println!("- To commit them: git add {}", tracked.join(" "));
     if changes.iter().any(|(path, _)| path.ends_with(".bak")) {
         println!(
             "- A skill you wrote was replaced; the previous text is saved as the .bak file above."
@@ -185,7 +214,8 @@ mod tests {
 
     #[test]
     fn skill_has_frontmatter_agents_can_load() {
-        let front = SKILL
+        let text = skill();
+        let front = text
             .strip_prefix("---\n")
             .and_then(|rest| rest.split_once("\n---\n"))
             .map(|(front, _)| front)
@@ -225,7 +255,7 @@ mod tests {
             fs::read_to_string(path.with_extension("md.bak"))?,
             "my own skill"
         );
-        assert_eq!(fs::read_to_string(&path)?, SKILL);
+        assert_eq!(fs::read_to_string(&path)?, skill());
         // An older agengo skill is upgraded without a backup.
         fs::write(&path, format!("old\n{OWN_MARKER}"))?;
         let again = install(root.path(), false)?;
@@ -240,7 +270,7 @@ mod tests {
         assert!(changes.iter().all(|(_, change)| *change == Change::Created));
         assert_eq!(
             fs::read_to_string(root.path().join(".agents/skills/agengo/SKILL.md"))?,
-            SKILL
+            skill()
         );
         let again = install(root.path(), true)?;
         assert!(again.iter().all(|(_, change)| *change == Change::Unchanged));
