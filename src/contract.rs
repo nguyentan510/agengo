@@ -616,4 +616,13 @@ mod tests {
         assert!(overlaps(&["src"], &["src/a.txt"]));
         assert!(!overlaps(&["src/a"], &["src/b"]));
     }
+
+    #[test]
+    fn build_prompt_carries_the_fix_procedure() -> Result<()> {
+        assert!(builtin_asset("prompts/build.md")?.contains("last_failure"));
+        let profile = profile(None)?;
+        let instructions = string_or_empty(&profile["roles"]["build"]["instructions"]);
+        assert!(instructions.contains("context.last_failure"));
+        Ok(())
+    }
 }
