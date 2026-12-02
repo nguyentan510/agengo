@@ -406,6 +406,16 @@ pub fn show(row: &Value) -> Result<()> {
             println!("- {label} — {}", line(value));
         }
     }
+    let commands = crate::contract::array_or_empty(&detail["commands"]);
+    if !commands.is_empty() {
+        println!(
+            "- Commands — {} run on this machine with your permissions and are not sandboxed; a leading ! marks one to read twice:",
+            commands.len()
+        );
+        for command in commands {
+            println!("    {}", string_or_empty(command));
+        }
+    }
     for option in crate::contract::array_or_empty(&detail["options"]) {
         if option["id"] != detail["recommended_choice"] {
             println!(

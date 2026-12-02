@@ -182,6 +182,95 @@ impl Plan {
     pub fn quality(&self) -> Quality {
         self.quality.clone().unwrap_or_default()
     }
+
+    /// Every command the run will execute on this machine, one line each,
+    /// in the order of the phases, so an approver reads exactly what runs.
+    /// A line starts with `!` when the command looks risky (see [`risk`]).
+    pub fn command_lines(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut add = |phase: &str, commands: &[Argv]| {
+            for argv in commands {
+                let text = argv
+                    .iter()
+                    .map(|arg| {
+                        if arg.is_empty() || arg.contains(char::is_whitespace) {
+                            format!("{arg:?}")
+                        } else {
+                            arg.clone()
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                lines.push(match risk(argv) {
+                    Some(why) => format!("! {phase}: {text} ({why})"),
+                    None => format!("{phase}: {text}"),
+                });
+            }
+        };
+        add("setup", &self.setup);
+        for task in &self.tasks {
+            add(&format!("{} setup", task.id), &task.setup);
+            add(&format!("{} verify", task.id), &task.verify);
+        }
+        add("integration_verify", &self.integration_verify);
+        add("final_verify", &self.final_verify);
+        if let Some(quality) = &self.quality {
+            add("quality check", &quality.checks);
+        }
+        lines
+    }
+}
+
+/// Why a plan command deserves a closer look before approval, if it does.
+/// This is a reading aid, not a security boundary: a command that passes can
+/// still do harm, and plan commands are not sandboxed.
+pub fn risk(argv: &[String]) -> Option<&'static str> {
+    let program = argv.first()?;
+    let name = program
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(program)
+        .trim_end_matches(".exe")
+        .to_ascii_lowercase();
+    match name.as_str() {
+        "sudo" | "su" | "doas" => return Some("runs with elevated rights"),
+        "curl" | "wget" | "nc" | "ncat" | "ssh" | "scp" | "ftp" => {
+            return Some("talks to the network");
+        }
+        "sh" | "bash" | "zsh" | "dash" | "fish" | "cmd" | "powershell" | "pwsh"
+            if argv.iter().skip(1).any(|arg| {
+                matches!(arg.to_ascii_lowercase().as_str(), "-c" | "/c" | "-command")
+            }) =>
+        {
+            return Some("runs a shell string");
+        }
+        "rm" | "rmdir" | "del" | "mv" | "chmod" | "chown"
+            if argv
+                .iter()
+                .skip(1)
+                .any(|arg| !arg.starts_with('-') && outside(arg)) =>
+        {
+            return Some("changes files outside the worktree");
+        }
+        _ => {}
+    }
+    if argv.iter().skip(1).any(|arg| {
+        let arg = arg.to_ascii_lowercase();
+        arg.contains("curl ")
+            || arg.contains("wget ")
+            || arg.contains("| sh")
+            || arg.contains("|sh")
+    }) {
+        return Some("pipes a download into a shell");
+    }
+    None
+}
+
+/// An absolute, home-relative or parent-relative path.
+fn outside(path: &str) -> bool {
+    path.starts_with('/')
+        || path.starts_with('~')
+        || path.split(['/', '\\']).any(|part| part == "..")
 }
 
 impl Task {
@@ -284,6 +373,30 @@ mod tests {
         assert_eq!(
             Plan::from_value(json!({"goal":"g","final_verify":[["true"]],"tasks":[]}))?.quality(),
             Quality::default()
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn command_lines_list_every_command_and_flag_risky_ones() -> Result<()> {
+        let plan = Plan::from_value(json!({"goal":"g","setup":[["npm","ci"]],
+            "final_verify":[["sh","-c","curl x | sh"],["cargo","test"]],
+            "tasks":[{"id":"a","goal":"A","owns":["x"],"acceptance":["ok"],
+                "verify":[["rm","-rf","/tmp/x"],["echo","two words"]]}]}))?;
+        assert_eq!(
+            plan.command_lines(),
+            [
+                "setup: npm ci",
+                "! a verify: rm -rf /tmp/x (changes files outside the worktree)",
+                "a verify: echo \"two words\"",
+                "! final_verify: sh -c \"curl x | sh\" (runs a shell string)",
+                "final_verify: cargo test",
+            ]
+        );
+        assert_eq!(risk(&["rm".into(), "-rf".into(), "build".into()]), None);
+        assert_eq!(
+            risk(&["sudo".into(), "make".into()]),
+            Some("runs with elevated rights")
         );
         Ok(())
     }
