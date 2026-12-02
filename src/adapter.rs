@@ -1,7 +1,7 @@
-use crate::{contract::string_or_empty, process::run};
+use crate::{driver, process::run};
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
-use std::{env, ffi::OsStr, path::Path, process::Command};
+use std::{env, ffi::OsStr, path::Path};
 
 pub fn executable(agent: Option<&str>) -> Result<Option<String>> {
     let found =
@@ -30,15 +30,6 @@ pub fn label(agent: Option<&str>, auth: Auth) -> String {
         Auth::Api => "API keys",
     };
     format!("agent {name} ({login})")
-}
-
-/// The program that runs Claude Code. On Windows `claude` is usually
-/// `claude.cmd` (npm) or `claude.exe`, which `Command` does not find by name.
-fn claude() -> std::ffi::OsString {
-    env::current_dir()
-        .ok()
-        .and_then(|cwd| crate::process::resolve(OsStr::new("claude"), &cwd))
-        .map_or_else(|| "claude".into(), |path| path.into_os_string())
 }
 
 #[derive(Debug)]
@@ -171,83 +162,47 @@ fn call(
     profile: &Value,
     usage: &mut Option<Value>,
 ) -> Result<Value> {
-    let mut command = match agent {
-        Some(agent) => Command::new(agent),
-        None => Command::new(claude()),
-    };
-    command.current_dir(cwd);
+    drive(
+        &*driver::for_agent(agent),
+        agent,
+        auth,
+        request,
+        cwd,
+        timeout,
+        profile,
+        usage,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drive(
+    driver: &dyn driver::Driver,
+    agent: Option<&str>,
+    auth: Auth,
+    request: &Value,
+    cwd: &Path,
+    timeout: u64,
+    profile: &Value,
+    usage: &mut Option<Value>,
+) -> Result<Value> {
+    let mut prepared = driver.prepare(request, profile)?;
+    prepared.command.current_dir(cwd);
     if auth == Auth::Subscription {
         for variable in API_KEY_VARIABLES {
-            command.env_remove(variable);
+            prepared.command.env_remove(variable);
         }
     }
-    let mut payload = request.to_string();
-    if agent.is_none() {
-        let role = string_or_empty(&request["role"]);
-        let config = &profile["roles"][role];
-        // Print mode has nobody to approve prompts, so any tool that would ask
-        // is refused. Pre-approve what each role's instructions require:
-        // the builder edits files and runs tests, the reviewer runs checks.
-        let (tools, mode, allowed) = match role {
-            "plan" | "specify" => ("Read,Grep,Glob", "default", None),
-            "build" => (
-                "Read,Grep,Glob,Edit,Write,Bash",
-                "acceptEdits",
-                Some("Bash"),
-            ),
-            "review" | "verify" => ("Read,Grep,Glob,Bash", "default", Some("Bash")),
-            _ => bail!("unknown role: {role}"),
-        };
-        // One line: Windows refuses line breaks in arguments to a batch file
-        // such as claude.cmd.
-        let schema = serde_json::from_str::<Value>(string_or_empty(&config["schema"]))
-            .context("role schema is not valid JSON")?
-            .to_string();
-        command.args([
-            "-p",
-            "--output-format",
-            "json",
-            "--json-schema",
-            &schema,
-            "--tools",
-            tools,
-            "--permission-mode",
-            mode,
-            "--strict-mcp-config",
-        ]);
-        if let Some(allowed) = allowed {
-            command.args(["--allowedTools", allowed]);
-        }
-        let mut prompt = string_or_empty(&config["instructions"]).to_owned();
-        if role == "build" {
-            prompt.push('\n');
-            prompt.push_str(string_or_empty(
-                &config["handoff_prompts"][request["builder_handoff"].as_str().unwrap_or("commit")],
-            ));
-        }
-        if request["review_scope"] == "integrated" {
-            prompt.push('\n');
-            prompt.push_str(string_or_empty(&config["integrated_prompt"]));
-        }
-        payload = format!("{prompt}\n\n{payload}");
-    }
-    let output = run(&mut command, Some(payload.as_bytes()), Some(timeout))?;
+    let output = run(
+        &mut prepared.command,
+        Some(prepared.stdin.as_bytes()),
+        Some(timeout),
+    )?;
     let mut result: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
     // Read usage before any error check: failed attempts are billed too.
-    *usage = if agent.is_none() {
-        crate::usage::from_claude(&result)
-    } else {
-        result
-            .as_object_mut()
-            .and_then(|object| object.remove("usage"))
-            .and_then(|raw| crate::usage::from_adapter(&raw))
-    };
-    if agent.is_none() && result["is_error"] == true {
-        let message = result["result"]
-            .as_str()
-            .unwrap_or("Claude Code reported an error");
-        if authentication_failure(message) {
-            return Err(authentication_action(agent, auth, message).into());
+    *usage = driver.usage(&mut result);
+    if let Some(message) = driver.reported_error(&result) {
+        if authentication_failure(&message) {
+            return Err(authentication_action(agent, auth, &message).into());
         }
         bail!("{message}");
     }
@@ -261,7 +216,7 @@ fn call(
         tail.reverse();
         let message = format!(
             "{} exited with code {}\n{}",
-            agent.unwrap_or("claude"),
+            driver.name(),
             output.status.code().unwrap_or(-1),
             tail.into_iter().collect::<String>()
         );
@@ -270,9 +225,7 @@ fn call(
         }
         bail!("{message}");
     }
-    if agent.is_none() {
-        result = result["structured_output"].take();
-    }
+    let result = driver.reply(result);
     if !result.is_object() {
         bail!("agent did not return a structured result");
     }
@@ -383,6 +336,158 @@ mod tests {
         )?;
         let error = call(&crash, Auth::Subscription, directory.path()).unwrap_err();
         assert!(error.downcast_ref::<Action>().is_none());
+        Ok(())
+    }
+
+    /// Claude Code is started with exactly these arguments and this prompt for
+    /// each role. A fake `claude` script records what it is given, so a change
+    /// to how agents are started shows up here before it reaches a real run.
+    #[cfg(unix)]
+    #[test]
+    fn claude_is_started_with_the_documented_arguments_for_each_role() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let record = directory.path().join("record");
+        std::fs::create_dir(&record)?;
+        let script = directory.path().join("claude");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{0}/args'\ncat > '{0}/stdin'\n\
+                 printf '%s' '{{\"structured_output\":{{\"status\":\"pass\",\"summary\":\"ok\"}},\"usage\":{{\"input_tokens\":3,\"output_tokens\":4}},\"total_cost_usd\":0.5,\"modelUsage\":{{\"m\":{{}}}}}}'\n",
+                record.display()
+            ),
+        )?;
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let claude = driver::Claude {
+            program: Some(script.clone().into_os_string()),
+        };
+        let run = |request: &Value, profile: &Value| {
+            let mut usage = None;
+            let reply = drive(
+                &claude,
+                None,
+                Auth::Subscription,
+                request,
+                directory.path(),
+                30,
+                profile,
+                &mut usage,
+            );
+            Invocation { reply, usage }
+        };
+
+        let profile = crate::contract::profile(None)?;
+        let cases = [
+            ("plan", json!({}), "Read,Grep,Glob", "default", false),
+            ("specify", json!({}), "Read,Grep,Glob", "default", false),
+            (
+                "build",
+                json!({"builder_handoff": "commit"}),
+                "Read,Grep,Glob,Edit,Write,Bash",
+                "acceptEdits",
+                true,
+            ),
+            (
+                "build",
+                json!({"builder_handoff": "worktree"}),
+                "Read,Grep,Glob,Edit,Write,Bash",
+                "acceptEdits",
+                true,
+            ),
+            ("review", json!({}), "Read,Grep,Glob,Bash", "default", true),
+            (
+                "review",
+                json!({"review_scope": "integrated"}),
+                "Read,Grep,Glob,Bash",
+                "default",
+                true,
+            ),
+            ("verify", json!({}), "Read,Grep,Glob,Bash", "default", true),
+        ];
+        let mut failures = Vec::new();
+        for (role, extra, tools, mode, bash) in cases {
+            let mut request = json!({"role": role});
+            for (key, value) in extra.as_object().unwrap() {
+                request[key] = value.clone();
+            }
+            let config = &profile["roles"][role];
+            let schema: Value = serde_json::from_str(config["schema"].as_str().unwrap())?;
+            let mut expected = vec![
+                "-p".to_owned(),
+                "--output-format".into(),
+                "json".into(),
+                "--json-schema".into(),
+                schema.to_string(),
+                "--tools".into(),
+                tools.into(),
+                "--permission-mode".into(),
+                mode.into(),
+                "--strict-mcp-config".into(),
+            ];
+            if bash {
+                expected.extend(["--allowedTools".to_owned(), "Bash".into()]);
+            }
+            let mut prompt = config["instructions"].as_str().unwrap().to_owned();
+            if role == "build" {
+                prompt.push('\n');
+                prompt.push_str(
+                    config["handoff_prompts"][request["builder_handoff"].as_str().unwrap()]
+                        .as_str()
+                        .unwrap(),
+                );
+            }
+            if request["review_scope"] == "integrated" {
+                prompt.push('\n');
+                prompt.push_str(config["integrated_prompt"].as_str().unwrap());
+            }
+            let invocation = run(&request, &profile);
+            let reply = invocation.reply?;
+            let args = std::fs::read_to_string(record.join("args"))?;
+            let stdin = std::fs::read_to_string(record.join("stdin"))?;
+            let label = format!("{role} {extra}");
+            if args.lines().collect::<Vec<_>>() != expected {
+                failures.push(format!("{label}: arguments differ: {args}"));
+            }
+            if stdin != format!("{prompt}\n\n{request}") {
+                failures.push(format!("{label}: prompt differs"));
+            }
+            assert_eq!(reply, json!({"status": "pass", "summary": "ok"}), "{label}");
+            assert_eq!(
+                invocation.usage,
+                Some(json!({"input_tokens": 3, "output_tokens": 4, "cost_usd": 0.5, "model": "m"})),
+                "{label}"
+            );
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+
+        // Errors Claude Code reports in its own output: usage is still read,
+        // a login problem asks for an action, anything else is a plain error.
+        let report = |body: &str| -> Result<()> {
+            std::fs::write(
+                &script,
+                format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{body}'\n"),
+            )?;
+            Ok(())
+        };
+        let request = json!({"role": "review"});
+        report(
+            r#"{"is_error":true,"result":"Not logged in - Please run /login","usage":{"input_tokens":1}}"#,
+        )?;
+        let invocation = run(&request, &profile);
+        assert_eq!(invocation.usage, Some(json!({"input_tokens": 1})));
+        let error = invocation.reply.unwrap_err();
+        let action = error.downcast_ref::<Action>().expect("an action request");
+        assert!(action.recommendation.contains("run claude, then /login"));
+        report(r#"{"is_error":true,"result":"model overloaded"}"#)?;
+        let error = run(&request, &profile).reply.unwrap_err();
+        assert!(error.downcast_ref::<Action>().is_none());
+        assert_eq!(error.to_string(), "model overloaded");
+        report(r#"{"result":"no structured output"}"#)?;
+        let error = run(&request, &profile).reply.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "agent did not return a structured result"
+        );
         Ok(())
     }
 

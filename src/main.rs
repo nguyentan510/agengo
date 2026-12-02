@@ -5,6 +5,7 @@ mod contract;
 mod control;
 mod detect;
 mod doctor;
+mod driver;
 mod engine;
 mod failure;
 mod handoff;
