@@ -1454,4 +1454,100 @@ mod tests {
             .starts_with("C0:"));
         Ok(())
     }
+
+    #[test]
+    fn decisions_get_fresh_ids_and_the_next_round() -> Result<()> {
+        let mut spec = empty("idea");
+        spec["rounds"] = json!(2);
+        spec["questions_issued"] = json!(4);
+        let records = apply_decisions(
+            &mut spec,
+            &["  Use weekly totals ".into(), "Keep it local".into()],
+        )?;
+        assert_eq!(records[0]["id"], "Q-5");
+        assert_eq!(records[1]["id"], "Q-6");
+        assert_eq!(records[0]["answer"], "Use weekly totals", "text is trimmed");
+        assert_eq!(records[0]["round"], 3);
+        assert_eq!(records[0]["source"], "free");
+        assert_eq!(spec["questions_issued"], 6);
+        assert_eq!(array_or_empty(&spec["clarifications"]).len(), 2);
+        validate(&spec)?;
+        // A blank decision is rejected before it is recorded.
+        assert!(apply_decisions(&mut spec, &["   ".into()]).is_err());
+        assert_eq!(spec["questions_issued"], 6);
+        Ok(())
+    }
+
+    #[test]
+    fn proceeding_turns_unanswered_questions_into_recommendations() -> Result<()> {
+        let mut spec = empty("idea");
+        spec["rounds"] = json!(2);
+        spec["questions_issued"] = json!(2);
+        spec["questions"] = json!([1, 2]
+            .iter()
+            .map(|n| {
+                let mut q = question("scope", "high");
+                q["id"] = json!(format!("Q-{n}"));
+                q
+            })
+            .collect::<Vec<_>>());
+        let records = apply_answers(&mut spec, &["Q-2=B".into()], true)?;
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["source"], "option");
+        assert_eq!(records[1]["id"], "Q-1");
+        assert_eq!(records[1]["source"], "recommended");
+        assert_eq!(records[1]["round"], 2);
+        assert_eq!(spec["questions"], json!([]));
+        assert!(apply_answers(&mut spec.clone(), &["Q-1=".into()], false).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn readiness_reports_stories_without_scenarios_or_requirements_and_missing_actors() {
+        let mut spec = empty("idea");
+        spec["problem"] = json!("Orders get lost");
+        spec["success_criteria"] = json!([{"id": "SC-1", "text": "Fast"}]);
+        spec["out_of_scope"] = json!(["Payments"]);
+        spec["stories"] = json!([
+            {"id": "US-1", "priority": "P1", "title": "Sell", "scenarios": []},
+            {"id": "US-2", "priority": "P2", "title": "Report", "scenarios": ["Given, When, Then"]}]);
+        spec["requirements"] = json!([{"id": "FR-1", "story": "US-2", "text": "Totals"}]);
+        let failures = readiness(&spec);
+        assert_eq!(failures.len(), 3, "{failures:?}");
+        assert!(failures[0].starts_with("R3") && failures[0].contains("US-1"));
+        assert!(failures[1].starts_with("R4") && failures[1].contains("US-1"));
+        assert!(failures[2].starts_with("R7"));
+    }
+
+    #[test]
+    fn spec_ids_must_look_like_their_prefix() {
+        let id = |text: &str, prefix: &str| numbered(&json!(text), prefix, "id").map(|(_, n)| n);
+        assert_eq!(id("FR-12", "FR").unwrap(), 12);
+        assert_eq!(id("FR-9999", "FR").unwrap(), 9999);
+        for bad in ["FR-", "FR-12345", "FR12", "FR-1a", "SC-1", " FR-1"] {
+            assert!(id(bad, "FR").is_err(), "{bad:?}");
+        }
+        let mut seen = BTreeSet::new();
+        assert!(unique(&mut seen, &json!("US-1"), "US", "story id").is_ok());
+        assert_eq!(
+            unique(&mut seen, &json!("US-1"), "US", "story id")
+                .unwrap_err()
+                .to_string(),
+            "duplicate story id US-1"
+        );
+    }
+
+    #[test]
+    fn a_spec_survives_saving_and_loading_with_its_digest() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let spec = approved_spec(directory.path())?;
+        let loaded = load(&directory.path().join("spec.yaml"))?;
+        assert_eq!(digest(&loaded), digest(&spec));
+        assert!(approved(&loaded));
+        // Any edit after approval invalidates it.
+        let mut edited = loaded;
+        edited["problem"] = json!("Something else");
+        assert!(!approved(&edited));
+        Ok(())
+    }
 }
