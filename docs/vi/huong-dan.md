@@ -98,12 +98,22 @@ Planner chỉ thấy các story được chọn và yêu cầu của chúng, cù
 Khi có spec, planner tự quyết các chuyện kỹ thuật và cách kiểm tra. Nếu một phần kết quả không thể kiểm tra ở nơi agent chạy (ví dụ chương trình Windows dựng trên Linux), kế hoạch tự động kiểm tra những gì kiểm được, và mục tiêu của đầu việc ghi rõ bạn phải tự kiểm tra gì bằng tay. Planner chỉ hỏi khi câu trả lời làm đổi thứ bạn nhận được hoặc cách chấm tiêu chí thành công. Nếu bản nháp vẫn còn `questions`, `plan --spec` in bản nháp, liệt kê câu hỏi ra stderr kèm bước tiếp theo, và thoát với mã `2`; `agengo run` không chạy bản nháp như vậy. Hãy ghi câu trả lời vào spec, để spec đã duyệt vẫn là nơi duy nhất lưu các quyết định:
 
 ```sh
-agengo spec .agengo/spec.yaml --decision "Không in hóa đơn"          # sửa spec theo quyết định
-agengo spec .agengo/spec.yaml --approve                               # duyệt lại spec đã sửa
-agengo plan --spec .agengo/spec.yaml --format yaml > .agengo/plans/p1-sales.yaml       # soạn lại kế hoạch
+agengo spec .agengo/spec.yaml --decision "Không in hóa đơn"
+# [SPEC] … · ready to approve
+# Changed this round:
+#   + out_of_scope: Printed receipts
+# Command — agengo plan --spec .agengo/spec.yaml --approve-spec 3f9a2c71   (approve this version and draft the plan)
+
+agengo plan --spec .agengo/spec.yaml --approve-spec 3f9a2c71 --format yaml > .agengo/plans/p1-sales.yaml
 ```
 
-`--decision` chạy thêm một vòng spec với quyết định như một câu trả lời (lưu trong `clarifications` với mã `Q-n` mới) và bỏ trạng thái đã duyệt. Câu trả lời không làm đổi thứ bạn nhận được thì có thể đưa thẳng cho planner bằng `--context "..."`.
+`--decision` chạy thêm một vòng spec với quyết định như một câu trả lời (lưu trong `clarifications` với mã `Q-n` mới), bỏ trạng thái đã duyệt, và liệt kê những gì vòng đó đã đổi: mỗi story, yêu cầu, tiêu chí thành công hay giả định được thêm (`+`), bỏ (`-`) hoặc sửa (`~`), và mọi thay đổi ở bài toán, người dùng, phạm vi, ràng buộc hay ghi chú khả thi. Hãy xem kỹ các dòng đó; agent có thể đổi nhiều hơn chính quyết định.
+
+Mã duyệt là phần đầu digest của spec đã sửa. `plan --spec S --approve-spec MÃ` duyệt spec và soạn kế hoạch trong một bước, nhưng chỉ khi spec vẫn đúng là phiên bản đã in ra mã đó; nếu ở giữa có ai sửa file hoặc chạy thêm một vòng, agengo từ chối và yêu cầu xem lại. Cách cũ `agengo spec S --approve` rồi `plan --spec S` vẫn dùng được. Với `--json`, `agengo spec` trả thêm `changes` và `approval_code`.
+
+Khi bản nháp từ spec còn câu hỏi, agengo giữ nó trong `.git/agent-flow/drafts/`. Lần `plan --spec` kế tiếp với cùng spec và story sẽ gửi bản nháp đó cho planner dưới tên `previous_draft`, kèm các quyết định đã ghi từ đó, và yêu cầu sửa bản nháp thay vì làm lại từ đầu: các task không bị quyết định ảnh hưởng giữ nguyên ID, phạm vi và lệnh kiểm tra. Khi có kế hoạch hoàn chỉnh, bản nháp được giữ sẽ bị xoá.
+
+Câu trả lời không làm đổi thứ bạn nhận được thì có thể đưa thẳng cho planner bằng `--context "..."`.
 
 Mỗi run giữ một bản sao spec, nên sửa file sau đó không đổi những gì agent của run đọc. Builder và Reviewer nhận `context.spec`: các yêu cầu mà tiêu chí của việc đó trỏ tới (mọi yêu cầu của các story trong run với review toàn nhánh), toàn bộ tiêu chí thành công và phần không làm. `status` hiện spec, digest và các story.
 
@@ -135,7 +145,7 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 | Lệnh | Mục đích |
 |---|---|
 | `spec --idea I` / `spec FILE` | Biến ý tưởng thành spec bằng cách trả lời câu hỏi (`--answer Q-n=…`, `--decision`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`). Exit `2` khi còn câu hỏi |
-| `plan --file F` / `--goal G` / `--from F` / `--spec S` | Xác thực kế hoạch, hoặc nhờ agent soạn (`--brief`, `--format yaml`, `--context`; `--stories` đi với `--spec`). Exit `2` khi bản nháp từ `--spec` còn câu hỏi |
+| `plan --file F` / `--goal G` / `--from F` / `--spec S` | Xác thực kế hoạch, hoặc nhờ agent soạn (`--brief`, `--format yaml`, `--context`; `--stories` và `--approve-spec MÃ` đi với `--spec`). Exit `2` khi bản nháp từ `--spec` còn câu hỏi |
 | `run PLAN [--id ID] [--jobs N] [--base REV]` | Bắt đầu run. Các tuỳ chọn khác: `--review-limit` (mặc định 3), `--gate-limit` (mặc định 2), `--timeout` giây cho mỗi lượt agent (mặc định 900), `--builder-handoff worktree\|commit`, `--agent`, `--roles`, `--await-approval` |
 | `resume ID` | Tiếp tục hoặc phục hồi run |
 | `resume ID --task T` / `pause ID --task T` | Bỏ tạm dừng / tạm dừng một việc |

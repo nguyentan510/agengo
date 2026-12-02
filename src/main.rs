@@ -178,6 +178,9 @@ struct Plan {
     /// Stories to plan with --spec: priorities (P1,P2) or story IDs (US-1,US-3). Default: P1.
     #[arg(long, requires = "spec")]
     stories: Option<String>,
+    /// Approve the spec first, but only if it is still the version whose approval code agengo spec printed.
+    #[arg(long, value_name = "CODE", requires = "spec")]
+    approve_spec: Option<String>,
     #[arg(long = "from")]
     source_plan: Option<PathBuf>,
     #[arg(long)]
@@ -303,8 +306,12 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
         let mut request = json!({"schema_version":1,"role":"plan","context":args.context,
             "principles":spec::principles(&repo.root)?});
         let mut spec_ref = None;
+        let mut memory = None;
         if let Some(path) = &args.spec {
-            let spec = spec::load(path)?;
+            let mut spec = spec::load(path)?;
+            if let Some(code) = &args.approve_spec {
+                spec::approve_shown(path, &mut spec, code)?;
+            }
             if !spec::approved(&spec) {
                 bail!(
                     "{} is not approved or changed after approval; run agengo spec {} --approve first",
@@ -318,7 +325,14 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
                 stories.join(", ")
             ));
             request["spec"] = spec::planning_view(&spec, &stories);
-            spec_ref = Some(json!({"path":spec::stored_path(path, &repo.root)?,
+            let stored = spec::stored_path(path, &repo.root)?;
+            let drafts = spec::Drafts::new(&repo, &stored, &stories);
+            if let Some(previous) = drafts.previous(&spec)? {
+                eprintln!("agengo: revising the previous draft with the decisions recorded since");
+                request["previous_draft"] = previous;
+            }
+            memory = Some((drafts, spec["rounds"].clone()));
+            spec_ref = Some(json!({"path":stored,
                 "digest":spec["approved"]["digest"],"stories":stories}));
         } else if let Some(source) = &args.source_plan {
             let existing = json!(adapter::existing_source(source)?);
@@ -353,11 +367,25 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
         if let Some(reference) = spec_ref {
             draft["spec"] = reference;
         }
-        if array_or_empty(&draft["questions"]).is_empty() {
+        // A draft that still asks is kept, so the next draft revises it
+        // instead of starting over; a complete one ends the exchange.
+        let complete = array_or_empty(&draft["questions"]).is_empty();
+        let draft = if complete {
             contract::validate_plan(draft)?
         } else {
             draft
+        };
+        if let Some((drafts, round)) = memory {
+            let kept = if complete {
+                drafts.forget()
+            } else {
+                drafts.remember(&draft, &round)
+            };
+            if let Err(error) = kept {
+                eprintln!("agengo: warning: cannot keep the draft for the next one: {error:#}");
+            }
         }
+        draft
     };
     if array_or_empty(&plan["questions"]).is_empty() && plan.get("spec").is_some() {
         let typed = plan::Plan::from_value(plan.clone())?;
@@ -392,7 +420,7 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
             })
             .unwrap_or_else(|| "Plan".into());
         let response = if args.spec.is_some() {
-            "Record each answer in the spec with agengo spec --decision, approve it again and draft the plan again."
+            "Record each answer in the spec with agengo spec --decision, show the user what it changed, then approve that version and draft the plan again with agengo plan --spec --approve-spec <code>."
         } else {
             "Answer the questions and draft the plan again with --context."
         };
@@ -476,10 +504,11 @@ fn spec_questions(questions: &[Value], spec: &std::path::Path, stories: Option<&
     }
     let stories = stories.map_or(String::new(), |stories| format!(" --stories {stories}"));
     text += &format!(
-        "Next: record each answer in the spec, approve it again and draft the plan again:
+        "Next: record each answer in the spec; agengo shows what it changed and an approval code:
            agengo spec {spec} --decision \"<question and answer in one sentence>\"
-           agengo spec {spec} --approve
-           agengo plan --spec {spec}{stories}
+         Once the user has reviewed those changes, approve that version and draft the plan again,
+         which revises this draft instead of starting over:
+           agengo plan --spec {spec}{stories} --approve-spec <code>
          An answer that changes nothing the user gets can instead go to this command with --context \"<answer>\".
 "
     );

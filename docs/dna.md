@@ -104,7 +104,7 @@ IDs that agengo assigns are never renamed or reused: `US-n` (story), `FR-n` (req
 
 | The question is about… | Record it with | Why |
 |---|---|---|
-| What the user gets (scope, behavior, priorities) | `agengo spec .agengo/spec.yaml --decision "…"`, then `--approve`, then draft the plan again | The spec is the single record of product decisions (D6) |
+| What the user gets (scope, behavior, priorities) | `agengo spec .agengo/spec.yaml --decision "…"`, review the changes it lists, then `agengo plan --spec .agengo/spec.yaml --approve-spec <code>` | The spec is the single record of product decisions (D6) |
 | How to build or check it, changing nothing the user gets | `agengo plan … --context "…"` | Not the user's question; say what was decided |
 | A task blocked during a run | `agengo respond`, `agengo resolve` or `agengo amend` | Recorded against the run (D7) |
 
@@ -135,7 +135,7 @@ Every proposal to change agengo answers four questions:
 | Keep agengo's files in `.agengo/` (`principles.md`, `spec.yaml`, `plans/`) | Adopted | A clean repository root, and one plan file per run |
 | Name runs `<phase>-<scope>` and plan files after the run ID | Adopted as a convention | Plan, branch and reports share one name; agengo does not force a pattern |
 | Split code by feature so `owns` scopes stay disjoint | Adopted as guidance | Overlapping scopes are already serialized (D4); disjoint scopes buy parallelism |
-| Let `agengo plan --resolve` write answers into the spec directly | Rejected as proposed | It would change a locked spec without a new approval (D5, D6). Accepted direction: one command that records the decision, re-approves the spec with the user and drafts the plan again |
+| Let `agengo plan --resolve` write answers into the spec directly | Rejected as proposed; solved differently | It would change a locked spec without a new approval (D5, D6). Instead `spec --decision` lists what the revision changed with an approval code, `plan --spec --approve-spec CODE` approves exactly that version and drafts again, and the planner revises its earlier draft (`previous_draft`): two commands instead of three, and the approval is tied to what the person saw |
 | Print the agent and model at the start of a command | Partly adopted | The agent and limits are known up front; the model is known only once the agent reports it (D8) |
 | A `--fast` preset that skips the review agent | Rejected | It delivers unreviewed work (D3). A lighter review (`--review-limit`, no whole-branch review, `spec --depth quick`) is allowed |
 | A live `--watch` view of progress and cost | Open | Reads data agengo already records; no invariant is affected |

@@ -1425,9 +1425,8 @@ fn plan_questions_go_back_to_the_spec() -> Result<()> {
         "the planner needs 1 answer before this plan can run",
         "1. Must every sale print a receipt?",
         "agengo spec spec.yaml --decision",
-        "agengo spec spec.yaml --approve",
-        "agengo plan --spec spec.yaml
-",
+        "agengo plan --spec spec.yaml --approve-spec <code>",
+        "revises this draft instead of starting over",
         "--context",
     ] {
         assert!(guidance.contains(expected), "{guidance}");
@@ -1447,7 +1446,18 @@ fn plan_questions_go_back_to_the_spec() -> Result<()> {
         "--agent",
         agent,
     ];
-    repo.cli(0, &decision)?;
+    // It shows what the decision changed and the code that approves exactly
+    // this version.
+    let shown = repo.cli(0, &decision)?;
+    assert!(shown.contains("Changed this round:"), "{shown}");
+    assert!(
+        shown.contains("+ out_of_scope: Printed receipts"),
+        "{shown}"
+    );
+    let code = shown
+        .split_once("--approve-spec ")
+        .map(|(_, rest)| rest[..8].to_owned())
+        .context("approval code missing")?;
     let spec: Value = serde_yaml_ng::from_str(&fs::read_to_string(repo.path("repo/spec.yaml"))?)?;
     assert_eq!(spec["approved"], Value::Null);
     assert_eq!(spec["questions_issued"], 1);
@@ -1467,10 +1477,31 @@ fn plan_questions_go_back_to_the_spec() -> Result<()> {
         "{error}"
     );
 
-    repo.cli(0, &["spec", "spec.yaml", "--approve"])?;
-    let draft: Value = serde_json::from_str(&repo.cli(0, &plan)?)?;
+    // A code for another version approves nothing.
+    let mut approve = plan.to_vec();
+    approve.extend(["--approve-spec", "000000"]);
+    let error = repo.cli(1, &approve)?;
+    assert!(
+        error.contains("changed since approval code 000000"),
+        "{error}"
+    );
+    approve[6] = "00";
+    let error = repo.cli(1, &approve)?;
+    assert!(error.contains("is not valid"), "{error}");
+
+    // The right code approves the spec and drafts again in one step; the
+    // planner revises its kept draft with the decision (the adapter checks).
+    approve[6] = &code;
+    let draft: Value = serde_json::from_str(&repo.cli(0, &approve)?)?;
     assert!(draft.get("questions").is_none(), "{draft}");
     assert_eq!(draft["spec"]["stories"], json!(["US-1"]));
+    let spec: Value = serde_yaml_ng::from_str(&fs::read_to_string(repo.path("repo/spec.yaml"))?)?;
+    assert!(spec["approved"]["digest"]
+        .as_str()
+        .is_some_and(|digest| digest.starts_with(&format!("sha256:{code}"))));
+    // The complete plan ends the exchange, so no draft is kept.
+    let drafts = repo.path("repo/.git/agent-flow/drafts");
+    assert_eq!(fs::read_dir(drafts)?.count(), 0);
     Ok(())
 }
 
