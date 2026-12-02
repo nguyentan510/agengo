@@ -6,18 +6,17 @@ Tài liệu này biến các đề xuất P1/P2 (rút ra từ việc phân tích
 
 ## 0. Điều kiện tiên quyết
 
-1. **Commit phần `verify_findings` đang dở** (`specs/prompts/verify.md`, `specs/verification.schema.json`, thay đổi ở `src/engine.rs`, `src/adapter.rs`, `src/contract.rs`, `src/plan.rs`, `src/usage.rs`, `specs/roles.yaml`, `specs/plan.schema.json`). Mọi plan dưới đây đều chạm vào các file đó, nên chạy run khi phần này chưa commit sẽ tạo xung đột. agengo cũng lấy `--base` từ commit, không lấy từ working tree.
-2. Chạy trên Linux, macOS hoặc WSL. Crate không build được trên Windows native (do `libc`). Trong Ubuntu-24.04 của máy này hiện chưa có `cargo`.
-3. Kiểm tra từng plan trước khi chạy: `agengo plan --file plans/ecc-adoption/03-reliability-metrics.yaml --brief`.
+1. Chạy trên nhánh `main` đã có `verify_findings` (PR #9) và reliability metrics (PR #12, từ v0.4.0). Plan `03-reliability-metrics` đã được thực hiện nên đã bị bỏ khỏi thư mục này. agengo lấy `--base` từ commit, không lấy từ working tree, nên hãy commit trước khi chạy.
+2. agengo chạy được trên Linux, macOS và Windows (từ v0.4.0).
+3. Kiểm tra từng plan trước khi chạy: `agengo plan --file plans/ecc-adoption/04-builder-fix-mode.yaml --brief`.
 
 ## 1. Thứ tự chạy và lý do
 
 | # | File | Đề xuất gốc | Vì sao ở vị trí này |
 |---|---|---|---|
-| 1 | `03-reliability-metrics.yaml` | P2.4 pass@k | **Đo trước, cải tiến sau.** Có số liệu nền (pass@1, số vòng review, số lần fail gate) thì mới chứng minh được 3 run sau có giúp ích hay không. Chỉ chạm `metrics.rs` và `main.rs`, ít rủi ro. |
-| 2 | `04-builder-fix-mode.yaml` | P1.3 build-error-resolver | Nhỏ nhất. Phần lớn đã có sẵn: `engine::checks` đưa 1500 ký tự cuối của log lỗi vào `feedback`. Chỉ còn thiếu dữ liệu lỗi có cấu trúc và kỷ luật sửa lỗi trong prompt. |
-| 3 | `01-security-review.yaml` | P1.1 security-reviewer | Theo đúng mẫu sẵn có của whole-branch review (`review_scope: integrated`). Thêm một lens, không đổi state machine. |
-| 4 | `02-red-tests.yaml` | P1.2 tdd-guide | Lớn nhất: chạm `verify_candidate` và cả hai chế độ handoff. Để cuối để tận dụng dữ liệu lỗi có cấu trúc của run 2. |
+| 1 | `04-builder-fix-mode.yaml` | P1.3 build-error-resolver | Nhỏ nhất. Phần lớn đã có sẵn: `engine::checks` đưa 1500 ký tự cuối của log lỗi vào `feedback`. Chỉ còn thiếu dữ liệu lỗi có cấu trúc và kỷ luật sửa lỗi trong prompt. |
+| 2 | `01-security-review.yaml` | P1.1 security-reviewer | Theo đúng mẫu sẵn có của whole-branch review (`review_scope: integrated`). Thêm một lens, không đổi state machine. |
+| 3 | `02-red-tests.yaml` | P1.2 tdd-guide | Lớn nhất: chạm `verify_candidate` và cả hai chế độ handoff. Để cuối để tận dụng dữ liệu lỗi có cấu trúc của run 2. |
 
 Các run phải chạy **nối tiếp**, vì chúng cùng chạm `src/engine.rs`, `src/contract.rs` và `specs/prompts/*`. Trong mỗi run, các task phụ thuộc nhau theo `depends`. Task nào có `owns` chồng nhau thì agengo tự xếp nối tiếp.
 
@@ -30,35 +29,13 @@ Cấu hình chung cho mọi plan:
 Gợi ý lệnh chạy:
 
 ```bash
-agengo run plans/ecc-adoption/03-reliability-metrics.yaml --id ecc-metrics --await-approval
-agengo metrics ecc-metrics          # ghi lại làm baseline
+agengo run plans/ecc-adoption/04-builder-fix-mode.yaml --id ecc-fix-mode --await-approval
+agengo metrics --all                # so sánh với các run trước (pass@1, số vòng review)
 ```
 
 ## 2. Thiết kế chi tiết
 
-### 2.1 Reliability metrics (`03-reliability-metrics.yaml`)
-
-**Mục tiêu:** `agengo metrics` trả lời được câu hỏi "agent hoặc model này làm đúng ngay lần đầu được bao nhiêu phần trăm".
-
-Các số liệu mới, đều suy ra từ SQLite hiện có, **không cần đổi schema DB**:
-
-| Chỉ số | Nguồn | Định nghĩa |
-|---|---|---|
-| `tasks_reviewed` | `attempts` role=`review`, `task_id` không null | số task có ít nhất một lần review |
-| `first_review_pass` / `first_review_pass_rate` (pass@1) | lần review đầu tiên của mỗi task (theo `rowid`), verdict trong `attempts.result` | task qua review ngay vòng 1 |
-| `review_rounds` (mean, max) | số attempt review mỗi task | |
-| `build_attempts_per_integrated_task` | attempts build, nối với `integrated_tasks` | |
-| `gate_failures`, `review_failures` | cột cùng tên trong `tasks` | tổng toàn run |
-| `findings` theo trạng thái và severity | `review_findings` (`state`, `detail.severity`) | open/resolved, blocking/advisory; `refuted` nếu verifier đã bác bỏ |
-| `by_model` | `attempt_usage.model` | số attempt, chi phí, pass@1 của các lần build dùng model đó |
-
-CLI:
-- `agengo metrics RUN [--json]` có thêm mục `[RELIABILITY]`, và JSON có thêm khóa `reliability`.
-- `agengo metrics --all [--json]` gộp mọi run trong `.git/agent-flow/state.sqlite3`: mỗi run một dòng và một dòng tổng. Mục đích là so sánh các agent hoặc model qua nhiều run.
-
-**Rủi ro:** cấu trúc `attempts.result` của review được ghi trong `engine::complete` và `engine::result`. Builder phải đọc code để lấy đúng đường dẫn verdict, không được đoán. Acceptance yêu cầu một system test dùng kịch bản `review-cycle` của adapter mô phỏng, để chứng minh pass@1 < 1.
-
-### 2.2 Builder fix mode (`04-builder-fix-mode.yaml`)
+### 2.1 Builder fix mode (`04-builder-fix-mode.yaml`)
 
 **Hiện trạng:** khi `verify`, `integration` hoặc `final` fail, `engine::checks` tạo message gồm lệnh lỗi và 1500 ký tự cuối của log. Message này lưu vào `tasks.message`, rồi `dispatch` gửi cho Builder qua `request.feedback`. Như vậy Builder đã nhìn thấy lỗi.
 
@@ -73,7 +50,7 @@ CLI:
    - nếu lỗi nằm ngoài scope (môi trường, thiếu tool, file ngoài `owns`) thì trả `blocked`, không cố vá.
 3. `request.schema.json` khai báo `last_failure` là trường tùy chọn trong `context`.
 
-### 2.3 Security review lens (`01-security-review.yaml`)
+### 2.2 Security review lens (`01-security-review.yaml`)
 
 **Thiết kế:** thêm một lần review toàn nhánh thứ hai, chuyên về bảo mật, chạy trong `quality::verify` ngay sau integrated review. Nó dùng lại hàm `quality::review` với tham số scope.
 
@@ -92,7 +69,7 @@ CLI:
 
 **Câu hỏi mở:** khi `verify_findings: true`, có cho verifier bác bỏ finding bảo mật của whole-branch review không? Đề xuất **không** trong lần này, để giữ thận trọng với bảo mật. Plan ghi rõ điều này thành acceptance.
 
-### 2.4 RED proof cho TDD (`02-red-tests.yaml`)
+### 2.3 RED proof cho TDD (`02-red-tests.yaml`)
 
 **Ý tưởng:** ECC chỉ *dặn* agent viết test trước. agengo sẽ *chứng minh* test mới thực sự kiểm tra hành vi mới: test của task phải **fail khi chưa có phần cài đặt**.
 
@@ -115,12 +92,11 @@ CLI:
 
 | Run | Số task | Lần gọi agent tối thiểu | File chính |
 |---|---|---|---|
-| 03 metrics | 3 | 6 build/review + 1 whole-branch | `metrics.rs`, `main.rs`, `tests/system.rs` |
 | 04 fix mode | 2 | 4 + 1 | `context.rs`, `prompts/build.md`, `request.schema.json` |
 | 01 security | 4 | 8 + 1 | `quality.rs`, `adapter.rs`, `contract.rs`, `engine.rs`, prompt mới |
 | 02 red tests | 4 | 8 + 1 | `engine.rs`, `contract.rs`, `context.rs`, `process.rs`, prompts |
 
-Chi phí thực tế xem bằng `agengo metrics <run>`. Sau run 03, lệnh `agengo metrics --all` cho phép so sánh các run.
+Chi phí thực tế xem bằng `agengo metrics <run>`. Lệnh `agengo metrics --all` cho phép so sánh các run.
 
 ## 4. P2: phác thảo, chưa viết YAML
 
