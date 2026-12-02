@@ -5,7 +5,7 @@
 
 use crate::process::{git_command, resolve, run};
 use anyhow::Result;
-use std::{ffi::OsStr, path::Path};
+use std::{ffi::OsStr, fs, path::Path};
 
 enum Level {
     Ok,
@@ -83,6 +83,17 @@ fn checks(cwd: &Path) -> Vec<(Level, String)> {
             out.push((Level::Ok, "init: .agengo/plans exists".into()));
         } else {
             out.push((Level::Warn, "init: not done here; run `agengo init` so Claude Code and Codex know when to call agengo".into()));
+        }
+        let skill = git(cwd, &["rev-parse", "--show-toplevel"]).and_then(|top| {
+            fs::read_to_string(Path::new(&top).join(".claude/skills/agengo/SKILL.md")).ok()
+        });
+        if let Some(text) = skill {
+            let current = env!("CARGO_PKG_VERSION");
+            match crate::init::skill_version(&text) {
+                Some(found) if found == current => out.push((Level::Ok, format!("skill: matches agengo {current}"))),
+                Some(found) => out.push((Level::Warn, format!("skill: written by agengo {found}, this is {current}; run `agengo init` to refresh it"))),
+                None => out.push((Level::Warn, format!("skill: has no version stamp (older than agengo {current} or edited); run `agengo init` to refresh it"))),
+            }
         }
     }
     if resolve(OsStr::new("claude"), cwd).is_none() {

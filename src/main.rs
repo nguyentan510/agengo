@@ -3,6 +3,7 @@ mod agent;
 mod context;
 mod contract;
 mod control;
+mod detect;
 mod doctor;
 mod engine;
 mod failure;
