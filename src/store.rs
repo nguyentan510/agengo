@@ -94,7 +94,7 @@ impl Store {
 
     pub fn rows(&self, sql: &str, args: &[&dyn ToSql]) -> Result<Vec<Value>> {
         let mut stmt = self.0.prepare(sql)?;
-        let columns: Vec<_> = stmt.column_names().into_iter().map(str::to_owned).collect();
+        let columns: Vec<_> = stmt.column_names().map(str::to_owned).collect();
         let mut rows = stmt.query(args)?;
         let mut results = Vec::new();
         while let Some(row) = rows.next()? {

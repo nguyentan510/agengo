@@ -20,6 +20,7 @@
 ### Security
 - **An agent could plant Git hooks or configuration that ran outside its worktree.** Worktrees share `hooks/` and `config` with your repository, so a Builder could install, say, a `post-checkout` hook that agengo's next `git worktree add` (and your own Git commands later) would run. agengo's Git commands now run with `core.hooksPath=/dev/null` and `core.fsmonitor=false`. During a run, agengo also records the repository's `config`, `config.worktree`, `hooks/` and `info/attributes`; if an agent attempt or a check changes them, the result is rejected and the task waits for an `action` request.
 - agengo warns when one of your branches or tags moves while agents are running.
+- **The bundled SQLite is updated to 3.54** (`rusqlite` 0.43, `libsqlite3-sys` 0.40) for [RUSTSEC-2026-0459](https://rustsec.org/advisories/RUSTSEC-2026-0459) (CVE-2026-119375): earlier SQLite could return uninitialized memory when it opened a database together with a crafted `-wal` file. agengo opens only its own state database in `.git/agent-flow/`, so exposure needed someone who could already write there. CI now checks dependencies against the RustSec advisory database with `cargo-deny`.
 
 ### Fixed
 - **Piping agengo into a command that stops reading early (`agengo status demo | head`) no longer prints a panic.** agengo now exits quietly with status 141, the code shells report for a closed pipe.
