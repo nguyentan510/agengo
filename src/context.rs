@@ -508,6 +508,29 @@ mod tests {
         assert_eq!(shown["command"], json!(["check", "f2"]));
         assert_eq!(shown["head"], "head-f2");
         assert_eq!(shown["output_tail"], "boom f2");
+
+        // A passing check newer than the failure does not replace it.
+        let passed = json!({"command":["check","ok1"],"head":"head-ok1"});
+        let passed_result = json!({"exit":0,"stderr":"","stdout":"fine"});
+        store.0.execute(
+            "INSERT INTO attempts VALUES (?,?,?,?,?,?,?)",
+            params![
+                "ok1",
+                "r",
+                "a",
+                "integration_setup",
+                "ok",
+                passed.to_string(),
+                passed_result.to_string()
+            ],
+        )?;
+        let shown =
+            last_failure(&store, "r", "a")?.context("failure before a newer passing check")?;
+        assert_eq!(shown["phase"], "integration");
+        assert_eq!(shown["command"], json!(["check", "f2"]));
+        assert_eq!(shown["exit"], 1);
+        assert_eq!(shown["head"], "head-f2");
+        assert_eq!(shown["output_tail"], "boom f2");
         Ok(())
     }
 }
