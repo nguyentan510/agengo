@@ -19,19 +19,24 @@ const SKILL_PATHS: [&str; 2] = [
     ".claude/skills/agengo/SKILL.md",
     ".agents/skills/agengo/SKILL.md",
 ];
+/// Where a repository keeps one plan file per run, named after the run ID.
+pub const PLANS_DIR: &str = ".agengo/plans";
 const BEGIN: &str = "<!-- agengo:begin -->";
 const END: &str = "<!-- agengo:end -->";
 const SECTION: &str = "\
 ## agengo
 
-When the user asks for multi-step coding work, mentions agengo or a plan.yaml,
+When the user asks for multi-step coding work, mentions agengo or a plan file,
 or wants work built in parallel, tested and independently reviewed before it
-lands, hand it to agengo instead of building it in the chat: write a plan,
-validate it with `agengo plan --file plan.yaml --brief`, get the user's
-approval, then `agengo run plan.yaml --id <run-id>`. When the request is still
-a rough idea for an app or feature, settle it first with
-`agengo spec --idea \"...\"`: put each question to the user and let them
-approve the spec. The full instructions are in
+lands, hand it to agengo instead of building it in the chat: write the plan to
+`.agengo/plans/<run-id>.yaml`, validate it with
+`agengo plan --file .agengo/plans/<run-id>.yaml --brief`, get the user's
+approval, then `agengo run .agengo/plans/<run-id>.yaml --id <run-id>`. When the
+request is still a rough idea for an app or feature, settle it first with
+`agengo spec --idea \"...\"` (written to `.agengo/spec.yaml`): put each
+question to the user and let them approve the spec. agengo never touches
+`main`, and work counts as done only when its checks pass and an independent
+reviewer approves it. The full instructions are in
 `.agents/skills/agengo/SKILL.md`. If agengo fails, report the failure; do not
 build the tasks yourself instead.
 ";
@@ -68,6 +73,16 @@ pub fn install(root: &Path, agents_md: bool) -> Result<Vec<(String, Change)>> {
         write(&principles, PRINCIPLES_TEMPLATE)?
     };
     changes.push((crate::spec::PRINCIPLES_PATH.to_owned(), change));
+    // Plans are kept one file per run, so `agengo plan ... > .agengo/plans/<run-id>.yaml`
+    // works without the user creating the directory first.
+    let plans = root.join(PLANS_DIR);
+    let change = if plans.is_dir() {
+        Change::Unchanged
+    } else {
+        fs::create_dir_all(&plans).with_context(|| format!("cannot create {}", plans.display()))?;
+        Change::Created
+    };
+    changes.push((format!("{PLANS_DIR}/"), change));
     if agents_md {
         let path = root.join("AGENTS.md");
         let existing = match fs::read_to_string(&path) {
@@ -190,7 +205,8 @@ mod tests {
 
         let other = tempfile::tempdir()?;
         let without = install(other.path(), false)?;
-        assert_eq!(without.len(), 3);
+        assert_eq!(without.len(), 4);
+        assert!(other.path().join(PLANS_DIR).is_dir());
         assert!(!other.path().join("AGENTS.md").exists());
         Ok(())
     }

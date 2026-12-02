@@ -44,6 +44,31 @@ Running an agent directly on your repository is fast but hard to control. It may
 | An interruption loses track of progress | State lives in SQLite; `resume` continues where it stopped, even after Ctrl‑C |
 | Questions get lost in chat | A decision inbox lists each `Y-xx` request together with the command that answers it |
 
+## Principles
+
+agengo does not write code; it decides when an agent's work is accepted. Eight rules define it, and no option or preset bends them:
+
+1. **Your branches are never touched.** Work lands only on `af/<run-id>`; agengo never merges into `main` and never pushes.
+2. **Done means checked.** Your `verify` commands must pass in a clean worktree, and `final_verify` on the final branch.
+3. **Nobody reviews their own work.** A separate Reviewer checks the exact commit. Review can be lighter; it cannot be off.
+4. **Scope is enforced.** A task changes only the paths it `owns`; overlapping tasks never run at the same time.
+5. **People decide, agents propose.** Spec questions, approvals and `Y-xx` requests are answered by a person, never by an agent.
+6. **One record per decision.** Product decisions live in the approved spec, locked by a digest.
+7. **Every run can be resumed and audited.** Durable state, and each attempt's request, result, timing, tokens and cost.
+8. **Any agent, one protocol.** agengo records the model and cost the agent reports; it does not pick them.
+
+agengo keeps its own files in one folder, so your repository root stays yours:
+
+```
+.agengo/
+├── principles.md        # your stack, commands and conventions, read by the spec and plan agents
+├── spec.yaml            # the approved spec, from `agengo spec --idea`
+└── plans/
+    └── p1-admin.yaml    # one plan per run, named after its run ID → branch af/p1-admin
+```
+
+The full rules, naming conventions, task-shaping advice and how to judge a proposed change are in [The agengo DNA](docs/dna.md).
+
 ## Features
 
 - 🤖 **Multi-agent workflow:** Builder → verification → Reviewer → integration → final checks. Claude Code works out of the box; any other agent can plug in through a [JSON adapter](#adapter-protocol).
@@ -99,7 +124,7 @@ Binaries and checksums for each version are on the [Releases](https://github.com
 ## Quick start
 
 ```yaml
-# plan.yaml
+# .agengo/plans/demo.yaml
 schema_version: 1
 goal: Add a greeting helper
 tasks:
@@ -112,17 +137,19 @@ final_verify: [["python3", "-m", "pytest", "-q"]]
 ```
 
 ```bash
-agengo init                                # once per repository: teach your coding agents when to call agengo
-agengo plan --file plan.yaml --brief       # validate the plan without calling an agent
-agengo run plan.yaml --id demo             # build → review → integrate → deliver
-agengo status demo                         # progress
-agengo inbox demo                          # pending requests, each with the command that answers it
-git log --oneline main..af/demo            # inspect the result before merging
+agengo init                                          # once per repository: skill, .agengo/principles.md, .agengo/plans/
+agengo plan --file .agengo/plans/demo.yaml --brief   # validate the plan without calling an agent
+agengo run .agengo/plans/demo.yaml --id demo         # build → review → integrate → deliver
+agengo status demo                                   # progress
+agengo inbox demo                                    # pending requests, each with the command that answers it
+git log --oneline main..af/demo                      # inspect the result before merging
 ```
 
 <img src="assets/demo-terminal.png" alt="Real agengo output after a Claude Code run: delivered branch, per-role tokens and cost, and the merge graph" width="100%">
 
-No plan yet? Let the agent draft one: `agengo plan --goal "Add a login API" --format yaml > plan.yaml`. Only a rough idea? Settle it first with `agengo spec --idea "a booking app for my barbershop"`, then draft a plan that must cover it with `agengo plan --spec spec.yaml` (see [Clarifying an idea](docs/guide.md#clarifying-an-idea)).
+No plan yet? Let the agent draft one: `agengo plan --goal "Add a login API" --format yaml > .agengo/plans/p1-login.yaml`. Only a rough idea? Settle it first with `agengo spec --idea "a booking app for my barbershop"`, which writes `.agengo/spec.yaml`, then draft a plan that must cover it with `agengo plan --spec .agengo/spec.yaml` (see [Clarifying an idea](docs/guide.md#clarifying-an-idea)).
+
+Name each run `<phase>-<scope>` (`p1-login`, `p2-voucher`) and its plan file after it, so the plan, the branch `af/<run-id>` and the reports share one name.
 
 Exit codes: `0` delivered · `2` waiting for your answer (then run `resume`) · `1` error · `130` interrupted (run `resume`).
 
@@ -196,7 +223,7 @@ Run `agengo init` in the repository. It installs an agengo skill that both agent
 Each attempt has a timeout (`--timeout`, 900 s by default). Failures turn into `Y-xx` requests. Answer with `agengo respond`, then run `agengo resume`.
 
 **Where is data stored?**
-State is kept in `.git/agent-flow/state.sqlite3`. Temporary worktrees live under `~/.cache/agengo/worktrees` (`%LOCALAPPDATA%\agengo\worktrees` on Windows; override with `AGENGO_WORKTREES`) and are removed after delivery or by `agengo clean <run>`.
+Your principles, spec and plans live in `.agengo/`; commit them. Run state is kept in `.git/agent-flow/state.sqlite3`, including a copy of each approved plan, so overwriting a plan file never changes a run. Temporary worktrees live under `~/.cache/agengo/worktrees` (`%LOCALAPPDATA%\agengo\worktrees` on Windows; override with `AGENGO_WORKTREES`) and are removed after delivery or by `agengo clean <run>`.
 
 **Is it a sandbox?**
 No. agengo checks file scope, commit SHAs, the index and branches after every attempt, ignores Git hooks in its own commands, and stops the run if an agent changes the repository's hooks or Git configuration. Agents can still run Bash, though. For untrusted code or agents, run agengo inside a container or VM. See [security limits](docs/guide.md#security-limits).
@@ -206,6 +233,7 @@ agengo itself is free. You pay for the agent you use, such as Claude Code. Every
 
 ## Documentation
 
+- [The agengo DNA](docs/dna.md): what agengo promises, the rules that never bend, repository layout and naming. Start here before proposing a change.
 - [User guide](docs/guide.md): full reference.
 - [Glossary](docs/glossary.md): canonical terms and CLI output labels.
 - [Documentation index](docs/README.md).

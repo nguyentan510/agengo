@@ -1,6 +1,6 @@
 ---
 name: agengo
-description: Hand multi-step coding work to agengo, which builds each task with a separate coding agent in its own Git worktree, runs the project's checks, has an independent reviewer approve it, and merges the result into a branch named af/<run-id>. Use when the user mentions agengo, a plan.yaml, or "run the plan"; when they ask to build a feature or change that splits into several tasks, to run work in parallel or in the background, or to have it reviewed before it lands; or when the work should be checked by tests before anyone sees it; or when they describe a rough idea for an app or feature that needs clarifying before it can be built. Not for a one-line fix, a question, or reading code.
+description: Hand multi-step coding work to agengo, which builds each task with a separate coding agent in its own Git worktree, runs the project's checks, has an independent reviewer approve it, and merges the result into a branch named af/<run-id>. Use when the user mentions agengo, a plan file, or "run the plan"; when they ask to build a feature or change that splits into several tasks, to run work in parallel or in the background, or to have it reviewed before it lands; or when the work should be checked by tests before anyone sees it; or when they describe a rough idea for an app or feature that needs clarifying before it can be built. Not for a one-line fix, a question, or reading code.
 ---
 
 # agengo
@@ -10,6 +10,27 @@ code itself: for every task in a plan it starts a coding agent (Claude Code by
 default), runs the plan's `verify` commands, starts a second agent to review
 the exact commit, and merges passing work into the local branch `af/<run-id>`.
 It never touches `main` and never pushes.
+
+## Rules that never bend
+
+agengo's value is that "done" means checked and independently reviewed. Keep
+it that way (the full list is in `docs/dna.md` of the agengo repository):
+
+- Never answer a spec question, approve a spec or plan, or answer a `Y-xx`
+  request on the user's behalf. Put each one to the user.
+- Never build the plan's tasks yourself, skip the review, or merge
+  `af/<run-id>` into `main` without the user's say-so.
+- Product decisions go into the spec (`--decision`), technical ones into
+  `--context`.
+
+## Where files go
+
+- `.agengo/principles.md`: the project's stack, commands and conventions.
+- `.agengo/spec.yaml`: the spec (`agengo spec --idea` writes it there).
+- `.agengo/plans/<run-id>.yaml`: one plan per run. Name the run
+  `<phase>-<scope>` in lowercase, such as `p1-admin` or `fix-login`, and pass
+  the same name to `--id`, so the plan, the branch `af/<run-id>` and the
+  reports share it.
 
 ## Before the first spec or plan in a repository
 
@@ -40,7 +61,7 @@ Choose the depth from the conversation:
 - `standard` (up to 5 per round, 3 rounds) otherwise.
 
 These are ceilings; agengo asks fewer when fewer matter. If the user later
-says to ask more or less, change it with `agengo spec spec.yaml --depth …`.
+says to ask more or less, change it with `agengo spec .agengo/spec.yaml --depth …`.
 
 Exit code `2` means questions are open; `0` means none are left. The JSON
 lists each open question with `id`, `question`, `why`, `options` (`key`,
@@ -58,19 +79,19 @@ lists each open question with `id`, `question`, `why`, `options` (`key`,
 2. **Record the answers.** Map each chosen label back to its option `key`.
    When the user writes their own answer instead, pass their words.
    ```sh
-   agengo spec spec.yaml --answer Q-1=B --answer "Q-2=<their own words>" --json
+   agengo spec .agengo/spec.yaml --answer Q-1=B --answer "Q-2=<their own words>" --json
    ```
    Repeat from step 1 while the exit code is `2`. Use `--proceed` (accept
    every recommendation) only when the user asks you to stop asking.
-3. **Get the spec approved.** Run `agengo spec spec.yaml`, show the user the
+3. **Get the spec approved.** Run `agengo spec .agengo/spec.yaml`, show the user the
    problem, the P1 stories, what will not be built and every assumption
    marked high or medium, and ask whether to approve. On yes, run
-   `agengo spec spec.yaml --approve`; if it lists unmet rules, fix them with
+   `agengo spec .agengo/spec.yaml --approve`; if it lists unmet rules, fix them with
    the user (answer or edit the spec) and try again.
 4. **Plan the P1 stories from the spec**, then continue with the plan as
    below:
    ```sh
-   agengo plan --spec spec.yaml --format yaml > plan.yaml
+   agengo plan --spec .agengo/spec.yaml --format yaml > .agengo/plans/<run-id>.yaml
    ```
    agengo rejects a plan that leaves a requirement of those stories
    unchecked (rule C2). Plan later stories the same way with
@@ -84,9 +105,9 @@ lists each open question with `id`, `question`, `why`, `options` (`key`,
    self-contained sentence, approve the revised spec with the user as in
    step 3, and draft the plan again:
    ```sh
-   agengo spec spec.yaml --decision "<the question's subject and the user's answer>"
-   agengo spec spec.yaml --approve
-   agengo plan --spec spec.yaml --format yaml > plan.yaml
+   agengo spec .agengo/spec.yaml --decision "<the question's subject and the user's answer>"
+   agengo spec .agengo/spec.yaml --approve
+   agengo plan --spec .agengo/spec.yaml --format yaml > .agengo/plans/<run-id>.yaml
    ```
    Never answer a planner question yourself. A question about a technical
    or checking matter that changes nothing the user gets is not theirs to
@@ -100,29 +121,30 @@ Never answer the spec's questions or approve the spec on the user's behalf.
 1. **Write the plan.** Either draft it with agengo:
 
    ```sh
-   agengo plan --goal "<the user's goal, in their words>" --format yaml > plan.yaml
+   agengo plan --goal "<the user's goal, in their words>" --format yaml > .agengo/plans/<run-id>.yaml
    ```
 
-   or write `plan.yaml` yourself. Each task needs `id`, `goal`, `owns` (the
+   or write `.agengo/plans/<run-id>.yaml` yourself. Each task needs `id`, `goal`, `owns` (the
    files or directories it may change), `acceptance` (criteria a reviewer can
    check) and `verify` (argv commands, e.g. `[["npm", "test"]]`). The plan
    also needs `final_verify`. Run `agengo plan --help` or read the schema in
    the agengo repository (`specs/plan.schema.json`) when unsure. Keep tasks
    small, give tasks that touch the same files a `depends` order, and use the
-   project's real test commands.
+   project's real test commands. Tasks with disjoint `owns` run in parallel;
+   tasks that share a file always run one after another.
 
 2. **Validate it without calling an agent**, then show the user the task list
    and wait for their approval:
 
    ```sh
-   agengo plan --file plan.yaml --brief
+   agengo plan --file .agengo/plans/<run-id>.yaml --brief
    ```
 
 3. **Run it.** Runs take minutes to hours, so start it in the background if
    your environment allows, and pick a short run id:
 
    ```sh
-   agengo run plan.yaml --id <run-id>          # add --jobs N for parallel tasks
+   agengo run .agengo/plans/<run-id>.yaml --id <run-id>   # add --jobs N for parallel tasks
    ```
 
 4. **Read the exit code.**

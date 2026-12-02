@@ -127,7 +127,7 @@ struct Spec {
     /// An existing spec to answer, approve or show.
     file: Option<PathBuf>,
     /// Where --idea writes the spec.
-    /// Default: spec.yaml.
+    /// Default: .agengo/spec.yaml.
     #[arg(short, long, requires = "idea", value_name = "PATH")]
     output: Option<PathBuf>,
     /// Replace an existing file at the --idea output path.
