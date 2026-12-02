@@ -371,6 +371,7 @@ pub fn supersede(store: &Store, id: &str, before: &Task, after: Option<&Task>) -
 mod tests {
     use super::*;
     use crate::contract::validate_plan;
+    use anyhow::Context;
     use std::path::PathBuf;
 
     fn request(open: &[&str]) -> Result<Assignment> {
@@ -458,5 +459,55 @@ mod tests {
     fn stored_findings_without_severity_block() {
         assert!(is_blocking(&json!({"acceptance_id":"AC-1"})));
         assert!(!is_blocking(&json!({"severity":"medium"})));
+    }
+
+    fn attempt_store() -> Result<Store> {
+        let db = rusqlite::Connection::open_in_memory()?;
+        db.execute_batch(crate::contract::STATE_SQL)?;
+        Ok(Store(db))
+    }
+
+    fn record(store: &Store, id: &str, task: &str, role: &str, state: &str) -> Result<()> {
+        let request = json!({"command":["check",id],"head":format!("head-{id}")});
+        let result = json!({"exit":1,"stderr":format!("boom {id}"),"stdout":""});
+        store.0.execute(
+            "INSERT INTO attempts VALUES (?,?,?,?,?,?,?)",
+            params![
+                id,
+                "r",
+                task,
+                role,
+                state,
+                request.to_string(),
+                result.to_string()
+            ],
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn last_failure_is_only_the_failure_newer_than_the_latest_build() -> Result<()> {
+        let store = attempt_store()?;
+        assert!(last_failure(&store, "r", "a")?.is_none());
+
+        record(&store, "f1", "a", "build_verify", "failed")?;
+        let shown = last_failure(&store, "r", "a")?.context("failure before any build")?;
+        assert_eq!(shown["command"], json!(["check", "f1"]));
+
+        record(&store, "b1", "a", "build", "done")?;
+        assert!(last_failure(&store, "r", "a")?.is_none());
+
+        record(&store, "other", "b", "integration", "failed")?;
+        record(&store, "review1", "a", "review", "failed")?;
+        record(&store, "b2", "a", "build", "failed")?;
+        assert!(last_failure(&store, "r", "a")?.is_none());
+
+        record(&store, "f2", "a", "integration", "failed")?;
+        let shown = last_failure(&store, "r", "a")?.context("failure after latest build")?;
+        assert_eq!(shown["phase"], "integration");
+        assert_eq!(shown["command"], json!(["check", "f2"]));
+        assert_eq!(shown["head"], "head-f2");
+        assert_eq!(shown["output_tail"], "boom f2");
+        Ok(())
     }
 }
