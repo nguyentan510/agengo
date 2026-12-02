@@ -1,0 +1,67 @@
+# Architecture
+
+A map of the source code for people and coding agents who change agengo. It says which module does what and how a run flows through them. It does not repeat user-facing behaviour: for that see the [reference](reference.md). The rules every change must respect are the invariants D1–D8 in [CONTRIBUTING](../CONTRIBUTING.md#the-invariants).
+
+agengo is one Rust binary (`src/main.rs` and 19 modules, about 11,700 lines) with no daemon. Every command reads and writes a SQLite database inside the repository's `.git/` folder, so a run survives a crash and any later command can pick it up.
+
+## Modules
+
+| Module | Responsibility |
+|---|---|
+| `main.rs` | The CLI (clap definitions), the glue for `plan` and `run`, exit codes, closed-pipe handling |
+| `spec.rs` | `agengo spec`: the interview that turns an idea into a spec, question limits, approval digest and code, `--decision`, the C0–C4 coverage checks against a plan |
+| `contract.rs` | Validation of plans and role catalogs against the schemas in `specs/`, identifier and scope-path rules, `owns` overlap tests, embeds `specs/state.sql` and built-in prompts |
+| `plan.rs` | Typed view (`Plan`, `Task`, `Quality`, …) of a plan that `contract` has validated |
+| `agent.rs` | Typed `Assignment` (the request sent to an agent) and `Outcome` (the reply), with checks on reply fields |
+| `adapter.rs` | Starts the agent process: Claude Code by default, or `--agent EXECUTABLE`; chooses the tools per role; hides API-key variables in `subscription` mode |
+| `process.rs` | Running commands with timeouts, output limits and process groups (Job Objects on Windows); the `Repo` type; Git helpers that ignore hooks |
+| `store.rs` | The SQLite connection, the per-run lock, settings, and notices (requests) as rows |
+| `engine.rs` | The coordinator: schedules tasks, dispatches Builders and Reviewers, runs checks, integrates, runs final steps and delivers |
+| `handoff.rs` | How a Builder's work becomes a candidate commit (worktree or commit handoff), scope checks on the changed paths, and pinning candidates as `refs/agengo/builds/<run>/<attempt>` |
+| `context.rs` | Builds the context packet an agent receives (decisions, related tasks, review findings, `last_failure`, spec excerpts) and records findings and their resolutions |
+| `quality.rs` | Duplicate-function detection (tree-sitter) and the whole-branch review at the end of a run |
+| `verification.rs` | The optional finding verifier (`quality.verify_findings`) |
+| `integrity.rs` | Records Git hooks and configuration at the start and stops the run if an agent changed them |
+| `failure.rs` | Typed failures the engine branches on |
+| `control.rs` | `status` (and `--watch`), `pause`, `resolve`, `amend`, `respond` |
+| `inbox.rs` | The decision inbox: requests as text or JSON, each with the command that answers it |
+| `metrics.rs` | `metrics ID` and `metrics --all`, including the reliability figures |
+| `usage.rs` | Token and cost accounting for attempts, from Claude Code or from an adapter |
+| `init.rs` | `agengo init`: installs the skill, the `AGENTS.md` section, `.agengo/principles.md` and `.agengo/plans/` |
+
+## Data that is not code
+
+| Path | Contents | Used by |
+|---|---|---|
+| `specs/*.schema.json` | JSON Schemas for plans, requests, outcomes, usage, specs and role output | `contract.rs`, adapters, planners |
+| `specs/state.sql` | The state database schema | `contract.rs` (compiled in), `store.rs` |
+| `specs/roles.yaml`, `specs/prompts/*.md` | Default role catalog and prompts, compiled into the binary; overridden by `--roles` | `contract::builtin_asset` |
+| `specs/skill/SKILL.md`, `specs/principles-template.md` | Templates that `agengo init` writes into the user's repository | `init.rs`, `spec.rs` |
+| `tests/system.rs`, `tests/support/mod.rs` | System tests that run the binary against temporary Git repositories with a simulated adapter | CI |
+
+The prompts and skill are part of the product: changing one changes what agents are told, so treat that like a code change.
+
+## How a run flows
+
+1. `plan` (or a file you wrote) is validated by `contract::validate_plan` and typed by `plan.rs`. `run` stores the plan, its spec and the role profile in the state database, takes the run lock and starts an `Engine` (`engine.rs`).
+2. `Engine::execute` loops over the tasks. It chooses tasks that are ready (dependencies integrated, `owns` disjoint from every running task, not paused) up to `--jobs`.
+3. For each task, `dispatch` builds an `Assignment` with the context packet, prepares a worktree (`handoff::prepare`) and calls the agent through `adapter.rs`.
+4. `complete` handles the reply. A Builder's work is captured as a candidate commit; `handoff::scope` rejects changes outside `owns`; the task's `verify` commands run in a clean worktree (`checks`).
+5. A Reviewer gets the exact candidate SHA. Findings are stored with a severity; only blocking ones send the task back to the Builder, up to the review limit. With `verify_findings`, the verifier may first refute them.
+6. `integrate` merges a passed task into `af/<run-id>` in an integration worktree and runs `integration_verify`.
+7. When all tasks are integrated, `final_steps` runs `final_verify`, the quality gates and the optional whole-branch review. `delivery` then marks the run delivered.
+8. Anything that needs a person (an approval, a decision, an action, missing information, an incident) becomes a notice with a `Y-xx` code in `inbox.rs`; the run keeps going with the tasks that do not depend on it. `respond`, `resolve` and `amend` (in `control.rs`) record the answer, and `resume` continues.
+
+Every attempt keeps its request, result, timing and usage in the database, which is what `status`, `inbox` and `metrics` read.
+
+## Where state lives
+
+- `.git/agent-flow/state.sqlite3`: runs, plans (every revision), tasks, attempts, findings, notices, spec copies. The folder keeps its early name `agent-flow`.
+- `.git/agent-flow/drafts/`: the planner's draft while it still has questions for a spec.
+- `refs/agengo/builds/<run>/<attempt>`: candidate commits pinned so Git does not discard them.
+- `af/<run-id>`: the branch that holds integrated work. This is the only branch agengo writes (D1).
+- Worktrees under `~/.cache/agengo/worktrees` or `AGENGO_WORKTREES`.
+
+## Design records
+
+Why the spec stage works as it does: [design/spec-stage.md](design/spec-stage.md). Finished designs are kept in [design/archive/](design/archive/).

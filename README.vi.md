@@ -62,11 +62,11 @@ agengo giữ file của nó trong một thư mục, để gốc repo vẫn là c
     └── p1-admin.yaml    # mỗi run một kế hoạch, đặt tên theo run ID → nhánh af/p1-admin
 ```
 
-Quy tắc đầy đủ, quy ước đặt tên, cách chia việc và cách đánh giá một đề xuất thay đổi nằm trong [ADN của agengo](docs/vi/adn.md).
+agengo **không phải** là sandbox, bộ sinh code, CI hay bộ định tuyến model, và không có chế độ nào giao việc chưa qua review. Các bất biến đầy đủ và cách đánh giá một đề xuất thay đổi nằm trong [CONTRIBUTING](CONTRIBUTING.md#the-invariants) (tiếng Anh); bố cục repo và quy ước đặt tên nằm trong [hướng dẫn](docs/vi/huong-dan.md#quy-ước).
 
 ## Tính năng
 
-- 🤖 **Quy trình nhiều agent:** Builder → kiểm tra → Reviewer → tích hợp → kiểm tra cuối. Hỗ trợ **Claude Code** sẵn, hoặc bất kỳ agent nào qua [giao thức adapter JSON](docs/vi/huong-dan.md#giao-thức-adapter).
+- 🤖 **Quy trình nhiều agent:** Builder → kiểm tra → Reviewer → tích hợp → kiểm tra cuối. Hỗ trợ **Claude Code** sẵn, hoặc bất kỳ agent nào qua [giao thức adapter JSON](docs/vi/tra-cuu.md#giao-thức-adapter).
 - 🌳 **Cô lập bằng Git worktree:** mỗi lượt build, review, tích hợp có một worktree riêng. Worktree được dọn tự động khi xong.
 - ⚡ **Chạy song song an toàn:** `--jobs N` chạy nhiều việc cùng lúc; các việc có phạm vi file chồng nhau tự được xếp lần lượt. Thứ tự phụ thuộc (`depends`) được tôn trọng.
 - ✅ **Kiểm chứng bắt buộc:** lệnh `verify` của từng việc, `integration_verify` sau mỗi lần gộp, `final_verify` trước khi bàn giao.
@@ -75,8 +75,8 @@ Quy tắc đầy đủ, quy ước đặt tên, cách chia việc và cách đá
 - 🧑‍⚖️ **Con người giữ quyết định:** duyệt kế hoạch trước khi chạy, chọn hướng A/B, sửa kế hoạch có phiên bản (`amend`), tạm dừng hoặc tiếp tục từng việc.
 - 🧬 **Cổng chất lượng:** phát hiện hàm Python trùng lặp bằng tree-sitter (`off`/`warn`/`block`), cộng với các lệnh lint hoặc test bạn khai báo thêm.
 - 💾 **Bền vững khi có sự cố:** trạng thái giao dịch trong SQLite, khoá chống hai tiến trình cùng chạy một run, timeout và giới hạn output cho agent.
-- 📊 **Minh bạch chi phí:** `status --json` ghi lại từng lượt (request, kết quả, thời gian, token, chi phí); `agengo metrics` cộng dồn token và chi phí theo vai trò và theo đầu việc, với Claude Code hoặc bất kỳ adapter nào báo [`usage`](docs/vi/huong-dan.md#số-liệu-token-và-chi-phí-tuỳ-chọn).
-- 🎯 **Bằng chứng về độ tin cậy:** `agengo metrics` còn báo tỉ lệ đạt ngay lượt review đầu, số vòng review, số lần thất bại ở cổng tích hợp và ở review, finding theo trạng thái và mức độ, và kết quả theo từng model; `agengo metrics --all` cộng dồn các số liệu đó cho mọi run trong repo, để bạn so sánh agent và model. Xem [Số liệu](docs/vi/huong-dan.md#số-liệu).
+- 📊 **Minh bạch chi phí:** `status --json` ghi lại từng lượt (request, kết quả, thời gian, token, chi phí); `agengo metrics` cộng dồn token và chi phí theo vai trò và theo đầu việc, với Claude Code hoặc bất kỳ adapter nào báo [`usage`](docs/vi/tra-cuu.md#số-liệu-token-và-chi-phí-tuỳ-chọn).
+- 🎯 **Bằng chứng về độ tin cậy:** `agengo metrics` còn báo tỉ lệ đạt ngay lượt review đầu, số vòng review, số lần thất bại ở cổng tích hợp và ở review, finding theo trạng thái và mức độ, và kết quả theo từng model; `agengo metrics --all` cộng dồn các số liệu đó cho mọi run trong repo, để bạn so sánh agent và model. Xem [Số liệu](docs/vi/tra-cuu.md#số-liệu).
 
 ## Cách hoạt động
 
@@ -159,7 +159,7 @@ Chạy `agengo init` trong repo. Lệnh này cài skill agengo mà cả hai agen
 Không. agengo chỉ tạo và cập nhật nhánh cục bộ `af/<run-id>`, không bao giờ push. Bạn tự quyết định merge.
 
 **Có dùng được agent khác ngoài Claude Code không?**
-Có. Truyền `--agent <executable>`: agengo gửi yêu cầu JSON qua stdin và nhận kết quả JSON từ stdout. Xem [giao thức adapter](docs/vi/huong-dan.md#giao-thức-adapter).
+Có. Truyền `--agent <executable>`: agengo gửi yêu cầu JSON qua stdin và nhận kết quả JSON từ stdout. Xem [giao thức adapter](docs/vi/tra-cuu.md#giao-thức-adapter).
 
 **Agent bị treo hoặc lỗi giữa chừng thì sao?**
 Mỗi lượt có timeout (`--timeout`, mặc định 900 giây). Khi agent lỗi, quá thời gian hoặc trả lời sai định dạng, việc đó chuyển sang `blocked` kèm yêu cầu `Y-xx`. Bạn trả lời bằng `agengo respond`, rồi `agengo resume`.
@@ -178,23 +178,17 @@ Bản thân agengo miễn phí. Chi phí phát sinh từ agent bạn dùng, ví 
 
 ## Tài liệu
 
-| Tài liệu | Nội dung |
+| Tài liệu | Khi nào đọc |
 |---|---|
-| [ADN của agengo](docs/vi/adn.md) | agengo cam kết gì, các quy tắc không được nới, bố cục repo và đặt tên. Đọc trước khi đề xuất thay đổi |
-| [Hướng dẫn sử dụng](docs/vi/huong-dan.md) | Tham chiếu đầy đủ: kế hoạch, lệnh, quy trình, adapter, bảo mật |
-| [Bảng thuật ngữ](docs/glossary.md) | Thuật ngữ chuẩn (tiếng Anh) và nhãn output CLI, kèm nghĩa tiếng Việt |
-| [Mục lục tài liệu](docs/README.md) | Tổng quan các tài liệu và schema |
-| [CHANGELOG](CHANGELOG.md) | Lịch sử phiên bản và hướng dẫn nâng cấp |
-| [specs/](specs/) | JSON Schema cho kế hoạch, yêu cầu, kết quả; prompt của các vai trò |
+| [Hướng dẫn sử dụng](docs/vi/huong-dan.md) | Bạn muốn làm một việc: cài đặt, chạy, trả lời yêu cầu, nối agent |
+| [Tra cứu](docs/vi/tra-cuu.md) | Bạn cần cú pháp chính xác: lệnh, định dạng kế hoạch, giao thức adapter, số liệu |
+| [Bảng thuật ngữ](docs/glossary.md) | Một thuật ngữ hoặc nhãn output CLI chưa rõ |
+| [CONTRIBUTING](CONTRIBUTING.md) · [Kiến trúc](docs/architecture.md) | Bạn muốn thay đổi agengo (tiếng Anh) |
+| [CHANGELOG](CHANGELOG.md) · [Mục lục tài liệu](docs/README.md) | Bạn nâng cấp, hoặc muốn xem toàn bộ danh sách |
 
 ## Phát triển
 
-```bash
-cargo test --locked                                       # unit test + system test với agent giả lập
-AGENGO_CLAUDE_E2E=1 cargo test --locked --test system     # thêm một lần chạy thật với Claude Code (tốn phí API)
-```
-
-Mọi đóng góp cần qua `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` và `cargo test --locked` (CI chạy tự động trên Linux, macOS và Windows).
+Cách build, test và đề xuất thay đổi nằm trong [CONTRIBUTING](CONTRIBUTING.md) (tiếng Anh).
 
 ---
 

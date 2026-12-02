@@ -1,6 +1,6 @@
 # Design: the spec stage (settling the requirements before planning)
 
-Status: **implemented in 0.4.0**: `agengo spec`, `plan --spec` with the C0–C4 coverage gate, `spec --decision`, `.agengo/principles.md`, the skill and docs. **Still open:** `spec --interactive` and writing answers given during a run back into the spec (D10). A Vietnamese version of this document is in [docs/vi/thiet-ke-spec.md](../vi/thiet-ke-spec.md).
+Status: **implemented in 0.4.0**: `agengo spec`, `plan --spec` with the C0–C4 coverage gate, `spec --decision`, `.agengo/principles.md`, the skill and docs. **Still open:** `spec --interactive` and writing answers given during a run back into the spec (D10).
 
 ## 1. Problem
 

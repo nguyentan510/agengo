@@ -1,6 +1,6 @@
 # Glossary
 
-agengo uses English as its single source language: code, CLI output, specs and documentation. This glossary fixes the canonical terms. Use them consistently in code, messages and docs. The Vietnamese column is for translators and for [README.vi.md](../README.vi.md) / [docs/vi/](vi/huong-dan.md); it is never used in the program itself. The rules these terms serve, and the repository layout and naming conventions, are in [The agengo DNA](dna.md).
+agengo uses English as its single source language: code, CLI output, specs and documentation. This glossary fixes the canonical terms. Use them consistently in code, messages and docs. The Vietnamese column is for translators and for [README.vi.md](../README.vi.md) / [docs/vi/](vi/huong-dan.md); it is never used in the program itself. The rules these terms serve, and the repository layout and naming conventions, are in the [user guide](guide.md#conventions).
 
 ## Core concepts
 
@@ -14,7 +14,7 @@ agengo uses English as its single source language: code, CLI output, specs and d
 | **role** | `specify`, `plan`, `build`, `review` or `verify`; also internal check roles such as `build_verify`, `integration`, `final` | vai trò |
 | **spec** | What to build and why, in the user's words: stories `US-n`, requirements `FR-n`, success criteria `SC-n`; kept in `.agengo/spec.yaml` and locked by a digest when approved | đặc tả (spec) |
 | **principles** | The project's own rules for agents, in `.agengo/principles.md` | nguyên tắc dự án |
-| **invariant** | One of the rules D1–D8 in [The agengo DNA](dna.md) that no option may weaken | bất biến |
+| **invariant** | One of the rules D1–D8 in [CONTRIBUTING](../CONTRIBUTING.md#the-invariants) that no option may weaken | bất biến |
 | **Builder** | The agent in the `build` role; changes code within the task's scope | Builder |
 | **Reviewer** | The agent in the `review` role; checks the exact candidate SHA against acceptance criteria | Reviewer |
 | **adapter** | An executable that speaks the JSON protocol so agengo can drive any agent | adapter |
@@ -79,7 +79,7 @@ Detail lines use: **Situation**, **Recommendation**, **Reason**, **Response**, *
 
 ## Reliability
 
-Defined in full in the [user guide](guide.md#metrics).
+Defined in full in the [user guide](reference.md#metrics).
 
 | Term | Meaning | Tiếng Việt |
 |---|---|---|

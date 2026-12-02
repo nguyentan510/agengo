@@ -67,11 +67,11 @@ agengo keeps its own files in one folder, so your repository root stays yours:
     └── p1-admin.yaml    # one plan per run, named after its run ID → branch af/p1-admin
 ```
 
-The full rules, naming conventions, task-shaping advice and how to judge a proposed change are in [The agengo DNA](docs/dna.md).
+agengo is **not** a sandbox, a code generator, CI or a model router, and there is no mode that delivers unreviewed work. The invariants in full, and how to judge a proposed change, are in [CONTRIBUTING](CONTRIBUTING.md#the-invariants); the repository layout and naming conventions are in the [user guide](docs/guide.md#conventions).
 
 ## Features
 
-- 🤖 **Multi-agent workflow:** Builder → verification → Reviewer → integration → final checks. Claude Code works out of the box; any other agent can plug in through a [JSON adapter](#adapter-protocol).
+- 🤖 **Multi-agent workflow:** Builder → verification → Reviewer → integration → final checks. Claude Code works out of the box; any other agent can plug in through a [JSON adapter](docs/reference.md#adapter-protocol).
 - 🌳 **Git worktree isolation:** every build, review and integration attempt runs in its own worktree, and worktrees are cleaned up automatically.
 - ⚡ **Safe parallelism:** `--jobs N` runs independent tasks concurrently; tasks with overlapping file scopes are serialized, and `depends` ordering is enforced.
 - ✅ **Mandatory verification:** each task's `verify` commands, `integration_verify` after every merge, and `final_verify` before hand-off.
@@ -80,8 +80,8 @@ The full rules, naming conventions, task-shaping advice and how to judge a propo
 - 🧑‍⚖️ **Human in the loop:** approve plans before they run, choose between options A and B, amend the plan as a new revision, and pause or resume individual tasks.
 - 🧬 **Quality gates:** tree-sitter–based detection of duplicated Python functions (`off`/`warn`/`block`), plus any lint or test commands you add.
 - 💾 **Crash-safe:** transactional SQLite state, a per-run lock, and timeouts and output limits for agent processes.
-- 📊 **Cost transparency:** `status --json` records every attempt's request, result, duration, tokens and cost; `agengo metrics` totals tokens and cost per role and per task, for Claude Code or any adapter that reports [`usage`](#token-and-cost-usage).
-- 🎯 **Reliability evidence:** `agengo metrics` also reports the first-review pass rate, review rounds, gate and review failures, findings by state and severity, and results per model; `agengo metrics --all` adds them up across every run in the repository, so you can compare agents and models. See [Metrics](docs/guide.md#metrics).
+- 📊 **Cost transparency:** `status --json` records every attempt's request, result, duration, tokens and cost; `agengo metrics` totals tokens and cost per role and per task, for Claude Code or any adapter that reports [`usage`](docs/reference.md#token-and-cost-usage-optional).
+- 🎯 **Reliability evidence:** `agengo metrics` also reports the first-review pass rate, review rounds, gate and review failures, findings by state and severity, and results per model; `agengo metrics --all` adds them up across every run in the repository, so you can compare agents and models. See [Metrics](docs/reference.md#metrics).
 
 ## How it works
 
@@ -153,58 +153,9 @@ Name each run `<phase>-<scope>` (`p1-login`, `p2-voucher`) and its plan file aft
 
 Exit codes: `0` delivered · `2` waiting for your answer (then run `resume`) · `1` error · `130` interrupted (run `resume`).
 
-## Plan format
+## Learn more
 
-A plan is YAML or JSON, validated against [specs/plan.schema.json](specs/plan.schema.json). agengo rejects unknown fields, dependency cycles and paths outside the repository.
-
-| Field | Required | Meaning |
-|---|---|---|
-| `goal` | ✔ | Overall goal of the run |
-| `tasks[].id` | ✔ | 1–64 characters from `A-Z a-z 0-9 _ -`, unique |
-| `tasks[].goal` / `title` | goal ✔ | Instructions for the agent / short title for humans |
-| `tasks[].owns` | ✔ | Files or directories the Builder may change. Tasks with overlapping scopes never run in parallel |
-| `tasks[].acceptance` | ✔ | Acceptance criteria, as strings or `{id, text}` |
-| `tasks[].verify` | ✔ | argv commands run on the candidate before review and again at integration |
-| `tasks[].depends` | | Tasks that must be integrated first |
-| `tasks[].setup`, `setup` | | Commands that prepare each worktree, e.g. `[["npm","ci"]]` |
-| `integration_verify` | | Commands run after every merge |
-| `final_verify` | ✔ | Commands run on the final branch before delivery |
-| `quality` | | `python_duplicates: off \| warn \| block`, `ignore_paths`, extra `checks`, `review: true` for a whole-branch review, `verify_findings: true` to have a verifier try to refute blocking review findings first |
-
-Commands are argv arrays and never go through a shell. Use `["sh", "-c", "..."]` if you need shell syntax.
-
-## Commands
-
-| Command | Purpose |
-|---|---|
-| `plan --file F` / `--goal G` / `--from F` | Validate a plan, or have the agent draft one |
-| `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run; without `--id` a plan in `.agengo/plans/` names it (`--review-limit`, `--gate-limit`, `--timeout`, `--builder-handoff worktree\|commit`, `--agent`, `--auth subscription\|api`, `--await-approval`) |
-| `status ID --watch [--interval SECONDS]` | Print progress and cost again every 10 s (or SECONDS) until the run ends, waits for you or stops |
-| `resume ID` / `resume ID --task T` / `pause ID --task T` | Continue a run, unpause a task, pause a task |
-| `status ID [--json]` · `inbox ID [--json]` · `metrics ID [--json]` | Progress, pending requests, timing, tokens, cost and reliability figures |
-| `metrics --all [--json]` | Reliability and cost for every run in the repository, combined and per model |
-| `respond ID Y-xx --choice A\|B\|approve\|reject --note N [--plan F]` | Answer a request |
-| `resolve ID TASK --note N` · `amend ID PLAN --note N` | Reopen a blocked task · approve a new plan revision |
-| `clean ID` | Remove the run's worktrees (and its temporary refs once delivered) |
-| `init [--no-agents-md]` | Install the agengo skill for Claude Code and Codex, and a section in `AGENTS.md`, so agents in this repository hand multi-task work to agengo |
-
-## Adapter protocol
-
-With `--agent <exe>`, agengo runs the executable once per assignment, inside the assigned worktree:
-
-- **Input:** a request JSON on **stdin**, following [specs/request.schema.json](specs/request.schema.json). It includes `role`, `task`, `head`, `base`, `context` with acceptance criteria and open findings, `decisions` and `relationships`.
-- **Output:** one result JSON on **stdout**, following [specs/outcome.schema.json](specs/outcome.schema.json):
-
-```json
-{"status": "done", "head": "<sha>", "summary": "…", "blocker": null,
- "findings": [], "finding_resolutions": [], "resolved_conflicts": []}
-```
-
-### Token and cost usage
-
-An adapter may add an optional top-level `usage` object, following [specs/usage.schema.json](specs/usage.schema.json): `input_tokens` (uncached input), `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_usd` and `model`. Malformed fields are dropped and never fail an attempt. agengo does not price tokens itself. For Claude Code, usage and `total_cost_usd` are read automatically. Mappings for the Anthropic, OpenAI, Gemini and Ollama APIs are in the [user guide](docs/guide.md#token-and-cost-usage-optional).
-
-The Builder returns `done` (commit handoff) or `ready` (worktree handoff). The Reviewer returns `pass` or `changes_requested`; each finding has a `severity` (`critical`, `high`, `medium` or `low`, `high` when omitted). Any role may return `blocked` with a `blocker` (`action`, `decision` or `information`). A non-zero exit, output that is not JSON, or a timeout becomes a `Y-xx` decision. A complete reference adapter lives in [tests/support/mod.rs](tests/support/mod.rs).
+The [reference](docs/reference.md) has the exact [plan format](docs/reference.md#plan-format), every [command](docs/reference.md#commands) and the [adapter protocol](docs/reference.md#adapter-protocol). The [user guide](docs/guide.md) shows how to settle an idea, answer `Y-xx` requests and connect your coding agent.
 
 ## FAQ
 
@@ -212,7 +163,7 @@ The Builder returns `done` (commit handoff) or `ready` (worktree handoff). The R
 No. It only creates and updates the local branch `af/<run-id>` and never pushes. Merging is your decision.
 
 **Can I use an agent other than Claude Code?**
-Yes. Any executable that speaks the [JSON adapter protocol](#adapter-protocol) works.
+Yes. Any executable that speaks the [JSON adapter protocol](docs/reference.md#adapter-protocol) works.
 
 **Does it use my Claude or ChatGPT subscription, or an API key?**
 Your subscription. By default (`--auth subscription`) agengo removes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and similar variables from the agents' environment, because Claude Code and Codex would otherwise bill the key first. Log in once with the agent's own CLI (`claude` then `/login`, or `codex login`). Pass `--auth api` to use API keys instead.
@@ -234,19 +185,17 @@ agengo itself is free. You pay for the agent you use, such as Claude Code. Every
 
 ## Documentation
 
-- [The agengo DNA](docs/dna.md): what agengo promises, the rules that never bend, repository layout and naming. Start here before proposing a change.
-- [User guide](docs/guide.md): full reference.
-- [Glossary](docs/glossary.md): canonical terms and CLI output labels.
-- [Documentation index](docs/README.md).
-- [CHANGELOG](CHANGELOG.md).
-- [specs/](specs/): JSON Schemas and role prompts.
+| Read | When |
+|---|---|
+| [User guide](docs/guide.md) | You want to do something: install, run, answer requests, connect an agent |
+| [Reference](docs/reference.md) | You need exact syntax: commands, plan format, adapter protocol, metrics |
+| [Glossary](docs/glossary.md) | A term or CLI label is unclear |
+| [CONTRIBUTING](CONTRIBUTING.md) · [Architecture](docs/architecture.md) | You want to change agengo |
+| [CHANGELOG](CHANGELOG.md) · [Documentation index](docs/README.md) | You are upgrading, or want the full list |
 
 ## Development
 
-```bash
-cargo test --locked                                       # unit + system tests with a simulated agent
-AGENGO_CLAUDE_E2E=1 cargo test --locked --test system     # plus one real Claude Code run (uses API credits)
-```
+See [CONTRIBUTING](CONTRIBUTING.md) for how to build, test and propose a change.
 
 ---
 

@@ -34,6 +34,7 @@ jobs:
       code: ${{ steps.filter.outputs.code }}
       platform: ${{ steps.filter.outputs.platform }}
       deps: ${{ steps.filter.outputs.deps }}
+      docs: ${{ steps.filter.outputs.docs }}
     steps:
       - id: filter
         if: github.event_name == 'pull_request'
@@ -59,6 +60,8 @@ jobs:
               - '!specs/**'
               - '!tests/**'
             # One pattern: with "every", alternatives go in braces.
+            docs:
+              - '{**/*.md,docs/**,src/**,tests/docs.rs,Cargo.toml,Cargo.lock,.github/workflows/ci.yml}'
             deps:
               - '{Cargo.toml,Cargo.lock,deny.toml,.github/workflows/ci.yml}'
 
@@ -121,6 +124,21 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
 
+  # Documentation checks (tests/docs.rs): every command-line option is in the
+  # reference, and every relative link and heading anchor resolves. Pull
+  # requests run it when documentation or the CLI changes, because a
+  # documentation-only change skips the full test job.
+  docs:
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked --test docs
+
   # Releases do not ship Windows on ARM yet; this checks that the C code
   # (bundled SQLite, tree-sitter) cross-compiles before the target is added.
   # Pull requests run it only when Rust code, dependencies or CI change.
@@ -141,7 +159,7 @@ jobs:
   # passed or was skipped on purpose, so jobs can be added or renamed
   # without touching the protection rules.
   ci-ok:
-    needs: [changes, test, msrv, dependencies, build-windows-arm64]
+    needs: [changes, test, msrv, dependencies, docs, build-windows-arm64]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

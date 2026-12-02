@@ -14,7 +14,7 @@ It never touches `main` and never pushes.
 ## Rules that never bend
 
 agengo's value is that "done" means checked and independently reviewed. Keep
-it that way (the full list is in `docs/dna.md` of the agengo repository):
+it that way (the full list is in the Principles section of the agengo README):
 
 - Never answer a spec question, approve a spec or plan, or answer a `Y-xx`
   request on the user's behalf. Put each one to the user.
