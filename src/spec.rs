@@ -243,6 +243,11 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
             "max_questions": if finalize { 0 } else { max_questions },
             "principles": principles(&repo.root)?,
         });
+        eprintln!(
+            "agengo: spec round {round} · {} · timeout {}s",
+            adapter::label(agent.as_deref(), command.auth),
+            command.timeout
+        );
         let invocation = adapter::invoke_measured(
             agent.as_deref(),
             command.auth,
@@ -251,7 +256,11 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
             command.timeout,
             &profile,
         );
-        if let Some(summary) = invocation.usage.as_ref().and_then(crate::usage::describe) {
+        if let Some(summary) = invocation
+            .usage
+            .as_ref()
+            .and_then(crate::usage::describe_call)
+        {
             eprintln!("agengo: spec round {round} used {summary}");
         }
         let reply = invocation.reply?;

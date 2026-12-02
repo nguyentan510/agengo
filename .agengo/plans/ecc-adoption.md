@@ -1,6 +1,6 @@
 # Kế hoạch triển khai: áp dụng ý tưởng từ everything-claude-code vào agengo
 
-Tài liệu này biến các đề xuất P1/P2 (rút ra từ việc phân tích `WorldFlowAI/everything-claude-code`) thành **plan chạy được bằng chính agengo**. Mỗi file `NN-*.yaml` trong thư mục này là một run độc lập; chạy lần lượt, merge `af/<run-id>` vào `main` rồi mới chạy run tiếp theo.
+Tài liệu này biến các đề xuất P1/P2 (rút ra từ việc phân tích `WorldFlowAI/everything-claude-code`) thành **plan chạy được bằng chính agengo**. Mỗi file `ecc-*.yaml` trong `.agengo/plans/` là một run độc lập, đặt tên theo run ID của nó (quy ước trong [ADN của agengo](../../docs/vi/adn.md#đặt-tên)); chạy lần lượt, merge `af/<run-id>` vào `main` rồi mới chạy run tiếp theo.
 
 > Plan viết bằng tiếng Anh vì đó là ngôn ngữ nguồn của repo và của prompt cho agent. Tài liệu thiết kế này viết bằng tiếng Việt.
 
@@ -8,15 +8,15 @@ Tài liệu này biến các đề xuất P1/P2 (rút ra từ việc phân tích
 
 1. Chạy trên nhánh `main` đã có `verify_findings` (PR #9) và reliability metrics (PR #12, từ v0.4.0). Plan `03-reliability-metrics` đã được thực hiện nên đã bị bỏ khỏi thư mục này. agengo lấy `--base` từ commit, không lấy từ working tree, nên hãy commit trước khi chạy.
 2. agengo chạy được trên Linux, macOS và Windows (từ v0.4.0).
-3. Kiểm tra từng plan trước khi chạy: `agengo plan --file plans/ecc-adoption/04-builder-fix-mode.yaml --brief`.
+3. Kiểm tra từng plan trước khi chạy: `agengo plan --file .agengo/plans/ecc-fix-mode.yaml --brief`.
 
 ## 1. Thứ tự chạy và lý do
 
 | # | File | Đề xuất gốc | Vì sao ở vị trí này |
 |---|---|---|---|
-| 1 | `04-builder-fix-mode.yaml` | P1.3 build-error-resolver | Nhỏ nhất. Phần lớn đã có sẵn: `engine::checks` đưa 1500 ký tự cuối của log lỗi vào `feedback`. Chỉ còn thiếu dữ liệu lỗi có cấu trúc và kỷ luật sửa lỗi trong prompt. |
-| 2 | `01-security-review.yaml` | P1.1 security-reviewer | Theo đúng mẫu sẵn có của whole-branch review (`review_scope: integrated`). Thêm một lens, không đổi state machine. |
-| 3 | `02-red-tests.yaml` | P1.2 tdd-guide | Lớn nhất: chạm `verify_candidate` và cả hai chế độ handoff. Để cuối để tận dụng dữ liệu lỗi có cấu trúc của run 2. |
+| 1 | `ecc-fix-mode.yaml` | P1.3 build-error-resolver | Nhỏ nhất. Phần lớn đã có sẵn: `engine::checks` đưa 1500 ký tự cuối của log lỗi vào `feedback`. Chỉ còn thiếu dữ liệu lỗi có cấu trúc và kỷ luật sửa lỗi trong prompt. |
+| 2 | `ecc-security-review.yaml` | P1.1 security-reviewer | Theo đúng mẫu sẵn có của whole-branch review (`review_scope: integrated`). Thêm một lens, không đổi state machine. |
+| 3 | `ecc-red-tests.yaml` | P1.2 tdd-guide | Lớn nhất: chạm `verify_candidate` và cả hai chế độ handoff. Để cuối để tận dụng dữ liệu lỗi có cấu trúc của run 2. |
 
 Các run phải chạy **nối tiếp**, vì chúng cùng chạm `src/engine.rs`, `src/contract.rs` và `specs/prompts/*`. Trong mỗi run, các task phụ thuộc nhau theo `depends`. Task nào có `owns` chồng nhau thì agengo tự xếp nối tiếp.
 
@@ -29,13 +29,13 @@ Cấu hình chung cho mọi plan:
 Gợi ý lệnh chạy:
 
 ```bash
-agengo run plans/ecc-adoption/04-builder-fix-mode.yaml --id ecc-fix-mode --await-approval
+agengo run .agengo/plans/ecc-fix-mode.yaml --await-approval   # run ID ecc-fix-mode, taken from the file name
 agengo metrics --all                # so sánh với các run trước (pass@1, số vòng review)
 ```
 
 ## 2. Thiết kế chi tiết
 
-### 2.1 Builder fix mode (`04-builder-fix-mode.yaml`)
+### 2.1 Builder fix mode (`ecc-fix-mode.yaml`)
 
 **Hiện trạng:** khi `verify`, `integration` hoặc `final` fail, `engine::checks` tạo message gồm lệnh lỗi và 1500 ký tự cuối của log. Message này lưu vào `tasks.message`, rồi `dispatch` gửi cho Builder qua `request.feedback`. Như vậy Builder đã nhìn thấy lỗi.
 
@@ -50,7 +50,7 @@ agengo metrics --all                # so sánh với các run trước (pass@1, 
    - nếu lỗi nằm ngoài scope (môi trường, thiếu tool, file ngoài `owns`) thì trả `blocked`, không cố vá.
 3. `request.schema.json` khai báo `last_failure` là trường tùy chọn trong `context`.
 
-### 2.2 Security review lens (`01-security-review.yaml`)
+### 2.2 Security review lens (`ecc-security-review.yaml`)
 
 **Thiết kế:** thêm một lần review toàn nhánh thứ hai, chuyên về bảo mật, chạy trong `quality::verify` ngay sau integrated review. Nó dùng lại hàm `quality::review` với tham số scope.
 
@@ -69,7 +69,7 @@ agengo metrics --all                # so sánh với các run trước (pass@1, 
 
 **Câu hỏi mở:** khi `verify_findings: true`, có cho verifier bác bỏ finding bảo mật của whole-branch review không? Đề xuất **không** trong lần này, để giữ thận trọng với bảo mật. Plan ghi rõ điều này thành acceptance.
 
-### 2.3 RED proof cho TDD (`02-red-tests.yaml`)
+### 2.3 RED proof cho TDD (`ecc-red-tests.yaml`)
 
 **Ý tưởng:** ECC chỉ *dặn* agent viết test trước. agengo sẽ *chứng minh* test mới thực sự kiểm tra hành vi mới: test của task phải **fail khi chưa có phần cài đặt**.
 

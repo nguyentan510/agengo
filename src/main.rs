@@ -55,6 +55,10 @@ enum Command {
         run_id: String,
         #[arg(long)]
         json: bool,
+        /// Print the status and cost again every SECONDS (default 10) until the run ends, waits for you, or stops.
+        #[arg(long, value_name = "SECONDS", num_args = 0..=1, default_missing_value = "10",
+            value_parser = positive, conflicts_with = "json")]
+        watch: Option<u64>,
     },
     /// List decisions and replies awaiting action.
     Inbox {
@@ -341,6 +345,11 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
             let goal = json!(args.goal);
             request["goal"] = json!(text(&goal, "goal")?);
         }
+        eprintln!(
+            "agengo: drafting the plan · {} · timeout {}s",
+            adapter::label(agent.as_deref(), args.auth.into()),
+            args.timeout
+        );
         let invocation = adapter::invoke_measured(
             agent.as_deref(),
             args.auth.into(),
@@ -349,7 +358,7 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
             args.timeout,
             &profile,
         );
-        if let Some(summary) = invocation.usage.as_ref().and_then(usage::describe) {
+        if let Some(summary) = invocation.usage.as_ref().and_then(usage::describe_call) {
             eprintln!("agengo: plan drafting used {summary}");
         }
         let draft = invocation.reply?;
@@ -571,6 +580,14 @@ fn checked_spec(plan: &plan::Plan, repo: &Repo) -> Result<Option<Value>> {
     }))
 }
 
+/// The run ID a plan file names: its file name without the extension, when
+/// that is a valid run ID (`.agengo/plans/p1-admin.yaml` → `p1-admin`).
+fn run_id_from(plan_file: &std::path::Path) -> Option<String> {
+    let stem = plan_file.file_stem()?.to_str()?;
+    identifier(stem, "run id").ok()?;
+    Some(stem.to_owned())
+}
+
 fn start(repo: &Repo, args: Run) -> Result<bool> {
     let plan = contract::load_plan(&args.plan_file)?;
     let spec_body = checked_spec(&plan, repo)?;
@@ -582,7 +599,13 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
         None if agent.is_some() => "commit",
         None => "worktree",
     };
-    let id = args.id.unwrap_or_else(|| engine::id()[..12].to_owned());
+    // Without --id the run is named after the plan file, so the plan, the
+    // branch af/<run-id> and the reports share one name.
+    let named = args.id.is_none();
+    let id = args
+        .id
+        .or_else(|| run_id_from(&args.plan_file))
+        .unwrap_or_else(|| engine::id()[..12].to_owned());
     identifier(&id, "run id")?;
     let _lock = store::lock(&repo.data, &id)?;
     let store = Store::open(&repo.data)?;
@@ -590,6 +613,11 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
         .one("SELECT 1 FROM runs WHERE id=?", &[&id])?
         .is_some()
     {
+        if named {
+            bail!(
+                "run already exists: {id} (named after the plan file); use agengo resume {id}, or pass --id for a new run"
+            );
+        }
         bail!("run already exists: {id}; use resume");
     }
     if repo.current(&engine::reference(&id))?.is_some() {
@@ -601,6 +629,15 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
     let timeout = i64::try_from(args.timeout).context("--timeout is too large")?;
     let review_limit = i64::try_from(args.review_limit).context("--review-limit is too large")?;
     let gate_limit = i64::try_from(args.gate_limit).context("--gate-limit is too large")?;
+    eprintln!(
+        "agengo: run {id} · {} · handoff {mode} · jobs {jobs} · review limit {review_limit} · gate limit {gate_limit} · timeout {timeout}s per attempt{}",
+        adapter::label(agent.as_deref(), args.auth.into()),
+        if args.await_approval {
+            " · waits for plan approval"
+        } else {
+            ""
+        }
+    );
     let notice = store.atomic(|| {
         store.0.execute("INSERT INTO runs (id,base,tip,state,jobs,agent,timeout,review_limit,gate_limit) VALUES (?,?,?,?,?,?,?,?,?)",
             params![id,base,base,if args.await_approval {"awaiting_approval"} else {"running"},jobs,agent,timeout,review_limit,gate_limit])?;
@@ -722,6 +759,13 @@ fn execution(cli: Cli) -> Result<i32> {
     identifier(id, "run id")?;
     let store = Store::open(&repo.data)?;
     match cli.command {
+        Command::Status {
+            watch: Some(interval),
+            ..
+        } => {
+            drop(store);
+            control::watch(&repo, id, interval)?;
+        }
         Command::Status { json, .. } => {
             let transaction = store.0.unchecked_transaction()?;
             control::status(&repo, &store, id, json)?;
@@ -877,7 +921,23 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::closed_output;
+    use super::{closed_output, run_id_from};
+    use std::path::Path;
+
+    #[test]
+    fn a_plan_file_names_its_run() {
+        assert_eq!(
+            run_id_from(Path::new(".agengo/plans/p1-admin.yaml")).as_deref(),
+            Some("p1-admin")
+        );
+        assert_eq!(
+            run_id_from(Path::new("fix_login.json")).as_deref(),
+            Some("fix_login")
+        );
+        // A name that is not a valid run ID leaves the ID to agengo.
+        assert_eq!(run_id_from(Path::new("plan v2.yaml")), None);
+        assert_eq!(run_id_from(Path::new("plans/.yaml")), None);
+    }
 
     #[test]
     fn only_printing_to_a_closed_stream_exits_quietly() {

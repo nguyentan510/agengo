@@ -245,6 +245,18 @@ impl Store {
         let Some(usage) = usage else {
             return Ok(());
         };
+        // agengo does not choose the model, so it says which one the agent
+        // reports, once per model and run.
+        if let Some(model) = usage["model"].as_str() {
+            let seen = self.one(
+                "SELECT 1 FROM attempt_usage u JOIN attempts a ON a.id=u.attempt_id
+                 WHERE u.model=? AND a.run_id=(SELECT run_id FROM attempts WHERE id=?)",
+                &[&model, &attempt],
+            )?;
+            if seen.is_none() {
+                eprintln!("agengo: the agent reports model {model}");
+            }
+        }
         self.0.execute(
             "INSERT OR REPLACE INTO attempt_usage
              (attempt_id,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd,model)

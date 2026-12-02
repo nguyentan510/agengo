@@ -11,6 +11,75 @@ use rusqlite::params;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// `status --watch`: prints the status and the cost so far every `interval`
+/// seconds while an agengo process drives the run, and stops once the run is
+/// delivered or failed, a request waits for a person, nothing drives the run,
+/// or Ctrl+C is pressed. It only reads the state database.
+pub fn watch(repo: &Repo, id: &str, interval: u64) -> Result<()> {
+    use std::{sync::atomic::Ordering, thread, time::Duration, time::Instant};
+    let started = Instant::now();
+    loop {
+        // A fresh connection each round sees what the coordinator committed.
+        let store = Store::open(&repo.data)?;
+        let elapsed = started.elapsed().as_secs();
+        println!(
+            "--- {id} · watching for {}m{:02}s",
+            elapsed / 60,
+            elapsed % 60
+        );
+        let transaction = store.0.unchecked_transaction()?;
+        status(repo, &store, id, false)?;
+        let spent = store
+            .one(
+                "SELECT COUNT(*) AS attempts, SUM(u.cost_usd) AS cost_usd FROM attempts a
+                 LEFT JOIN attempt_usage u ON u.attempt_id=a.id WHERE a.run_id=?",
+                &[&id],
+            )?
+            .unwrap_or_default();
+        let run = store.run(id)?;
+        let waiting = store
+            .one(
+                "SELECT 1 FROM notices WHERE run_id=? AND state='open'",
+                &[&id],
+            )?
+            .is_some();
+        transaction.commit()?;
+        println!(
+            "- So far: {} attempts{}",
+            spent["attempts"].as_i64().unwrap_or(0),
+            spent["cost_usd"]
+                .as_f64()
+                .map_or(String::new(), |cost| format!(
+                    " · {}",
+                    crate::usage::dollars(cost)
+                ))
+        );
+        let state = string_or_empty(&run["state"]);
+        if matches!(state, "done" | "final_failed" | "approval_rejected") {
+            println!("- Watch ends: the run is {state}.");
+            return Ok(());
+        }
+        if waiting {
+            println!("- Watch ends: a request waits for you; see agengo inbox {id}.");
+            return Ok(());
+        }
+        // Taking the run's lock succeeds only when no coordinator holds it.
+        if crate::store::lock(&repo.data, id).is_ok() {
+            println!(
+                "- Watch ends: no agengo process is driving this run; continue it with agengo resume {id}."
+            );
+            return Ok(());
+        }
+        drop(store);
+        for _ in 0..interval {
+            if crate::process::INTERRUPTED.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+    }
+}
+
 pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()> {
     let mut run = store.run(id)?;
     run["builder_handoff"] = json!(store.handoff_mode(id)?);
