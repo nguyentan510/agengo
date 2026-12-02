@@ -112,7 +112,7 @@ agengo plan --spec .agengo/spec.yaml --approve-spec 3f9a2c71 --format yaml > .ag
 
 The approval code is the start of the revised spec's digest. `plan --spec S --approve-spec CODE` approves the spec and drafts the plan in one step, but only if the spec is still exactly the version that code was printed for; an edit or another round in between makes agengo refuse and ask you to review it again. `agengo spec S --approve` followed by `plan --spec S` still works. With `--json`, `agengo spec` reports `changes` and `approval_code`.
 
-When a draft from a spec has questions, agengo keeps it in `.git/agent-flow/drafts/`. The next `plan --spec` for the same spec and stories sends the planner that draft as `previous_draft`, with the decisions recorded since, and asks it to revise the draft instead of starting over: tasks the decisions do not affect keep their IDs, scopes and checks. A complete plan removes the kept draft.
+When a draft from a spec has questions, agengo keeps it in `.git/agent-flow/drafts/`. The next `plan --spec` for the same spec and stories sends the planner that draft as `previous_draft`, with the decisions recorded since, and asks it to revise the draft instead of starting over: tasks the decisions do not affect keep their IDs, scopes and checks. A complete plan removes the kept draft; one older than a week, or one that cannot be read, is ignored.
 
 An answer that changes nothing you get can instead go to the planner directly with `--context "..."`.
 
