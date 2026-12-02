@@ -1,6 +1,6 @@
 # Kế hoạch triển khai: áp dụng ý tưởng từ everything-claude-code vào agengo
 
-Tài liệu này biến các đề xuất P1/P2 (rút ra từ việc phân tích `WorldFlowAI/everything-claude-code`) thành **plan chạy được bằng chính agengo**. Mỗi file `ecc-*.yaml` trong `.agengo/plans/` là một run độc lập, đặt tên theo run ID của nó (quy ước trong [ADN của agengo](../../docs/vi/adn.md#đặt-tên)); chạy lần lượt, merge `af/<run-id>` vào `main` rồi mới chạy run tiếp theo.
+Tài liệu này biến các đề xuất P1/P2 (rút ra từ việc phân tích `WorldFlowAI/everything-claude-code`) thành **plan chạy được bằng chính agengo**. Mỗi file `ecc-*.yaml` trong `.agengo/plans/` là một run độc lập, đặt tên theo run ID của nó (quy ước trong [quy ước đặt tên](../../docs/vi/huong-dan.md#đặt-tên)); chạy lần lượt, merge `af/<run-id>` vào `main` rồi mới chạy run tiếp theo.
 
 > Plan viết bằng tiếng Anh vì đó là ngôn ngữ nguồn của repo và của prompt cho agent. Tài liệu thiết kế này viết bằng tiếng Việt.
 
