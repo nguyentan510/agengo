@@ -111,7 +111,7 @@ agengo plan --spec .agengo/spec.yaml --approve-spec 3f9a2c71 --format yaml > .ag
 
 Mã duyệt là phần đầu digest của spec đã sửa. `plan --spec S --approve-spec MÃ` duyệt spec và soạn kế hoạch trong một bước, nhưng chỉ khi spec vẫn đúng là phiên bản đã in ra mã đó; nếu ở giữa có ai sửa file hoặc chạy thêm một vòng, agengo từ chối và yêu cầu xem lại. Cách cũ `agengo spec S --approve` rồi `plan --spec S` vẫn dùng được. Với `--json`, `agengo spec` trả thêm `changes` và `approval_code`.
 
-Khi bản nháp từ spec còn câu hỏi, agengo giữ nó trong `.git/agent-flow/drafts/`. Lần `plan --spec` kế tiếp với cùng spec và story sẽ gửi bản nháp đó cho planner dưới tên `previous_draft`, kèm các quyết định đã ghi từ đó, và yêu cầu sửa bản nháp thay vì làm lại từ đầu: các task không bị quyết định ảnh hưởng giữ nguyên ID, phạm vi và lệnh kiểm tra. Khi có kế hoạch hoàn chỉnh, bản nháp được giữ sẽ bị xoá.
+Khi bản nháp từ spec còn câu hỏi, agengo giữ nó trong `.git/agent-flow/drafts/`. Lần `plan --spec` kế tiếp với cùng spec và story sẽ gửi bản nháp đó cho planner dưới tên `previous_draft`, kèm các quyết định đã ghi từ đó, và yêu cầu sửa bản nháp thay vì làm lại từ đầu: các task không bị quyết định ảnh hưởng giữ nguyên ID, phạm vi và lệnh kiểm tra. Khi có kế hoạch hoàn chỉnh, bản nháp được giữ sẽ bị xoá; bản nháp cũ hơn một tuần hoặc không đọc được thì bị bỏ qua.
 
 Câu trả lời không làm đổi thứ bạn nhận được thì có thể đưa thẳng cho planner bằng `--context "..."`.
 
@@ -146,10 +146,11 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 |---|---|
 | `spec --idea I` / `spec FILE` | Biến ý tưởng thành spec bằng cách trả lời câu hỏi (`--answer Q-n=…`, `--decision`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`). Exit `2` khi còn câu hỏi |
 | `plan --file F` / `--goal G` / `--from F` / `--spec S` | Xác thực kế hoạch, hoặc nhờ agent soạn (`--brief`, `--format yaml`, `--context`; `--stories` và `--approve-spec MÃ` đi với `--spec`). Exit `2` khi bản nháp từ `--spec` còn câu hỏi |
-| `run PLAN [--id ID] [--jobs N] [--base REV]` | Bắt đầu run. Các tuỳ chọn khác: `--review-limit` (mặc định 3), `--gate-limit` (mặc định 2), `--timeout` giây cho mỗi lượt agent (mặc định 900), `--builder-handoff worktree\|commit`, `--agent`, `--roles`, `--await-approval` |
+| `run PLAN [--id ID] [--jobs N] [--base REV]` | Bắt đầu run. Không có `--id` thì kế hoạch nằm trong `.agengo/plans/` có tên file là run ID hợp lệ sẽ đặt tên cho run (`.agengo/plans/p1-admin.yaml` → `p1-admin`); nếu không agengo tự sinh, nên chạy lại một `plan.yaml` dùng lại vẫn được. Nếu run đó hoặc nhánh `af/<id>` đã có, hãy truyền `--id` (hoặc `agengo resume <id>`). Trước khi agent nào chạy, lệnh in ra agent, cách đăng nhập, chế độ bàn giao, số job, các giới hạn và timeout. Các tuỳ chọn khác: `--review-limit` (mặc định 3), `--gate-limit` (mặc định 2), `--timeout` giây cho mỗi lượt agent (mặc định 900), `--builder-handoff worktree\|commit`, `--agent`, `--roles`, `--await-approval` |
 | `resume ID` | Tiếp tục hoặc phục hồi run |
 | `resume ID --task T` / `pause ID --task T` | Bỏ tạm dừng / tạm dừng một việc |
 | `status ID [--json]` | Kế hoạch, trạng thái việc, yêu cầu, bằng chứng (`--json` có đủ request/result của từng lượt) |
+| `status ID --watch [--interval GIÂY]` | In lại trạng thái, số lượt và chi phí đến lúc đó mỗi 10 giây (hoặc GIÂY). Dừng khi run đã bàn giao hoặc thất bại, có yêu cầu chờ bạn, không còn tiến trình agengo nào điều khiển run, hoặc khi nhấn Ctrl+C. Chỉ đọc |
 | `inbox ID [--json]` | Các yêu cầu đang chờ, kèm lệnh trả lời |
 | `respond ID Y-xx ...` | Trả lời yêu cầu (xem dưới) |
 | `resolve ID T --note N` | Ghi hướng xử lý và mở lại việc đang bị chặn |

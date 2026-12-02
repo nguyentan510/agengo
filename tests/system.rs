@@ -899,6 +899,50 @@ fn init_installs_skill_and_runs_record_auth() -> Result<()> {
     // Runs default to the subscription login, and resume reads the stored mode.
     repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 0, &[])?;
     assert_eq!(repo.status()?["run"]["auth"], "subscription");
+
+    // Without --id a plan in .agengo/plans names the run, and the command
+    // says which agent and limits it uses before any agent starts.
+    let named = repo.write_plan(
+        "repo/.agengo/plans/p1-greet.json",
+        &plan(vec![task("b", "out/b.txt", &[])]),
+    )?;
+    let adapter = env::current_exe()?;
+    let adapter = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+    let args = [
+        "run",
+        &named,
+        "--agent",
+        adapter,
+        "--builder-handoff",
+        "worktree",
+    ];
+    let output = repo.cli_output(&args)?;
+    assert_eq!(output.status.code(), Some(0));
+    let stderr = String::from_utf8(output.stderr)?;
+    assert!(stderr.contains("agengo: run p1-greet · agent "), "{stderr}");
+    assert!(stderr.contains("(subscription login) · handoff worktree · jobs 1 · review limit 3 · gate limit 2 · timeout 900s per attempt"), "{stderr}");
+    let status: Value = serde_json::from_str(&repo.cli(0, &["status", "p1-greet", "--json"])?)?;
+    assert_eq!(status["run"]["state"], "done");
+    // Watching a finished run prints it once with the cost so far and stops.
+    let watched = repo.cli(0, &["status", "p1-greet", "--watch", "--interval", "1"])?;
+    assert!(
+        watched.contains("--- p1-greet · watching for 0m"),
+        "{watched}"
+    );
+    assert!(watched.contains("- So far: "), "{watched}");
+    assert!(
+        watched.contains("- Watch ends: the run is done."),
+        "{watched}"
+    );
+    repo.cli(2, &["status", "p1-greet", "--watch", "--json"])?;
+    repo.cli(2, &["status", "p1-greet", "--interval", "1"])?;
+    let error = repo.cli(1, &args)?;
+    assert!(
+        error.contains("run already exists: p1-greet (named after the plan file)"),
+        "{error}"
+    );
     Ok(())
 }
 
