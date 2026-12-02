@@ -37,7 +37,7 @@ jobs:
     steps:
       - id: filter
         if: github.event_name == 'pull_request'
-        uses: dorny/paths-filter@v3
+        uses: dorny/paths-filter@v4
         with:
           # A file counts only if it matches every pattern, so the
           # exclusions remove documentation from "code". Prompts and the
