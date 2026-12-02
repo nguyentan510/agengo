@@ -1,6 +1,6 @@
 # agengo user guide
 
-This is the complete reference for agengo 0.3. It covers installation, the plan format, every CLI command, the workflow and its states, how to answer requests, quality gates, storage and cleanup, the adapter protocol, security limits and testing. For an overview, start with the [README](../README.md). Terms are defined in the [glossary](glossary.md). A Vietnamese translation is available: [docs/vi/huong-dan.md](vi/huong-dan.md).
+This is the complete reference for agengo 0.4. It covers installation, the plan format, every CLI command, the workflow and its states, how to answer requests, quality gates, storage and cleanup, the adapter protocol, security limits and testing. For an overview, start with the [README](../README.md). Terms are defined in the [glossary](glossary.md). A Vietnamese translation is available: [docs/vi/huong-dan.md](vi/huong-dan.md).
 
 **Contents:** [Requirements](#requirements) · [Quick start](#quick-start) · [Clarifying an idea](#clarifying-an-idea) · [Plan format](#plan-format) · [Commands](#commands) · [Workflow and states](#workflow-and-states) · [Answering requests](#answering-requests) · [Quality gates](#quality-gates) · [Metrics](#metrics) · [Storage and cleanup](#storage-and-cleanup) · [Adapter protocol](#adapter-protocol) · [Security](#security-limits) · [Testing](#testing)
 

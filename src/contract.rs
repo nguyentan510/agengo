@@ -349,6 +349,7 @@ pub fn validate_plan(raw: Value) -> Result<Value> {
             "questions",
             "quality",
             "spec",
+            "assumptions",
         ],
     )?;
     validate_version(&raw)?;
@@ -506,12 +507,39 @@ pub fn validate_plan(raw: Value) -> Result<Value> {
             .iter()
             .any(|item| item.get("refs").is_some())
     });
+    let assumptions = assumptions(optional_list(&raw, "assumptions", &empty))?;
+    if !assumptions.is_empty() {
+        result["assumptions"] = json!(assumptions);
+    }
     match raw.get("spec") {
         Some(spec) => result["spec"] = spec_ref(spec)?,
         None if referenced => bail!("acceptance refs need the plan's spec field"),
         None => {}
     }
     Ok(result)
+}
+
+/// The planner's assumptions: what it chose where the goal, spec and
+/// principles left a choice open, how much a wrong guess would cost, and
+/// what would change.
+fn assumptions(value: &Value) -> Result<Vec<Value>> {
+    let items = value
+        .as_array()
+        .ok_or_else(|| anyhow!("assumptions must be a list"))?;
+    items
+        .iter()
+        .map(|item| {
+            fields(item, "assumption", &["text", "impact", "if_wrong"])?;
+            let impact = text(&item["impact"], "assumption impact")?;
+            if !["high", "medium", "low"].contains(&impact) {
+                bail!("assumption impact must be high, medium or low");
+            }
+            Ok(
+                json!({"text": text(&item["text"], "assumption text")?, "impact": impact,
+                "if_wrong": text(&item["if_wrong"], "assumption if_wrong")?}),
+            )
+        })
+        .collect()
 }
 
 /// The plan's `spec` field: which spec file, its approved digest, and the

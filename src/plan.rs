@@ -30,6 +30,18 @@ pub struct Plan {
     /// The approved spec this plan implements (see `agengo spec`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spec: Option<SpecRef>,
+    /// Choices the planner made that the goal, spec and principles left
+    /// open, for the person approving the plan. They do not change the run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assumptions: Vec<Assumption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Assumption {
+    pub text: String,
+    pub impact: String,
+    pub if_wrong: String,
 }
 
 /// The spec file a plan was drafted from, the digest it was approved with,
