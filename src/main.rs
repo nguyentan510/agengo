@@ -314,7 +314,7 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
         let profile = contract::profile(args.roles.as_deref())?;
         let agent = adapter::executable(args.agent.as_deref())?;
         let mut request = json!({"schema_version":1,"role":"plan","context":args.context,
-            "principles":spec::principles(&repo.root)?});
+            "principles":spec::principles_or_note(&repo.root)?});
         let mut spec_ref = None;
         let mut memory = None;
         if let Some(path) = &args.spec {

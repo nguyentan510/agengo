@@ -30,6 +30,64 @@ fn version(text: &str) -> Option<(u32, u32)> {
     Some((parts.next()??, parts.next()??))
 }
 
+/// One line per file `agengo init` writes: present, or how to get it back.
+fn init_files(cwd: &Path, top: &Path) -> Vec<(Level, String)> {
+    let mut out = Vec::new();
+    let missing = |path: &str, what: &str| {
+        let tracked = git(cwd, &["ls-files", "--", path]).is_some_and(|names| !names.is_empty());
+        let fix = if tracked {
+            format!("it is committed, so `git restore {path}` brings it back (or `agengo init` rewrites it)")
+        } else {
+            "run `agengo init` to create it".to_owned()
+        };
+        (Level::Warn, format!("{path}: missing ({what}); {fix}"))
+    };
+    for path in [
+        ".claude/skills/agengo/SKILL.md",
+        ".agents/skills/agengo/SKILL.md",
+    ] {
+        match fs::read_to_string(top.join(path)) {
+            Err(_) => out.push(missing(path, "agents will not know to call agengo")),
+            Ok(text) => {
+                let current = env!("CARGO_PKG_VERSION");
+                out.push(match crate::init::skill_version(&text) {
+                    Some(found) if found == current => (Level::Ok, format!("{path}: matches agengo {current}")),
+                    Some(found) => (Level::Warn, format!("{path}: written by agengo {found}, this is {current}; run `agengo init` to refresh it")),
+                    None => (Level::Warn, format!("{path}: has no version stamp (older than agengo {current} or edited); run `agengo init` to refresh it")),
+                });
+            }
+        }
+    }
+    match fs::read_to_string(top.join("AGENTS.md")) {
+        Ok(text) if text.contains("<!-- agengo:begin -->") => {
+            out.push((Level::Ok, "AGENTS.md: has the agengo section".into()))
+        }
+        Ok(_) => out.push((
+            Level::Warn,
+            "AGENTS.md: has no agengo section; run `agengo init` to add it".into(),
+        )),
+        Err(_) => out.push(missing(
+            "AGENTS.md",
+            "agents that read only this file will not know about agengo",
+        )),
+    }
+    match crate::spec::principles(top) {
+        Ok(Some(_)) => out.push((Level::Ok, ".agengo/principles.md: filled in".into())),
+        Ok(None) if top.join(crate::spec::PRINCIPLES_PATH).is_file() => out.push((Level::Warn, ".agengo/principles.md: still empty; fill in your stack and commands so spec and plan agents do not guess".into())),
+        Ok(None) => out.push(missing(".agengo/principles.md", "spec and plan agents will guess your stack")),
+        Err(error) => out.push((Level::Fail, format!(".agengo/principles.md: {error}"))),
+    }
+    if top.join(".agengo/plans").is_dir() {
+        out.push((Level::Ok, ".agengo/plans: exists".into()));
+    } else {
+        out.push(missing(
+            ".agengo/plans/",
+            "plans are kept here, one per run",
+        ));
+    }
+    out
+}
+
 fn checks(cwd: &Path) -> Vec<(Level, String)> {
     let mut out = Vec::new();
     match git(cwd, &["--version"]).as_deref().and_then(version) {
@@ -76,24 +134,8 @@ fn checks(cwd: &Path) -> Vec<(Level, String)> {
             )),
             _ => out.push((Level::Ok, "working tree: clean".into())),
         }
-        if cwd
-            .ancestors()
-            .any(|dir| dir.join(".agengo/plans").is_dir())
-        {
-            out.push((Level::Ok, "init: .agengo/plans exists".into()));
-        } else {
-            out.push((Level::Warn, "init: not done here; run `agengo init` so Claude Code and Codex know when to call agengo".into()));
-        }
-        let skill = git(cwd, &["rev-parse", "--show-toplevel"]).and_then(|top| {
-            fs::read_to_string(Path::new(&top).join(".claude/skills/agengo/SKILL.md")).ok()
-        });
-        if let Some(text) = skill {
-            let current = env!("CARGO_PKG_VERSION");
-            match crate::init::skill_version(&text) {
-                Some(found) if found == current => out.push((Level::Ok, format!("skill: matches agengo {current}"))),
-                Some(found) => out.push((Level::Warn, format!("skill: written by agengo {found}, this is {current}; run `agengo init` to refresh it"))),
-                None => out.push((Level::Warn, format!("skill: has no version stamp (older than agengo {current} or edited); run `agengo init` to refresh it"))),
-            }
+        if let Some(top) = git(cwd, &["rev-parse", "--show-toplevel"]) {
+            out.extend(init_files(cwd, Path::new(&top)));
         }
     }
     if resolve(OsStr::new("claude"), cwd).is_none() {
@@ -161,6 +203,23 @@ mod tests {
         assert_eq!(version("git version 2.43.0.windows.1"), Some((2, 43)));
         assert_eq!(version("git version 2.31.0"), Some((2, 31)));
         assert_eq!(version("nonsense"), None);
+    }
+
+    #[test]
+    fn a_deleted_file_says_how_to_get_it_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let found = init_files(dir.path(), dir.path());
+        assert!(found
+            .iter()
+            .any(|(level, text)| matches!(level, Level::Warn)
+                && text.starts_with("AGENTS.md: missing")
+                && text.contains("agengo init")));
+        crate::init::install(dir.path(), true).unwrap();
+        let found = init_files(dir.path(), dir.path());
+        assert!(found.iter().all(|(level, _)| !matches!(level, Level::Fail)));
+        assert!(found
+            .iter()
+            .any(|(_, text)| text.starts_with(".agengo/principles.md: still empty")));
     }
 
     #[test]
