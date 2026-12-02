@@ -47,7 +47,7 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 | `clean ID` | Remove the run's worktrees, and its temporary refs once the run is delivered |
 | `roles [--file F]` | Validate a custom role catalog and its prompts |
 | `init [--no-agents-md]` | Install the agengo skill and an `AGENTS.md` section, and create `.agengo/principles.md` and `.agengo/plans/` (see [Agent integration](guide.md#agent-integration)) |
-| `doctor` | Check git (2.31+, identity), that the repository has commits and a clean tree, that `init` was run, and that Claude Code is on `PATH` and logged in. Exits 1 if a run would fail |
+| `doctor` | Check git (2.31+, identity), that the repository has commits and a clean tree, that every file `init` writes is present (with the fix for a missing one), and that Claude Code is on `PATH` and logged in. Exits 1 if a run would fail |
 
 `-C <dir>` (`--repo`) selects the repository; the default is the current directory.
 

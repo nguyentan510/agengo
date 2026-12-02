@@ -147,6 +147,18 @@ const PRINCIPLES_LIMIT: usize = 32 * 1024;
 /// The project's principles for the spec and plan agents, without the
 /// template's guidance comments, or `None` when the file is missing or every
 /// section is still empty.
+/// `principles`, with a note on stderr when there are none, because the agents
+/// then guess the project's stack and commands.
+pub fn principles_or_note(root: &Path) -> Result<Option<String>> {
+    let found = principles(root)?;
+    if found.is_none() {
+        eprintln!(
+            "agengo: note: no project principles ({PRINCIPLES_PATH} is missing or empty), so the agent will infer your stack and commands. Run `agengo init` if it is missing, then fill it in."
+        );
+    }
+    Ok(found)
+}
+
 pub fn principles(root: &Path) -> Result<Option<String>> {
     let path = root.join(PRINCIPLES_PATH);
     let text = match fs::read_to_string(&path) {
@@ -241,7 +253,7 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
             "finalize": finalize,
             "depth": spec["depth"],
             "max_questions": if finalize { 0 } else { max_questions },
-            "principles": principles(&repo.root)?,
+            "principles": principles_or_note(&repo.root)?,
         });
         eprintln!(
             "agengo: spec round {round} · {} · timeout {}s",
