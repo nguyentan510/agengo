@@ -102,13 +102,20 @@ lists each open question with `id`, `question`, `why`, `options` (`key`,
    say what it decides for them, name no tools or code, and offer 2 to 4
    concrete answers, the safest first with " (Recommended)" (the tool adds
    its own free-text option). Then record every answer in the spec as one
-   self-contained sentence, approve the revised spec with the user as in
-   step 3, and draft the plan again:
+   self-contained sentence:
    ```sh
-   agengo spec .agengo/spec.yaml --decision "<the question's subject and the user's answer>"
-   agengo spec .agengo/spec.yaml --approve
-   agengo plan --spec .agengo/spec.yaml --format yaml > .agengo/plans/<run-id>.yaml
+   agengo spec .agengo/spec.yaml --decision "<the question's subject and the user's answer>" --json
    ```
+   Show the user every line of `changes` (what the revision added, removed
+   or changed, which can be more than their answer) and ask whether to
+   approve. On yes, approve exactly that version and draft the plan again in
+   one step, passing the `approval_code` from that output:
+   ```sh
+   agengo plan --spec .agengo/spec.yaml --approve-spec <approval_code> --format yaml > .agengo/plans/<run-id>.yaml
+   ```
+   The planner revises its earlier draft instead of starting over. If agengo
+   says the spec changed since the code was shown, show the user the spec
+   again before approving.
    Never answer a planner question yourself. A question about a technical
    or checking matter that changes nothing the user gets is not theirs to
    answer either: pass your decision with `--context "<decision>"` on the

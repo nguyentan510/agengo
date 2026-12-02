@@ -381,6 +381,19 @@ fn plan_draft(request: &Value, scenario: &str) -> Result<Value> {
     let settled = request["spec"]["out_of_scope"]
         .as_array()
         .is_some_and(|items| items.contains(&json!("Printed receipts")));
+    // Once the spec settles it, the planner gets back its earlier draft and
+    // the decision, and nothing else does.
+    let previous = &request["previous_draft"];
+    if scenario == "spec-question" && settled {
+        ensure!(
+            previous["questions"] == json!(["Must every sale print a receipt?"])
+                && previous["decisions"] == json!([{"answer": "Receipts are not printed"}])
+                && previous["tasks"][0]["id"] == "a",
+            "the planner must revise its kept draft: {previous}"
+        );
+    } else {
+        ensure!(previous.is_null(), "unexpected previous_draft: {previous}");
+    }
     let questions = if scenario == "spec-question" && !settled {
         json!(["Must every sale print a receipt?"])
     } else {
