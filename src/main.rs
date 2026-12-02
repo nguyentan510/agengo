@@ -734,7 +734,10 @@ fn execution(cli: Cli) -> Result<i32> {
     if let Command::Roles { file } = cli.command {
         let roles = contract::profile(file.as_deref())?;
         let mut summary = json!({"schema_version":roles["schema_version"],"roles":{}});
-        for (name, role) in roles["roles"].as_object().unwrap() {
+        for (name, role) in roles["roles"]
+            .as_object()
+            .context("the roles profile has no roles table")?
+        {
             summary["roles"][name] =
                 json!({"purpose":role["purpose"],"file_access":role["file_access"]});
         }

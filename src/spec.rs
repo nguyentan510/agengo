@@ -1146,6 +1146,13 @@ pub fn coverage(plan: &Plan, root: &Path) -> Result<Option<(Value, Vec<String>)>
     let Some(reference) = &plan.spec else {
         return Ok(None);
     };
+    // A path inside the repository is stored relative; refuse one that climbs
+    // out with `..`. An absolute path is how `stored_path` names a spec that
+    // lives outside the repository.
+    if !Path::new(&reference.path).is_absolute() {
+        crate::contract::scope_path(&reference.path)
+            .with_context(|| format!("plan spec path {:?}", reference.path))?;
+    }
     let path = root.join(&reference.path);
     let spec = load(&path)?;
     if !approved(&spec) {
@@ -1663,6 +1670,17 @@ mod tests {
         assert!(select_stories(&spec, Some("P3")).is_err());
         let view = planning_view(&spec, &["US-2".into()]);
         assert_eq!(view["requirements"].as_array().map(Vec::len), Some(1));
+        Ok(())
+    }
+
+    #[test]
+    fn coverage_refuses_a_spec_path_that_climbs_out_of_the_repository() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let spec = approved_spec(directory.path())?;
+        let mut plan = traced_plan(&spec, &[&["FR-1", "FR-2"]])?;
+        plan.spec.as_mut().unwrap().path = "../spec.yaml".into();
+        let error = coverage(&plan, directory.path()).unwrap_err();
+        assert!(format!("{error:#}").contains("invalid repository-relative path"));
         Ok(())
     }
 
