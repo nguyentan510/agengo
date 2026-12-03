@@ -2,8 +2,10 @@
 
 ## Unreleased
 
+## 0.5.1 - 2026-12-03
+
 ### Changed
-- When an agent returns no JSON object, the error now shows the end of its stdout and stderr (or says it printed nothing), so an agent that prints nothing to a pipe can be told from one that answered in prose. For `agy`, a failed `status` in its envelope is reported as the error and `structured_output` is used when present, and a tool agy was denied (`denied_actions`, e.g. Bash, which headless agy cannot ask approval for) is named in the error with the fix.
+- When an agent returns no JSON object, the error now shows the end of its stdout and stderr (or says it printed nothing), so an agent that prints nothing to a pipe can be told from one that answered in prose. For `agy`, a failed `status` in its envelope is reported as the error and `structured_output` is used when present, and a tool agy was denied (`denied_actions`, e.g. Bash, which headless agy cannot ask approval for) is named in the error with the fix. Run without a terminal, agy cannot ask for approval, so a tool it needs is denied and its reply is empty; allow the tool under `permissions.allow` in `~/.gemini/antigravity-cli/settings.json`.
 
 ## 0.5.0 - 2026-12-03
 
