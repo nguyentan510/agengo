@@ -28,6 +28,15 @@ pub struct Config {
     /// agengo keeps when `sandbox` is not `off`.
     #[serde(default)]
     pub sandbox_env: Vec<String>,
+    /// Folders plan commands may write besides the worktree, on top of the
+    /// usual package caches (`~/.cargo`, `~/.npm`, `~/.cache`). `~/` stands
+    /// for the home folder.
+    #[serde(default)]
+    pub sandbox_write: Vec<String>,
+    /// Whether `verify`, `final_verify` and the other checks may use the
+    /// network when plan commands run in a sandbox. `setup` always may.
+    #[serde(default)]
+    pub sandbox_check_network: bool,
 }
 
 /// How far agengo goes to confine the agents it starts.

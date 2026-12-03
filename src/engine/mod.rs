@@ -499,7 +499,12 @@ impl<'a> Engine<'a> {
             )?;
             let started = Instant::now();
             let result = run(
-                &mut crate::sandbox::plan_command(command, path, &self.settings.config)?,
+                &mut crate::sandbox::plan_command(
+                    command,
+                    path,
+                    &self.settings.config,
+                    crate::sandbox::Phase::Check,
+                )?,
                 None,
                 Some(self.timeout()),
             );
