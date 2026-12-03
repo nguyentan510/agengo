@@ -498,13 +498,15 @@ impl<'a> Engine<'a> {
                 &json!({"command":command,"worktree":path,"head":head}),
             )?;
             let started = Instant::now();
+            // Setup commands keep the network (they install dependencies), also
+            // when they run again on a candidate commit.
+            let phase = if role.ends_with("_setup") {
+                crate::sandbox::Phase::Setup
+            } else {
+                crate::sandbox::Phase::Check
+            };
             let result = run(
-                &mut crate::sandbox::plan_command(
-                    command,
-                    path,
-                    &self.settings.config,
-                    crate::sandbox::Phase::Check,
-                )?,
+                &mut crate::sandbox::plan_command(command, path, &self.settings.config, phase)?,
                 None,
                 Some(self.timeout()),
             );
