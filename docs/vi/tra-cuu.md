@@ -50,6 +50,7 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 | `init [--no-agents-md]` | Cài skill agengo cho Claude Code (`.claude/skills/agengo/`) và Codex (`.agents/skills/agengo/`), thêm một mục vào `AGENTS.md`, để agent trong repo biết khi nào giao việc cho agengo, và tạo `.agengo/principles.md` cùng thư mục `.agengo/plans/` |
 | `doctor` | Kiểm tra git (2.31+, danh tính), repo đã có commit và cây làm việc sạch, đã chạy `init`, các agent lập trình nào đã cài (Claude Code, Codex, Antigravity), lệnh sẽ dùng agent nào, và Claude Code đã đăng nhập khi nó là agent đó. Thoát với mã 1 nếu một lần chạy sẽ thất bại |
 | `agent` / `agent use TÊN` | Liệt kê các agent lập trình đã cài và agent các lệnh sẽ dùng, hoặc chọn một agent cho repo này trong `.agengo/config.yaml` (`agent: TÊN`). `agent use auto` bỏ lựa chọn. Xem [Chọn agent](#chọn-agent) |
+| `config` / `config set KHÓA GIÁ_TRỊ` / `config unset KHÓA` | Xem cài đặt của repo, hoặc đổi một mục trong `.agengo/config.yaml`. Khóa: `agent`, `think.model`, `think.effort`, `build.model`, `build.effort` (`low`, `medium`, `high`, `max`), và `think.models.AGENT` / `build.models.AGENT`. Giá trị làm file không hợp lệ bị từ chối và không ghi gì; chú thích trong file không được giữ. Xem [Model và effort](#model-và-effort) |
 | `roles [--file F]` | Kiểm tra bộ vai trò và prompt tuỳ chỉnh |
 
 `-C <dir>` (`--repo`) chọn repo, mặc định là thư mục hiện tại.
@@ -223,7 +224,7 @@ agengo không cố định agent khi cài đặt. Mỗi lệnh khởi chạy age
 3. `agent: TÊN` trong `.agengo/config.yaml`, do `agengo agent use TÊN` ghi. `auto`, hoặc không có giá trị, thì chuyển sang bước sau.
 4. Agent duy nhất đã cài: trong `claude`, `codex` và `agy`, cái có chương trình trên `PATH`. Một dòng ghi chú cho biết đã dùng cái nào, trừ Claude Code.
 
-Không có agent nào thì agengo nói cần cài gì. **Có nhiều agent mà chưa chọn** thì agengo dừng và không đoán, vì lựa chọn quyết định dùng đăng nhập nào và ai trả tiền. Run lưu agent nó bắt đầu bằng; `agengo resume ID --agent TÊN` tiếp tục run bằng agent khác.
+Không có agent nào thì agengo nói cần cài gì. **Có nhiều agent mà chưa chọn** thì agengo không đoán, vì lựa chọn quyết định dùng đăng nhập nào và ai trả tiền: ở terminal nó hỏi một lần và giữ câu trả lời trong `.agengo/config.yaml`; không có terminal (script, hoặc agent gọi agengo) thì nó dừng và in lệnh cần chạy, ví dụ `agengo agent use codex`. Run lưu agent nó bắt đầu bằng; `agengo resume ID --agent TÊN` tiếp tục run bằng agent khác.
 
 ### Model và effort
 

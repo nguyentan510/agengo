@@ -46,6 +46,7 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 | `metrics --all [--json]` | One row per run in the state database, a combined row and per-model rows (see [Metrics](#metrics)) |
 | `clean ID` | Remove the run's worktrees, and its temporary refs once the run is delivered |
 | `agent` / `agent use NAME` | List the coding agents installed and the one commands will use, or choose one for this repository in `.agengo/config.yaml` (`agent: NAME`). `agent use auto` removes the choice. See [Choosing the agent](#choosing-the-agent) |
+| `config` / `config set KEY VALUE` / `config unset KEY` | Show the repository's settings, or change one in `.agengo/config.yaml`. Keys: `agent`, `think.model`, `think.effort`, `build.model`, `build.effort` (`low`, `medium`, `high`, `max`), and `think.models.AGENT` / `build.models.AGENT`. A value that would make the file invalid is refused and nothing is written; comments in the file are not kept. See [Model and effort](#model-and-effort) |
 | `roles [--file F]` | Validate a custom role catalog and its prompts |
 | `init [--no-agents-md]` | Install the agengo skill and an `AGENTS.md` section, and create `.agengo/principles.md` and `.agengo/plans/` (see [Agent integration](guide.md#agent-integration)) |
 | `doctor` | Check git (2.31+, identity), that the repository has commits and a clean tree, that every file `init` writes is present (with the fix for a missing one), and which coding agents are installed (Claude Code, Codex, Antigravity), which one commands will use, and that Claude Code is logged in when it is that one. Exits 1 if a run would fail |
@@ -220,7 +221,7 @@ agengo does not fix an agent when it is installed. Each command that starts one 
 3. `agent: NAME` in `.agengo/config.yaml`, which `agengo agent use NAME` writes. `auto`, or no value, goes to the next step.
 4. The only agent installed: of `claude`, `codex` and `agy`, the one whose program is on `PATH`. A note says which was used, except for Claude Code.
 
-With none installed agengo says what to install. With **several installed and none chosen** it stops and does not guess, because the choice decides which login is used and who is billed. A run stores the agent it started with; `agengo resume ID --agent NAME` continues it with another one.
+With none installed agengo says what to install. With **several installed and none chosen** it does not guess, because the choice decides which login is used and who is billed: at a terminal it asks once and keeps the answer in `.agengo/config.yaml`; without one (a script, or an agent calling agengo) it stops and prints the command to run, such as `agengo agent use codex`. A run stores the agent it started with; `agengo resume ID --agent NAME` continues it with another one.
 
 ### Model and effort
 
