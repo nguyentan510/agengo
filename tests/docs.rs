@@ -9,9 +9,9 @@ use std::{
     process::Command,
 };
 
-const COMMANDS: [&str; 15] = [
+const COMMANDS: [&str; 16] = [
     "spec", "plan", "run", "resume", "status", "inbox", "metrics", "resolve", "respond", "pause",
-    "amend", "clean", "init", "roles", "agent",
+    "amend", "clean", "init", "roles", "agent", "config",
 ];
 
 fn root() -> &'static Path {

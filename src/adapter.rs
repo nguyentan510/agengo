@@ -51,13 +51,57 @@ pub fn select(flag: Option<&str>, root: &Path) -> Result<Option<String>> {
             }
             Ok(agent)
         }
-        driver::Selection::Several(names) => bail!(
-            "several agents are installed ({}) and none is chosen, so agengo will not guess which login to use. Choose one with --agent NAME, or for this repository with `agengo agent use NAME`",
-            names.join(", ")
-        ),
+        driver::Selection::Several(names) => {
+            let name = ask_which(&names, root)?;
+            let agent = executable(Some(&name))?;
+            if let Some(line) = crate::config::load(root)?.describe(&name) {
+                eprintln!("agengo: models · {line}");
+            }
+            Ok(agent)
+        }
         driver::Selection::Nothing => bail!(
             "no coding agent found on PATH; install Claude Code (claude), Codex (codex) or Antigravity (agy), or pass --agent EXECUTABLE"
         ),
+    }
+}
+
+/// Several agents are installed and none is chosen. At a terminal, ask once
+/// and keep the answer in `.agengo/config.yaml`; otherwise stop, because
+/// nobody can answer, and print the command that settles it.
+fn ask_which(names: &[String], root: &Path) -> Result<String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    let list = names.join(", ");
+    let command = format!("agengo agent use {}", names[0]);
+    if !(std::io::stdin().is_terminal() && std::io::stderr().is_terminal()) {
+        bail!(
+            "several agents are installed ({list}) and none is chosen, so agengo will not guess which login to use. Choose one for this repository, for example `{command}`, or pass --agent NAME"
+        );
+    }
+    eprintln!("agengo: several agents are installed and none is chosen. Which one should this repository use?");
+    for (number, name) in names.iter().enumerate() {
+        eprintln!("  {}) {name}", number + 1);
+    }
+    eprint!("Number or name: ");
+    std::io::stderr().flush().ok();
+    let mut answer = String::new();
+    std::io::stdin().lock().read_line(&mut answer)?;
+    let answer = answer.trim();
+    let chosen = answer
+        .parse::<usize>()
+        .ok()
+        .and_then(|number| number.checked_sub(1))
+        .and_then(|index| names.get(index))
+        .or_else(|| names.iter().find(|name| name.as_str() == answer));
+    match chosen {
+        Some(name) => {
+            crate::config::set_agent(root, Some(name))?;
+            eprintln!(
+                "agengo: this repository now uses {name} ({})",
+                crate::config::PATH
+            );
+            Ok(name.clone())
+        }
+        None => bail!("no agent chosen; choose one with `{command}` or pass --agent NAME"),
     }
 }
 

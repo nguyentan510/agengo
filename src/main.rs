@@ -132,11 +132,24 @@ enum Command {
         #[command(subcommand)]
         action: Option<AgentAction>,
     },
+    /// Show or change the repository's settings in `.agengo/config.yaml`.
+    Config {
+        #[command(subcommand)]
+        action: Option<ConfigAction>,
+    },
     /// Validate a YAML role catalog and its prompt references.
     Roles {
         #[arg(long)]
         file: Option<PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+enum ConfigAction {
+    /// Set KEY to VALUE: agent, think.model, think.effort (low|medium|high|max), build.model, build.effort, think.models.AGENT, build.models.AGENT.
+    Set { key: String, value: String },
+    /// Remove KEY, so the agent's own default applies again.
+    Unset { key: String },
 }
 
 #[derive(Subcommand)]
@@ -764,6 +777,25 @@ fn execution(cli: Cli) -> Result<i32> {
         match action {
             None => driver::show(&repo.root)?,
             Some(AgentAction::Use { name }) => driver::use_agent(&repo.root, &name)?,
+        }
+        return Ok(0);
+    }
+    if let Command::Config { action } = cli.command {
+        let repo = Repo::open(&cli.repo)?;
+        match action {
+            None => {
+                for line in config::describe(&repo.root)? {
+                    println!("{line}");
+                }
+            }
+            Some(ConfigAction::Set { key, value }) => {
+                config::set(&repo.root, &key, Some(&value))?;
+                println!("agengo: {key} = {value} ({})", config::PATH);
+            }
+            Some(ConfigAction::Unset { key }) => {
+                config::set(&repo.root, &key, None)?;
+                println!("agengo: {key} removed from {}", config::PATH);
+            }
         }
         return Ok(0);
     }

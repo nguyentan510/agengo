@@ -138,6 +138,30 @@ pub fn load(root: &Path) -> Result<Config> {
 /// Set `agent` (or remove it with `None`), keeping any other key. Comments in
 /// the file are not kept.
 pub fn set_agent(root: &Path, agent: Option<&str>) -> Result<()> {
+    set(root, "agent", agent)
+}
+
+/// The keys `agengo config set` accepts: `agent`, `think.model`,
+/// `think.effort`, `think.models.NAME` and the same for `build`.
+fn key_path(key: &str) -> Result<Vec<&str>> {
+    let parts: Vec<&str> = key.split('.').collect();
+    let valid = match parts.as_slice() {
+        ["agent"] => true,
+        ["think" | "build", "model" | "effort"] => true,
+        ["think" | "build", "models", name] => !name.is_empty(),
+        _ => false,
+    };
+    if !valid {
+        bail!("unknown setting `{key}`; use agent, think.model, think.effort, build.model, build.effort, think.models.NAME or build.models.NAME");
+    }
+    Ok(parts)
+}
+
+/// Set `key` to `value`, or remove it with `None`, keeping the other keys.
+/// The result is checked as `load` would, so a bad value is refused before
+/// anything is written. Comments in the file are not kept.
+pub fn set(root: &Path, key: &str, value: Option<&str>) -> Result<()> {
+    let parts = key_path(key)?;
     let path = root.join(PATH);
     let mut document = match fs::read_to_string(&path) {
         Ok(text) if !text.trim().is_empty() => {
@@ -148,21 +172,64 @@ pub fn set_agent(root: &Path, agent: Option<&str>) -> Result<()> {
     if document.is_null() {
         document = Value::Mapping(Mapping::new());
     }
-    let Value::Mapping(map) = &mut document else {
-        bail!("{PATH} is not a YAML mapping");
+    let mut map = match &mut document {
+        Value::Mapping(map) => map,
+        _ => bail!("{PATH} is not a YAML mapping"),
     };
-    let key = Value::String("agent".into());
-    match agent {
-        Some(agent) => {
-            map.insert(key, Value::String(agent.into()));
+    let (last, parents) = parts.split_last().expect("a key has a part");
+    for part in parents {
+        let entry = map
+            .entry(Value::String((*part).into()))
+            .or_insert_with(|| Value::Mapping(Mapping::new()));
+        if entry.is_null() {
+            *entry = Value::Mapping(Mapping::new());
+        }
+        map = match entry {
+            Value::Mapping(inner) => inner,
+            _ => bail!("{PATH}: `{part}` is not a mapping"),
+        };
+    }
+    let name = Value::String((*last).into());
+    match value {
+        Some(value) => {
+            map.insert(name, Value::String(value.into()));
         }
         None => {
-            map.remove(&key);
+            map.remove(&name);
         }
     }
+    let text = serde_yaml_ng::to_string(&document)?;
+    serde_yaml_ng::from_str::<Config>(&text)
+        .with_context(|| format!("`{value:?}` is not valid for {key}"))?;
     fs::create_dir_all(path.parent().context("config path has a parent")?)?;
-    fs::write(&path, serde_yaml_ng::to_string(&document)?)
-        .with_context(|| format!("cannot write {PATH}"))
+    fs::write(&path, text).with_context(|| format!("cannot write {PATH}"))
+}
+
+/// `agengo config`: what the repository asks for, one line per setting.
+pub fn describe(root: &Path) -> Result<Vec<String>> {
+    let config = load(root)?;
+    let tier = |name: &str, tier: &Tier| {
+        let mut line = format!(
+            "{name}: model {}, effort {}",
+            tier.model.as_deref().unwrap_or("(agent's own)"),
+            tier.effort.map_or("(agent's own)", Effort::as_str)
+        );
+        for (agent, model) in &tier.models {
+            line.push_str(&format!(" · {agent}: {model}"));
+        }
+        line
+    };
+    Ok(vec![
+        format!(
+            "agent: {}",
+            config
+                .agent
+                .as_deref()
+                .unwrap_or("(none; see `agengo agent`)")
+        ),
+        tier("think", &config.think),
+        tier("build", &config.build),
+    ])
 }
 
 #[cfg(test)]
@@ -193,6 +260,27 @@ mod tests {
             error.contains("invalid .agengo/config.yaml") && error.contains("agnet"),
             "{error}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn set_writes_nested_keys_and_refuses_bad_values() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        set(dir.path(), "think.model", Some("opus"))?;
+        set(dir.path(), "think.effort", Some("high"))?;
+        set(dir.path(), "build.models.codex", Some("small"))?;
+        set(dir.path(), "agent", Some("codex"))?;
+        let config = load(dir.path())?;
+        assert_eq!(config.think.model.as_deref(), Some("opus"));
+        assert_eq!(config.think.effort, Some(Effort::High));
+        assert_eq!(config.build.models["codex"], "small");
+        assert_eq!(config.agent.as_deref(), Some("codex"));
+        let before = fs::read_to_string(dir.path().join(PATH))?;
+        assert!(set(dir.path(), "think.effort", Some("extreme")).is_err());
+        assert!(set(dir.path(), "think.speed", Some("1")).is_err());
+        assert_eq!(fs::read_to_string(dir.path().join(PATH))?, before);
+        set(dir.path(), "think.effort", None)?;
+        assert_eq!(load(dir.path())?.think.effort, None);
         Ok(())
     }
 
@@ -242,15 +330,15 @@ mod tests {
         let dir = tempfile::tempdir()?;
         set_agent(dir.path(), Some("agy"))?;
         assert_eq!(load(dir.path())?.agent.as_deref(), Some("agy"));
-        fs::write(dir.path().join(PATH), "agent: agy\nother: 1\n")?;
+        fs::write(dir.path().join(PATH), "agent: agy\nthink: {effort: low}\n")?;
         set_agent(dir.path(), Some("codex"))?;
         let text = fs::read_to_string(dir.path().join(PATH))?;
         assert!(
-            text.contains("agent: codex") && text.contains("other: 1"),
+            text.contains("agent: codex") && text.contains("effort: low"),
             "{text}"
         );
         let mut value: Value = serde_yaml_ng::from_str(&text)?;
-        value.as_mapping_mut().unwrap().remove("other");
+        value.as_mapping_mut().unwrap().remove("think");
         fs::write(dir.path().join(PATH), serde_yaml_ng::to_string(&value)?)?;
         set_agent(dir.path(), None)?;
         assert_eq!(load(dir.path())?, Config::default());

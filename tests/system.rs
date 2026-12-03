@@ -1831,7 +1831,7 @@ fn agent_is_chosen_from_what_is_installed() -> Result<()> {
     assert_eq!(refused.status.code(), Some(1), "{message}");
     assert!(
         message.contains("several agents are installed (claude, codex)")
-            && message.contains("agengo agent use NAME"),
+            && message.contains("`agengo agent use claude`"),
         "{message}"
     );
     assert!(repo.status().is_err(), "no run was created");
@@ -1845,6 +1845,16 @@ fn agent_is_chosen_from_what_is_installed() -> Result<()> {
     let shown = text_of(&repo.cli_with_agents(&bin, &["agent"])?);
     assert!(
         shown.contains("Commands will use: codex (.agengo/config.yaml)"),
+        "{shown}"
+    );
+
+    let set = repo.cli_with_agents(&bin, &["config", "set", "think.effort", "high"])?;
+    assert!(set.status.success(), "{}", text_of(&set));
+    let bad = repo.cli_with_agents(&bin, &["config", "set", "think.effort", "extreme"])?;
+    assert_eq!(bad.status.code(), Some(1), "{}", text_of(&bad));
+    let shown = text_of(&repo.cli_with_agents(&bin, &["config"])?);
+    assert!(
+        shown.contains("agent: codex") && shown.contains("think: model (agent's own), effort high"),
         "{shown}"
     );
 
