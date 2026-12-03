@@ -202,6 +202,9 @@ fn agent_checks(cwd: &Path, root: &Path) -> Vec<(Level, String)> {
             )),
         }
     }
+    if installed.iter().any(|name| name == "agy") {
+        out.push(agy_permission_check(settings_path().as_deref()));
+    }
     match selection {
         Err(error) => out.push((Level::Fail, format!("agent: {error:#}"))),
         Ok(Selection::Nothing) => out.push((Level::Warn, "agent: none found on PATH; install Claude Code, Codex or Antigravity, or pass `--agent <executable>` to use a custom adapter".into())),
@@ -250,6 +253,51 @@ fn agent_checks(cwd: &Path, root: &Path) -> Vec<(Level, String)> {
         }
     }
     out
+}
+
+/// agy's own settings file, where its permission rules live.
+fn settings_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|value| !value.is_empty())?;
+    Some(Path::new(&home).join(".gemini/antigravity-cli/settings.json"))
+}
+
+/// What to add to agy's settings so a run without a terminal is not stopped
+/// by a permission it cannot ask for.
+const AGY_RULES: &str = r#"{"permissions":{"allow":["command(*)","write_file(*)"]}}"#;
+
+/// agy cannot ask for approval when agengo starts it, so a tool it needs and
+/// has no `allow` rule for is denied and the run ends without a result.
+fn agy_permission_check(settings: Option<&Path>) -> (Level, String) {
+    let allowed = settings
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| value["permissions"]["allow"].as_array().cloned())
+        .unwrap_or_default();
+    let has = |action: &str| {
+        allowed
+            .iter()
+            .filter_map(|rule| rule.as_str())
+            .any(|rule| rule.starts_with(&format!("{action}(")))
+    };
+    let missing: Vec<&str> = ["command", "write_file"]
+        .into_iter()
+        .filter(|action| !has(action))
+        .collect();
+    if missing.is_empty() {
+        return (
+            Level::Ok,
+            "agy: permission rules for `command` and `write_file` are set".into(),
+        );
+    }
+    (
+        Level::Warn,
+        format!(
+            "agy: no `allow` rule for {} in ~/.gemini/antigravity-cli/settings.json; agy cannot ask for approval when agengo starts it, so a run stops at the first tool it needs. Add under permissions.allow (or use {AGY_RULES} for the whole file; `*` allows everything, so scope it to the project folder if you prefer)",
+            missing.join(" and ")
+        ),
+    )
 }
 
 /// Print every check; returns whether none failed.
@@ -313,5 +361,27 @@ mod tests {
         assert!(found
             .iter()
             .any(|(level, text)| matches!(level, Level::Fail) && text.contains("git init")));
+    }
+    #[test]
+    fn agy_permissions_are_read_from_its_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("settings.json");
+        assert!(matches!(
+            agy_permission_check(Some(&file)),
+            (Level::Warn, _)
+        ));
+        std::fs::write(&file, r#"{"permissions":{"allow":["command(git)"]}}"#).unwrap();
+        let (level, text) = agy_permission_check(Some(&file));
+        assert!(matches!(level, Level::Warn));
+        assert!(
+            text.contains("write_file") && !text.contains("command and"),
+            "{text}"
+        );
+        std::fs::write(
+            &file,
+            r#"{"permissions":{"allow":["command(*)","write_file(*)"]}}"#,
+        )
+        .unwrap();
+        assert!(matches!(agy_permission_check(Some(&file)), (Level::Ok, _)));
     }
 }

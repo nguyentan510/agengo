@@ -208,25 +208,40 @@ impl Text {
     /// denied, the run still ends with `SUCCESS` and an empty `response`.
     fn denied_actions(&self, stdout: &str) -> Option<String> {
         let envelope = serde_json::from_str::<Value>(stdout).ok()?;
-        let names: Vec<String> = envelope["denied_actions"]
-            .as_array()?
-            .iter()
-            .filter_map(|action| {
-                action["display_name"]
-                    .as_str()
-                    .or(action["action"].as_str())
-            })
-            .map(str::to_owned)
-            .collect();
-        if names.is_empty() {
+        let denied = envelope["denied_actions"].as_array()?;
+        // agy names a denied tool twice: `action` is the permission rule's
+        // name (`command`, `write_file`), `display_name` the tool (Bash, Edit).
+        let rule = |action: &Value| -> Option<String> {
+            let name = action["action"]
+                .as_str()
+                .or(action["display_name"].as_str())?;
+            Some(
+                match name.to_ascii_lowercase().as_str() {
+                    "bash" | "command" => "command",
+                    "edit" | "write" | "write_file" | "write_to_file" => "write_file",
+                    "read" | "read_file" | "view_file" => "read_file",
+                    _ => return Some(name.to_owned()),
+                }
+                .to_owned(),
+            )
+        };
+        let mut rules: Vec<String> = denied.iter().filter_map(rule).collect();
+        rules.sort();
+        rules.dedup();
+        if rules.is_empty() {
             return None;
         }
+        let allow = rules
+            .iter()
+            .map(|name| format!("\"{name}(*)\""))
+            .collect::<Vec<_>>()
+            .join(", ");
         Some(format!(
             "{} was not allowed to use {} and stopped without a result: it cannot ask for approval when it runs without a terminal. \
-             Allow the tool under `permissions.allow` in its settings.json (for agy, ~/.gemini/antigravity-cli/settings.json), \
-             or run it by hand once to approve it, or use another agent (`agengo agent use claude`)",
+             Add {allow} under `permissions.allow` in ~/.gemini/antigravity-cli/settings.json (`agengo doctor` checks it), \
+             or use another agent (`agengo agent use claude`)",
             self.name,
-            names.join(", ")
+            rules.join(", ")
         ))
     }
 }
