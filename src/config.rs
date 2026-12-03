@@ -44,10 +44,10 @@ pub struct Config {
 #[serde(rename_all = "lowercase")]
 pub enum Sandbox {
     /// Start agents as before: no OS sandbox, the whole environment passes.
-    #[default]
     Off,
     /// Use the agent's OS sandbox where agengo can switch it on, say so where
     /// it cannot, and pass only a short list of environment variables.
+    #[default]
     Auto,
     /// As `auto`, but refuse to start an agent whose sandbox agengo cannot
     /// enforce.

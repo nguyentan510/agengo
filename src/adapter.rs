@@ -357,6 +357,7 @@ pub fn existing_source(path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Sandbox;
     use serde_json::json;
 
     #[test]
@@ -662,7 +663,10 @@ mod tests {
             directory,
             30,
             &profile,
-            &Config::default(),
+            &Config {
+                sandbox: Sandbox::Off,
+                ..Config::default()
+            },
             &mut None,
         )
     }
@@ -781,7 +785,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let profile = crate::contract::profile(None)?;
         let config: Config = serde_yaml_ng::from_str(
-            "think: {model: big, effort: max, models: {codex: gpt-big}}\nbuild: {model: small, effort: low}\n",
+            "sandbox: off\nthink: {model: big, effort: max, models: {codex: gpt-big}}\nbuild: {model: small, effort: low}\n",
         )?;
         let args_of = |name: &str, role: &str, count: &str| -> Result<Vec<String>> {
             let script = recording_agent(

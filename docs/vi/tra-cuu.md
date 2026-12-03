@@ -252,7 +252,7 @@ Khác với adapter, các agent này không bị yêu cầu trả JSON ra stdout
 
 ### Sandbox
 
-`--sandbox off|auto|strict` (trên mọi lệnh; hoặc `sandbox:` trong `.agengo/config.yaml`, `--sandbox` thắng) quyết định agengo giam agent đến đâu. Mặc định `off`, hành vi như trước.
+`--sandbox off|auto|strict` (trên mọi lệnh; hoặc `sandbox:` trong `.agengo/config.yaml`, `--sandbox` thắng) quyết định agengo giam agent đến đâu. Mặc định là `auto`; `--sandbox off` (hoặc `sandbox: off` trong file cấu hình) cho hành vi cũ: agengo không giam gì và truyền nguyên môi trường cho agent.
 
 - `off`: không sandbox từ agengo, môi trường truyền nguyên vẹn.
 - `auto`: Bash của Claude Code chạy trong sandbox của nó khi khởi động được (nếu không thì in một ghi chú); agent khác in ghi chú là không có sandbox; agent chỉ nhận một danh sách ngắn biến môi trường.
