@@ -37,8 +37,29 @@ const DENIED_TOOLS: [&str; 22] = [
     "Read(**/.env.*)",
 ];
 
+#[cfg(test)]
 pub fn guard_settings() -> String {
-    serde_json::json!({"permissions": {"deny": DENIED_TOOLS}}).to_string()
+    settings(false)
+}
+
+/// The `--settings` value: the deny rules and, when `sandbox` is set, Claude
+/// Code's own sandbox for shell commands. It may write in the working
+/// directory (the worktree) and the temporary directory, and reach no host:
+/// `allowedDomains` is empty. The sandbox covers Bash only, so the `Read`
+/// deny rules stay. `failIfUnavailable` makes a sandbox that cannot start stop
+/// the attempt, and `allowUnsandboxedCommands: false` removes the retry
+/// without the sandbox.
+fn settings(sandbox: bool) -> String {
+    let mut value = serde_json::json!({"permissions": {"deny": DENIED_TOOLS}});
+    if sandbox {
+        value["sandbox"] = serde_json::json!({
+            "enabled": true,
+            "failIfUnavailable": true,
+            "allowUnsandboxedCommands": false,
+            "network": {"allowedDomains": []},
+        });
+    }
+    value.to_string()
 }
 
 pub struct Claude {
@@ -58,6 +79,10 @@ fn program() -> std::ffi::OsString {
 impl Driver for Claude {
     fn name(&self) -> String {
         "claude".into()
+    }
+
+    fn sandbox_support(&self) -> crate::sandbox::Support {
+        crate::sandbox::claude_support(&env::current_dir().unwrap_or_default())
     }
 
     fn prepare(&self, request: &Value, profile: &Value, pick: &Pick) -> Result<Prepared> {
@@ -104,7 +129,9 @@ impl Driver for Claude {
             command.args(["--allowedTools", allowed]);
             // Deny rules win over the allow rule above, so Bash stays usable
             // for building and checking while the riskiest commands are refused.
-            command.args(["--settings", &guard_settings()]);
+            let sandboxed =
+                pick.sandbox != crate::config::Sandbox::Off && self.sandbox_support().is_enforced();
+            command.args(["--settings", &settings(sandboxed)]);
         }
         let prompt = super::role_prompt(request, profile);
         Ok(Prepared {
@@ -150,6 +177,22 @@ mod tests {
         }
         // Building and checking still need Bash itself.
         assert!(!deny.contains(&"Bash"));
+        assert!(settings["sandbox"].is_null(), "no sandbox unless asked");
+        Ok(())
+    }
+
+    #[test]
+    fn sandbox_settings_confine_writes_and_close_the_network() -> Result<()> {
+        let settings: Value = serde_json::from_str(&settings(true))?;
+        let sandbox = &settings["sandbox"];
+        assert_eq!(sandbox["enabled"], true);
+        assert_eq!(sandbox["failIfUnavailable"], true);
+        assert_eq!(sandbox["allowUnsandboxedCommands"], false);
+        assert_eq!(sandbox["network"]["allowedDomains"], serde_json::json!([]));
+        // The deny rules are still there.
+        assert!(settings["permissions"]["deny"]
+            .as_array()
+            .is_some_and(|d| !d.is_empty()));
         Ok(())
     }
 }

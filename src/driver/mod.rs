@@ -36,6 +36,13 @@ pub trait Driver {
     /// Name used when the agent fails: `<name> exited with code N`.
     fn name(&self) -> String;
 
+    /// What agengo can do about this agent's sandbox before starting it.
+    fn sandbox_support(&self) -> crate::sandbox::Support {
+        crate::sandbox::Support::Unavailable(
+            "agengo has no way to sandbox it; run agengo in a container or VM".into(),
+        )
+    }
+
     /// The command for one request and what to write to its stdin.
     fn prepare(&self, request: &Value, profile: &Value, pick: &Pick) -> Result<Prepared>;
 

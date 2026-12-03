@@ -17,6 +17,7 @@ mod metrics;
 mod plan;
 mod process;
 mod quality;
+mod sandbox;
 mod spec;
 mod store;
 mod usage;
@@ -36,6 +37,12 @@ use store::{show, Store};
 struct Cli {
     #[arg(short = 'C', long, global = true, default_value = ".")]
     repo: PathBuf,
+    /// How far to confine agents: off (as before), auto (use the agent's OS
+    /// sandbox where agengo can enable it; pass only a short list of
+    /// environment variables) or strict (as auto, but refuse an agent whose
+    /// sandbox agengo cannot enforce). Overrides `sandbox:` in the config file.
+    #[arg(long, global = true, value_enum)]
+    sandbox: Option<config::Sandbox>,
     #[command(subcommand)]
     command: Command,
 }
@@ -1022,6 +1029,9 @@ fn quiet_closed_output() {
 fn main() {
     quiet_closed_output();
     let cli = Cli::parse();
+    if let Some(mode) = cli.sandbox {
+        config::override_sandbox(mode);
+    }
     let result = ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::Relaxed))
         .map_err(anyhow::Error::from)
         .and_then(|()| execution(cli));

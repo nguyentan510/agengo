@@ -198,6 +198,25 @@ impl Driver for Text {
         self.name.clone()
     }
 
+    fn sandbox_support(&self) -> crate::sandbox::Support {
+        use crate::sandbox::Support;
+        if self
+            .template()
+            .read_only
+            .iter()
+            .any(|flag| flag == "--sandbox")
+        {
+            Support::Unchecked(
+                "agengo passes its own --sandbox option and cannot check that it works; Codex on Linux needs bubblewrap".into(),
+            )
+        } else {
+            Support::Unavailable(format!(
+                "agengo has no sandbox option for {} yet; run agengo in a container or VM",
+                self.name
+            ))
+        }
+    }
+
     fn prepare(&self, request: &Value, profile: &Value, pick: &Pick) -> Result<Prepared> {
         self.build(request, profile, pick, None)
     }

@@ -289,10 +289,14 @@ fn drive(
         string_or_empty(&request["role"]),
         agent.unwrap_or(driver::CLAUDE),
     );
+    crate::sandbox::check(config.sandbox, &driver.name(), &driver.sandbox_support())?;
     let mut prepared = driver.prepare(request, profile, &pick)?;
     let mut asked_again = false;
     loop {
         prepared.command.current_dir(cwd);
+        if config.sandbox != crate::config::Sandbox::Off {
+            crate::sandbox::filter_env(&mut prepared.command, &config.sandbox_env);
+        }
         if auth == Auth::Subscription {
             for variable in API_KEY_VARIABLES {
                 prepared.command.env_remove(variable);
@@ -661,6 +665,54 @@ mod tests {
             &Config::default(),
             &mut None,
         )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sandbox_modes_limit_the_environment_and_strict_refuses_unchecked_agents() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let script = directory.path().join("agent");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nenv > '{}/env'\ncat >/dev/null\necho '{{\"status\":\"pass\",\"summary\":\"ok\"}}'\n",
+                directory.path().display()
+            ),
+        )?;
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let agent = driver::Text::with_program("codex", script.into());
+        let profile = crate::contract::profile(None)?;
+        let request = json!({"role": "review", "builder_handoff": "commit"});
+        let run = |sandbox| {
+            let config = Config {
+                sandbox,
+                ..Config::default()
+            };
+            drive(
+                &agent,
+                Some("codex"),
+                Auth::Subscription,
+                &request,
+                directory.path(),
+                30,
+                &profile,
+                &config,
+                &mut None,
+            )
+        };
+        // Off keeps the whole environment, which Cargo has filled with its own.
+        run(crate::config::Sandbox::Off)?;
+        let env = std::fs::read_to_string(directory.path().join("env"))?;
+        assert!(env.contains("CARGO_MANIFEST_DIR="), "off passes everything");
+        // Auto passes the short list: PATH yes, Cargo's variables no.
+        run(crate::config::Sandbox::Auto)?;
+        let env = std::fs::read_to_string(directory.path().join("env"))?;
+        assert!(env.contains("PATH="));
+        assert!(!env.contains("CARGO_MANIFEST_DIR="), "auto filters {env}");
+        // Strict refuses an agent whose sandbox agengo cannot check.
+        let error = run(crate::config::Sandbox::Strict).unwrap_err().to_string();
+        assert!(error.contains("--sandbox strict"), "{error}");
+        Ok(())
     }
 
     #[cfg(unix)]
