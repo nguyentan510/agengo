@@ -104,7 +104,8 @@ fn files(common: &Path) -> Result<BTreeMap<String, Vec<u8>>> {
 }
 
 /// Record a file's mode and contents (or a symlink's target), recursing
-/// into directories. Missing paths are recorded as absent.
+/// into directories. Missing paths, and empty files outside `hooks`, are
+/// recorded as absent.
 fn record(common: &Path, name: &Path, found: &mut BTreeMap<String, Vec<u8>>) -> Result<()> {
     let path = common.join(name);
     let info = match fs::symlink_metadata(&path) {
@@ -113,6 +114,12 @@ fn record(common: &Path, name: &Path, found: &mut BTreeMap<String, Vec<u8>>) -> 
         Err(error) => return Err(error).with_context(|| format!("cannot read {}", path.display())),
     };
     let key = name.to_string_lossy().into_owned();
+    // An empty configuration file changes nothing Git does, and a sandbox may
+    // create one while masking the path (bubblewrap binds /dev/null over it).
+    // Hooks are different: the file's presence and mode matter there.
+    if info.is_file() && info.len() == 0 && !name.starts_with("hooks") {
+        return Ok(());
+    }
     if info.is_dir() {
         let mut entries = fs::read_dir(&path)?
             .map(|entry| entry.map(|entry| entry.file_name()))
@@ -181,6 +188,30 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success(), "git {args:?}");
+    }
+
+    #[test]
+    fn an_empty_configuration_file_is_not_a_change() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("repo");
+        fs::create_dir(&root)?;
+        git(&root, &["init", "-q", "-b", "main"]);
+        git(&root, &["commit", "-q", "--allow-empty", "-m", "base"]);
+        let repo = Repo {
+            root: root.clone(),
+            data: root.join(".git/agent-flow"),
+            worktrees: temp.path().join("worktrees"),
+        };
+        let baseline = Baseline::capture(&repo)?;
+        // A sandbox masking the path leaves an empty file behind.
+        fs::write(root.join(".git/config.worktree"), "")?;
+        baseline.check(&repo)?;
+        fs::write(
+            root.join(".git/config.worktree"),
+            "[core]\n\tfsmonitor = x\n",
+        )?;
+        assert!(baseline.check(&repo).is_err());
+        Ok(())
     }
 
     #[test]
