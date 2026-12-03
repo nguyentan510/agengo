@@ -10,6 +10,8 @@
 mod claude;
 mod custom;
 
+#[cfg(test)]
+pub use claude::guard_settings;
 pub use claude::Claude;
 
 use anyhow::Result;

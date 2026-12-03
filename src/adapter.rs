@@ -425,7 +425,12 @@ mod tests {
                 "--strict-mcp-config".into(),
             ];
             if bash {
-                expected.extend(["--allowedTools".to_owned(), "Bash".into()]);
+                expected.extend([
+                    "--allowedTools".to_owned(),
+                    "Bash".into(),
+                    "--settings".into(),
+                    driver::guard_settings(),
+                ]);
             }
             let mut prompt = config["instructions"].as_str().unwrap().to_owned();
             if role == "build" {

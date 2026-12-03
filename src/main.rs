@@ -450,7 +450,8 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
                     }),
                 "recommendation":"Approve if the plan matches the goal and scope.",
                 "reason":"agengo run executes the plan's tasks and check commands.",
-                "response":"Approve by passing the YAML or JSON plan to agengo run, or edit the plan first."}),
+                "response":"Approve by passing the YAML or JSON plan to agengo run, or edit the plan first.",
+                "commands":plan::Plan::from_value(plan.clone()).map(|plan| plan.command_lines()).unwrap_or_default()}),
             )
         } else {
             (
@@ -691,7 +692,8 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
                 "situation":format!("Plan v1 has {}, starting from commit {base}.",count(tasks,"task")),
                 "recommendation":"Approve after confirming the scopes and acceptance criteria.",
                 "reason":"The run executes the tasks and check commands in this version.",
-                "response":"Approve or reject the plan.","impact":"The run waits for approval before the first dispatch."
+                "response":"Approve or reject the plan.","impact":"The run waits for approval before the first dispatch.",
+                "commands":plan.command_lines()
             }),Some(json!({"phase":"plan","head":base})))?;
             Ok(None)
         } else {
