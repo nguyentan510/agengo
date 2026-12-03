@@ -256,6 +256,7 @@ fn plan_sandbox_unavailable_for(os: &str, bubblewrap: bool) -> Option<String> {
 fn bwrap_args(
     worktree: &Path,
     git_dir: Option<&Path>,
+    git_common_dir: Option<&Path>,
     home: Option<&Path>,
     exists: &dyn Fn(&Path) -> bool,
     network: bool,
@@ -278,6 +279,11 @@ fn bwrap_args(
     .iter()
     .map(|part| (*part).to_owned())
     .collect();
+    // The scratch `/tmp` hides a repository that lives there, so its shared
+    // Git folder comes back read-only before the writable parts.
+    if let Some(common) = git_common_dir.filter(|common| common.starts_with("/tmp")) {
+        args.extend(["--ro-bind".into(), text(common), text(common)]);
+    }
     let mut bind = |path: &Path| {
         args.extend(["--bind".into(), text(path), text(path)]);
     };
@@ -374,6 +380,18 @@ fn plan_command_with(
     .ok()
     .filter(|output| output.status.success())
     .map(|output| std::path::PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()));
+    let git_common_dir = crate::process::run(
+        Command::new("git").current_dir(cwd).args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ]),
+        None,
+        Some(10),
+    )
+    .ok()
+    .filter(|output| output.status.success())
+    .map(|output| std::path::PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()));
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
     let network = phase == Phase::Setup || config.sandbox_check_network;
     let worktree = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
@@ -382,6 +400,7 @@ fn plan_command_with(
         .args(bwrap_args(
             &worktree,
             git_dir.as_deref(),
+            git_common_dir.as_deref(),
             home.as_deref(),
             &|path| path.exists(),
             network,
@@ -528,6 +547,7 @@ mod tests {
         let args = bwrap_args(
             Path::new("/work/wt"),
             Some(Path::new("/repo/.git/worktrees/wt")),
+            Some(Path::new("/tmp/r/.git")),
             Some(Path::new("/home/u")),
             &exists,
             false,
@@ -536,7 +556,7 @@ mod tests {
         let joined = args.join(" ");
         assert!(joined.starts_with("--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp"));
         for wanted in [
-            "--bind /work/wt /work/wt",
+            "--tmpfs /tmp --die-with-parent --new-session --ro-bind /tmp/r/.git /tmp/r/.git --bind /work/wt /work/wt",
             "--bind /repo/.git/worktrees/wt /repo/.git/worktrees/wt",
             "--bind /home/u/.cargo /home/u/.cargo",
             "--bind /home/u/data /home/u/data",
@@ -553,7 +573,7 @@ mod tests {
         );
         assert_eq!(args.last().map(String::as_str), Some("--"));
         // With the network allowed, nothing unshares it.
-        let open = bwrap_args(Path::new("/work/wt"), None, None, &exists, true, &[]);
+        let open = bwrap_args(Path::new("/work/wt"), None, None, None, &exists, true, &[]);
         assert!(!open.contains(&"--unshare-net".to_owned()));
     }
 
