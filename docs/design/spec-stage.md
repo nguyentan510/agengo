@@ -121,7 +121,7 @@ agengo spec PATH                     # show the spec without calling the agent
 common: [--json] [--agent EXE] [--auth subscription|api] [--timeout S] [--roles F]
 ```
 
-One round in [src/spec.rs](../../src/spec.rs):
+One round in [src/spec/](../../src/spec/mod.rs):
 1. **Load.** `--idea` starts an empty spec; the output path defaults to `spec.yaml` and an existing file needs `--force`. Otherwise load and validate the file.
 2. **Apply answers in Rust.** An option key gives that option's label (`option`), `yes` the recommendation (`recommended`), anything else is the user's own words (`free`). `--proceed` applies every open recommendation. Unknown `Q-n` is an error. Each answer becomes a `clarifications` entry.
 3. **Call the agent** only in round 1 or when there are new answers. `finalize` is true in the depth's last round or with `--proceed`.
@@ -181,14 +181,14 @@ Plans without `spec` skip these rules.
 
 | Phase | Scope | State |
 |---|---|---|
-| 1. Spec | `spec.rs`, the `specify` role and schemas, R1–R7, the digest, `--depth` | done |
+| 1. Spec | `spec/`, the `specify` role and schemas, R1–R7, the digest, `--depth` | done |
 | 2. Tracing | `plan --spec`, `refs`, C0–C4, `run_specs`, `context.spec`, `status` | done |
 | 3. Experience | The skill with `AskUserQuestion`, `--decision`, `principles.md`, guides | done |
 | 3. Experience | `--interactive`; run-time answers back into the spec (D10) | open |
 
 ## 11. Tests
 
-Unit tests in `src/spec.rs` and system tests in [tests/system.rs](../../tests/system.rs) with the fixture adapter cover:
+Unit tests in `src/spec/tests.rs` and system tests in [tests/system.rs](../../tests/system.rs) with the fixture adapter cover:
 - question selection, numbering and the depth limits;
 - answer sources, readiness and the digest;
 - an interview from idea to approval;
