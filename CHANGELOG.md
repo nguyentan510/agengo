@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-03
+
+### Known limits of `--sandbox`
+- On macOS, `--sandbox auto` does not confine plan commands (`setup`, `verify`, …); it says so once and runs them as before. `strict` refuses to run them.
+- On native Windows, Claude Code has no sandbox. Run agengo under WSL2 or in the [dev container](docs/devcontainer/README.md).
+- Codex has not been run end to end in a full agengo run yet; its sandbox support is untested beyond the adapter.
+- `agy` is experimental and there is no evidence yet that its sandbox blocks anything.
+- Verified: Claude Code in WSL2 ran a full run with the default `--sandbox auto`, and the Builder cleanup of stray test files passed 4/4 checks.
+
 ### Added
 - **`--sandbox auto` and `strict` confine plan commands on Linux.** With `bubblewrap`, `setup`, `verify` and the other commands in a plan run with a read-only file system except the worktree, its Git folder, a scratch `/tmp` and the package caches; credential folders (`~/.ssh`, `~/.aws`, …) are hidden; and the checks have no network (`setup` keeps it; `sandbox_check_network: true` and `sandbox_write: [...]` in `.agengo/config.yaml` loosen this). Where agengo cannot wrap them (macOS, Windows, no `bwrap`), `auto` says so once and runs them as before, and `strict` now refuses to run plan commands. See [Sandbox](docs/reference.md#sandbox).
 - **`--sandbox` now covers Codex and `agy`.** Codex counts as sandboxed where its sandbox can start (macOS, Windows, Linux with `bwrap`), so `--sandbox strict` accepts it there; `agy` gets `--sandbox` in `auto` and `strict`, but agy ignores the flag silently when its sandbox is unavailable, so `strict` still refuses it. `agengo doctor` reports each installed agent's sandbox. See [Sandbox](docs/reference.md#sandbox).
