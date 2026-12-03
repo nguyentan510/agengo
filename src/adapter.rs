@@ -3,33 +3,57 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::{env, ffi::OsStr, path::Path};
 
-/// Resolve `--agent`. `None` is Claude Code. A name from `specs/agents.yaml`
-/// (`codex`, `agy`) is kept as the name; anything else is the path of a custom
-/// adapter.
+/// Check that an agent can be started and say how the run will name it:
+/// `None` is Claude Code, a name from `specs/agents.yaml` (`codex`, `agy`) is
+/// kept as the name, anything else is the path of a custom adapter.
 pub fn executable(agent: Option<&str>) -> Result<Option<String>> {
     let cwd = env::current_dir()?;
-    if let Some(name) = agent {
-        if let Some(program) = driver::known_program(name) {
-            if crate::process::resolve(OsStr::new(&program), &cwd).is_none() {
-                bail!("{name} is not on PATH (agengo runs `{program}`); install it, or pick another --agent");
-            }
-            if driver::is_experimental(name) {
-                eprintln!("agengo: note: support for {name} is experimental; its flags come from its documentation and have not been tried against a signed-in {name}");
-            }
-            return Ok(Some(name.to_owned()));
+    let on_path = |program: &str| crate::process::resolve(OsStr::new(program), &cwd).is_some();
+    let Some(name) = agent.filter(|name| *name != driver::CLAUDE) else {
+        if on_path(driver::CLAUDE) {
+            return Ok(None);
         }
+        bail!(
+            "Claude Code is not on PATH; install it, or pass --agent {}",
+            driver::known_agents().join(", --agent ")
+        );
+    };
+    if let Some(program) = driver::known_program(name) {
+        if !on_path(&program) {
+            bail!("{name} is not on PATH (agengo runs `{program}`); install it, or pick another --agent");
+        }
+        if driver::is_experimental(name) {
+            eprintln!("agengo: note: support for {name} is experimental; its flags come from its documentation and have not been tried against a signed-in {name}");
+        }
+        return Ok(Some(name.to_owned()));
     }
-    let found = crate::process::resolve(OsStr::new(agent.unwrap_or("claude")), &cwd);
-    match (found, agent) {
-        (Some(path), Some(_)) => Ok(Some(path.to_string_lossy().into())),
-        (Some(_), None) => Ok(None),
-        (None, Some(agent)) => bail!(
-            "agent executable not found: {agent} (agents known by name: claude, {})",
+    match crate::process::resolve(OsStr::new(name), &cwd) {
+        Some(path) => Ok(Some(path.to_string_lossy().into())),
+        None => bail!(
+            "agent executable not found: {name} (agents known by name: claude, {})",
             driver::known_agents().join(", ")
         ),
-        (None, None) => bail!(
-            "Claude Code is not on PATH; install it or pass --agent EXECUTABLE (or --agent {})",
-            driver::known_agents().join(" or --agent ")
+    }
+}
+
+/// The agent for a command that starts one: `--agent`, then `AGENGO_AGENT`,
+/// then `agent:` in `.agengo/config.yaml`, then the only agent installed.
+/// With several installed and none chosen it stops and says how to choose.
+pub fn select(flag: Option<&str>, root: &Path) -> Result<Option<String>> {
+    match driver::selection(flag, root)? {
+        driver::Selection::Chosen { name, source } => {
+            let agent = executable(Some(&name))?;
+            if source == driver::Source::OnlyOneInstalled && name != driver::CLAUDE {
+                eprintln!("agengo: using {name}, the only agent installed (`agengo agent use NAME` or --agent chooses another)");
+            }
+            Ok(agent)
+        }
+        driver::Selection::Several(names) => bail!(
+            "several agents are installed ({}) and none is chosen, so agengo will not guess which login to use. Choose one with --agent NAME, or for this repository with `agengo agent use NAME`",
+            names.join(", ")
+        ),
+        driver::Selection::Nothing => bail!(
+            "no coding agent found on PATH; install Claude Code (claude), Codex (codex) or Antigravity (agy), or pass --agent EXECUTABLE"
         ),
     }
 }

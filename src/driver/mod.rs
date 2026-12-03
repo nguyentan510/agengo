@@ -7,6 +7,7 @@
 //! to it, and where in its output the usage, an error it reports and the
 //! reply are.
 
+mod choose;
 mod claude;
 mod custom;
 mod reply;
@@ -15,6 +16,7 @@ mod text;
 #[cfg(all(test, unix))]
 pub use text::Text;
 
+pub use choose::{installed, program, selection, show, use_agent, Selection, Source, CLAUDE};
 #[cfg(all(test, unix))]
 pub use claude::guard_settings;
 pub use claude::Claude;

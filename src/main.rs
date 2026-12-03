@@ -1,5 +1,6 @@
 mod adapter;
 mod agent;
+mod config;
 mod context;
 mod contract;
 mod control;
@@ -52,6 +53,10 @@ enum Command {
         run_id: String,
         #[arg(long)]
         task: Option<String>,
+        /// Continue with this agent instead of the one the run started with
+        /// (claude, codex, agy or a custom adapter path).
+        #[arg(long, conflicts_with = "task")]
+        agent: Option<String>,
     },
     /// Show plan, tasks and evidence.
     Status {
@@ -120,13 +125,24 @@ enum Command {
         #[arg(long)]
         no_agents_md: bool,
     },
-    /// Check that git, the repository and Claude Code are ready for a run.
+    /// Check that git, the repository and a coding agent are ready for a run.
     Doctor,
+    /// Show the coding agents installed and which one commands use, or choose one.
+    Agent {
+        #[command(subcommand)]
+        action: Option<AgentAction>,
+    },
     /// Validate a YAML role catalog and its prompt references.
     Roles {
         #[arg(long)]
         file: Option<PathBuf>,
     },
+}
+
+#[derive(Subcommand)]
+enum AgentAction {
+    /// Use NAME (claude, codex, agy or the path of a custom adapter) in this repository; `auto` uses the only agent installed again.
+    Use { name: String },
 }
 
 #[derive(Args)]
@@ -313,7 +329,7 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
     } else {
         let repo = Repo::open(cwd)?;
         let profile = contract::profile(args.roles.as_deref())?;
-        let agent = adapter::executable(args.agent.as_deref())?;
+        let agent = adapter::select(args.agent.as_deref(), &repo.root)?;
         let mut request = json!({"schema_version":1,"role":"plan","context":args.context,
             "principles":spec::principles_or_note(&repo.root)?});
         let mut spec_ref = None;
@@ -608,7 +624,7 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
     let plan = contract::load_plan(&args.plan_file)?;
     let spec_body = checked_spec(&plan, repo)?;
     let profile = contract::profile(args.roles.as_deref())?;
-    let agent = adapter::executable(args.agent.as_deref())?;
+    let agent = adapter::select(args.agent.as_deref(), &repo.root)?;
     let mode = match args.builder_handoff {
         Some(Handoff::Commit) => "commit",
         Some(Handoff::Worktree) => "worktree",
@@ -742,6 +758,14 @@ fn execution(cli: Cli) -> Result<i32> {
     if let Command::Doctor = cli.command {
         return Ok(if doctor::report(&cli.repo)? { 0 } else { 1 });
     }
+    if let Command::Agent { action } = cli.command {
+        let repo = Repo::open(&cli.repo)?;
+        match action {
+            None => driver::show(&repo.root)?,
+            Some(AgentAction::Use { name }) => driver::use_agent(&repo.root, &name)?,
+        }
+        return Ok(0);
+    }
     if let Command::Init { no_agents_md } = cli.command {
         let output = process::run(
             std::process::Command::new("git")
@@ -825,8 +849,27 @@ fn execution(cli: Cli) -> Result<i32> {
             }
             transaction.commit()?;
         }
-        Command::Resume { task: None, .. } => {
+        Command::Resume {
+            task: None,
+            ref agent,
+            ..
+        } => {
             let _lock = store::lock(&repo.data, id)?;
+            let stored = store.run(id)?["agent"].as_str().map(str::to_owned);
+            if let Some(flag) = agent {
+                let chosen = adapter::select(Some(flag), &repo.root)?;
+                store.0.execute(
+                    "UPDATE runs SET agent=? WHERE id=?",
+                    rusqlite::params![chosen, id],
+                )?;
+                eprintln!(
+                    "agengo: run {id} continues with {}",
+                    adapter::label(chosen.as_deref(), adapter::Auth::Subscription)
+                        .trim_start_matches("agent ")
+                );
+            } else if let Err(error) = adapter::executable(stored.as_deref()) {
+                bail!("{error:#}\nThis run started with an agent that is not available now; continue with another one: agengo resume {id} --agent NAME (see `agengo agent`)");
+            }
             return Ok(if engine::Engine::new(&repo, &store, id)?.execute()? {
                 0
             } else {

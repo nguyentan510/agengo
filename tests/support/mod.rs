@@ -62,6 +62,20 @@ impl RepoFixture {
         output_text(output, expected, args)
     }
 
+    /// Run the CLI with a PATH of only `bin` and the system directories that
+    /// hold Git, no fixture adapter and no agent variables, and return its
+    /// output. `bin` holds the agents that count as installed.
+    #[cfg(unix)]
+    pub fn cli_with_agents(&self, bin: &Path, args: &[&str]) -> Result<Output> {
+        let path = env::join_paths([bin, Path::new("/usr/bin"), Path::new("/bin")])?;
+        Ok(command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
+            .args(args)
+            .env("PATH", path)
+            .env_remove("AGENGO_AGENT")
+            .env("AGENGO_WORKTREES", self.worktrees())
+            .output()?)
+    }
+
     /// Run the CLI with the fixture adapter and return its raw output.
     pub fn cli_output(&self, args: &[&str]) -> Result<Output> {
         Ok(command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
