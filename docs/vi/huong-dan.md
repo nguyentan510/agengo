@@ -140,6 +140,12 @@ Sau khi trả lời, chạy `agengo resume ID`.
 
 **`--auth subscription|api`** (cho `run` và `plan`, mặc định `subscription`). Claude Code và Codex ưu tiên API key trong biến môi trường hơn gói subscription đã đăng nhập. Ở chế độ `subscription`, agengo xoá `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `GEMINI_API_KEY` và `GOOGLE_API_KEY` khỏi môi trường của mọi agent, kể cả adapter riêng, nhưng giữ `CLAUDE_CODE_OAUTH_TOKEN`. Đăng nhập một lần bằng `claude` rồi `/login`, hoặc `codex login`. `--auth api` giữ nguyên môi trường. Chế độ được lưu theo run nên `resume` dùng lại đúng chế độ đó. Khi lỗi xác thực, việc đó dừng ở một yêu cầu `action` hướng dẫn cách đăng nhập; đăng nhập xong thì chạy `agengo resume ID`.
 
+## Chạy trong container
+
+Với mã hoặc agent không tin cậy, hoặc trên Windows (Claude Code không có sandbox ở đó), hãy chạy agengo trong container hoặc VM. Container là ranh giới: nó chỉ chứa repo và đăng nhập của agent, không có gì khác từ máy bạn, và tường lửa giới hạn nơi nó gửi được dữ liệu. Cách này bao phủ mọi agent (cả Codex và `agy`) và lệnh trong plan, thứ mà `--sandbox` chưa giam.
+
+[docs/devcontainer](../devcontainer/README.md) có một bản mẫu (chưa chạy thử đầy đủ): `Dockerfile`, `devcontainer.json` và script tường lửa chỉ cho phép GitHub và một danh sách host ngắn. Chép nó thành `.devcontainer/` rồi thêm công cụ của dự án. Trong container vẫn nên dùng `--sandbox auto` để agent và lệnh plan chỉ nhận danh sách biến ngắn; sandbox riêng của Claude Code không chạy trong container không đặc quyền nên `auto` sẽ báo một lần. Container không làm repo độc hại thành an toàn: mọi thứ bên trong, kể cả đăng nhập agent trong volume, agent vẫn chạm tới được.
+
 ## Giới hạn bảo mật
 
 - Lệnh trong kế hoạch (`setup`, `verify`, …) chạy với quyền của bạn. Chỉ chạy kế hoạch bạn đã đọc; `--await-approval` giúp bắt buộc bước duyệt.

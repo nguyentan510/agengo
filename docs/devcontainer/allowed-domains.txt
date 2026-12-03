@@ -1,0 +1,19 @@
+# Hosts the container may reach, one per line. Everything else is refused.
+# Every host here is a place an agent could send data, so keep the list short.
+# GitHub is added separately from its published address ranges.
+
+# Claude Code
+api.anthropic.com
+statsig.anthropic.com
+sentry.io
+# Codex
+api.openai.com
+auth.openai.com
+chatgpt.com
+# npm
+registry.npmjs.org
+# crates.io (remove if the project is not Rust)
+index.crates.io
+static.crates.io
+crates.io
+# Antigravity (agy): add the hosts its documentation lists.
