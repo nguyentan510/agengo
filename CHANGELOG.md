@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- **`--sandbox` now defaults to `auto`.** Agents and plan commands receive only a short list of environment variables (tokens such as `GITHUB_TOKEN`, `AWS_*` and `NPM_TOKEN` are left out; add what you need under `sandbox_env:`), Claude Code's and Codex's sandboxes are switched on where they can start, and on Linux with `bubblewrap` plan commands run confined, with no network for the checks. Where a sandbox is not available (native Windows for Claude Code, macOS for plan commands, `agy`), one note says so and the run goes on. If a plan command now fails because it needed a variable, a folder or the network, list it under `sandbox_env:`, `sandbox_write:` or `sandbox_check_network: true`, or set `sandbox: off` in `.agengo/config.yaml` (or pass `--sandbox off`) to get the old behaviour. See [Sandbox](docs/reference.md#sandbox).
+
 ### Added
 - **`--sandbox auto` and `strict` confine plan commands on Linux.** With `bubblewrap`, `setup`, `verify` and the other commands in a plan run with a read-only file system except the worktree, its Git folder, a scratch `/tmp` and the package caches; credential folders (`~/.ssh`, `~/.aws`, …) are hidden; and the checks have no network (`setup` keeps it; `sandbox_check_network: true` and `sandbox_write: [...]` in `.agengo/config.yaml` loosen this). Where agengo cannot wrap them (macOS, Windows, no `bwrap`), `auto` says so once and runs them as before, and `strict` now refuses to run plan commands. See [Sandbox](docs/reference.md#sandbox).
 - **`--sandbox` now covers Codex and `agy`.** Codex counts as sandboxed where its sandbox can start (macOS, Windows, Linux with `bwrap`), so `--sandbox strict` accepts it there; `agy` gets `--sandbox` in `auto` and `strict`, but agy ignores the flag silently when its sandbox is unavailable, so `strict` still refuses it. `agengo doctor` reports each installed agent's sandbox. See [Sandbox](docs/reference.md#sandbox).

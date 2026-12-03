@@ -249,7 +249,7 @@ Unlike an adapter, these agents are not asked for JSON on stdout. agengo sends t
 
 ### Sandbox
 
-`--sandbox off|auto|strict` (on any command; or `sandbox:` in `.agengo/config.yaml`, and `--sandbox` wins) says how far agengo goes to confine the agents it starts. The default is `off`, which behaves as before.
+`--sandbox off|auto|strict` (on any command; or `sandbox:` in `.agengo/config.yaml`, and `--sandbox` wins) says how far agengo goes to confine the agents it starts. The default is `auto`; `--sandbox off` (or `sandbox: off` in the config file) gives the old behaviour: no sandbox from agengo and your whole environment passed to the agents.
 
 | Mode | Claude Code | Codex | `agy` | Custom adapters | Environment |
 |---|---|---|---|---|---|
