@@ -65,6 +65,7 @@ impl RepoFixture {
     /// Run the CLI with a PATH of only `bin` and the system directories that
     /// hold Git, no fixture adapter and no agent variables, and return its
     /// output. `bin` holds the agents that count as installed.
+    #[cfg(unix)]
     pub fn cli_with_agents(&self, bin: &Path, args: &[&str]) -> Result<Output> {
         let path = env::join_paths([bin, Path::new("/usr/bin"), Path::new("/bin")])?;
         Ok(command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
