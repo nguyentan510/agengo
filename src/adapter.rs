@@ -709,8 +709,25 @@ mod tests {
         let env = std::fs::read_to_string(directory.path().join("env"))?;
         assert!(env.contains("PATH="));
         assert!(!env.contains("CARGO_MANIFEST_DIR="), "auto filters {env}");
-        // Strict refuses an agent whose sandbox agengo cannot check.
-        let error = run(crate::config::Sandbox::Strict).unwrap_err().to_string();
+        // Strict refuses an agent whose sandbox agengo cannot check. Codex
+        // passes where its sandbox can start, so ask for agy, which never does.
+        let unchecked = driver::Text::with_program("agy", directory.path().join("agent").into());
+        let error = drive(
+            &unchecked,
+            Some("agy"),
+            Auth::Subscription,
+            &request,
+            directory.path(),
+            30,
+            &profile,
+            &Config {
+                sandbox: crate::config::Sandbox::Strict,
+                ..Config::default()
+            },
+            &mut None,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("--sandbox strict"), "{error}");
         Ok(())
     }
@@ -943,6 +960,71 @@ mod tests {
             "it asks once, not forever"
         );
         Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_is_asked_for_its_sandbox_only_when_the_mode_is_not_off() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let envelope =
+            r#"{"status":"SUCCESS","response":"{\"status\":\"pass\",\"summary\":\"ok\"}"}"#;
+        let script = recording_agent(directory.path(), envelope)?;
+        let agent = driver::Text::with_program("agy", script.into());
+        let profile = crate::contract::profile(None)?;
+        let request = json!({"role": "review", "builder_handoff": "commit"});
+        let run = |sandbox, n: &str| -> Result<Vec<String>> {
+            let config = Config {
+                sandbox,
+                ..Config::default()
+            };
+            drive(
+                &agent,
+                Some("agy"),
+                Auth::Subscription,
+                &request,
+                directory.path(),
+                30,
+                &profile,
+                &config,
+                &mut None,
+            )?;
+            Ok(std::fs::read_to_string(directory.path().join(n))?
+                .lines()
+                .map(str::to_owned)
+                .collect())
+        };
+        assert!(!run(crate::config::Sandbox::Off, "args1")?.contains(&"--sandbox".to_owned()));
+        assert!(run(crate::config::Sandbox::Auto, "args2")?.contains(&"--sandbox".to_owned()));
+        // agy may ignore the flag without saying so, so strict refuses it.
+        let error = drive(
+            &agent,
+            Some("agy"),
+            Auth::Subscription,
+            &request,
+            directory.path(),
+            30,
+            &profile,
+            &Config {
+                sandbox: crate::config::Sandbox::Strict,
+                ..Config::default()
+            },
+            &mut None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("cannot tell whether it is in force"),
+            "{error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn named_agents_choose_their_default_handoff() {
+        // Codex's sandbox keeps `.git` read-only, so agengo commits for it.
+        assert_eq!(driver::default_handoff("codex"), "worktree");
+        assert_eq!(driver::default_handoff("agy"), "commit");
+        assert_eq!(driver::default_handoff("./my-adapter"), "commit");
     }
 
     #[cfg(unix)]

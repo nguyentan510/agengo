@@ -187,6 +187,21 @@ fn agent_checks(cwd: &Path, root: &Path) -> Vec<(Level, String)> {
             _ => out.push((Level::Ok, format!("{name}: found on PATH"))),
         }
     }
+    for name in installed.iter().filter(|name| *name != driver::CLAUDE) {
+        match driver::for_agent(Some(name)).sandbox_support() {
+            crate::sandbox::Support::Enforced => out.push((
+                Level::Ok,
+                format!("{name}: sandbox available (`--sandbox strict` can use it)"),
+            )),
+            crate::sandbox::Support::Unchecked(reason)
+            | crate::sandbox::Support::Unavailable(reason) => out.push((
+                Level::Warn,
+                format!(
+                    "{name}: sandbox not checkable ({reason}); `--sandbox strict` would refuse it"
+                ),
+            )),
+        }
+    }
     match selection {
         Err(error) => out.push((Level::Fail, format!("agent: {error:#}"))),
         Ok(Selection::Nothing) => out.push((Level::Warn, "agent: none found on PATH; install Claude Code, Codex or Antigravity, or pass `--agent <executable>` to use a custom adapter".into())),

@@ -15,6 +15,9 @@ agents:
     read_only: [--sandbox, read-only]
     read_write: [--sandbox, workspace-write]
     extra: [--skip-git-repo-check]
+    # Codex's sandbox keeps `.git` read-only, and a worktree's `.git` points
+    # outside the workspace, so the Builder cannot commit: agengo commits.
+    handoff: worktree
     model_flag: [-m]
     # Codex has no effort flag; its config key takes minimal..xhigh.
     effort_flag: ["-c", 'model_reasoning_effort="{effort}"']
@@ -29,6 +32,9 @@ agents:
     read_only: []
     read_write: []
     extra: [--output-format, json]
+    # Added when `--sandbox` is auto or strict. agy ignores it without a word
+    # when its sandbox is not available, so agengo cannot check that it works.
+    sandbox: [--sandbox]
     model_flag: [--model]
     effort_flag: [--effort, "{effort}"]
     # `json:response`: the output is a JSON envelope whose `response` field is
