@@ -225,6 +225,17 @@ agengo không cố định agent khi cài đặt. Mỗi lệnh khởi chạy age
 
 Không có agent nào thì agengo nói cần cài gì. **Có nhiều agent mà chưa chọn** thì agengo dừng và không đoán, vì lựa chọn quyết định dùng đăng nhập nào và ai trả tiền. Run lưu agent nó bắt đầu bằng; `agengo resume ID --agent TÊN` tiếp tục run bằng agent khác.
 
+### Model và effort
+
+Các vai dùng hai bậc: `think` cho `plan`, `specify`, `review` và `verify`, và `build` cho `build`. Đặt trong `.agengo/config.yaml`; mặc định không đặt gì, nên mỗi agent dùng model mặc định của nó.
+
+```yaml
+think: {model: opus, effort: high}
+build: {model: sonnet, effort: low}
+```
+
+`effort` là `low`, `medium`, `high` hoặc `max`. agengo không biết hay kiểm tra tên model: nó chuyển nguyên cho agent và ghi lại model agent báo về. Để mỗi nền tảng một tên khác, thêm bảng `models:` vào bậc (`think: {model: opus, models: {codex: gpt-5.5}}`); mục của agent đang dùng thắng `model`. Agent không có cờ model hoặc effort thì được ghi chú và dùng cài đặt riêng. Adapter tuỳ biến nhận `tier`, `model` và `effort` trong request khi chúng được đặt. Các lệnh in các bậc đang dùng trước khi agent nào chạy.
+
 ### Agent gọi theo tên
 
 `--agent codex` và `--agent agy` chạy các agent dòng lệnh đó bằng đăng nhập riêng của chúng, nên công việc dùng được model của nền tảng bạn đã trả tiền. Danh sách ở [specs/agents.yaml](../../specs/agents.yaml): lệnh, nơi đặt prompt, cờ cho vai chỉ đọc và cho Builder, và vị trí tin nhắn cuối trong đầu ra.

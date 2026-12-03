@@ -167,10 +167,12 @@ impl<'a> Engine<'a> {
         if profile["roles"]["verify"].is_null() {
             profile["roles"]["verify"] = crate::contract::profile(None)?["roles"]["verify"].take();
         }
+        let mut settings = Settings::from_row(&run)?;
+        settings.config = crate::config::load(&repo.root)?;
         Ok(Self {
             repo,
             store,
-            settings: Settings::from_row(&run)?,
+            settings,
             run,
             plan,
             profile,
@@ -1430,6 +1432,7 @@ fn prepare_and_invoke(
         path,
         timeout,
         profile,
+        &settings.config,
     );
     *usage = invocation.usage;
     let output = invocation.reply?;
@@ -1443,6 +1446,7 @@ fn prepare_and_invoke(
                 settings.auth,
                 timeout,
                 profile,
+                &settings.config,
             )
         })
         .flatten()

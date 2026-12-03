@@ -267,6 +267,7 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
             &repo.root,
             command.timeout,
             &profile,
+            &crate::config::load(&repo.root)?,
         );
         if let Some(summary) = invocation
             .usage

@@ -1,6 +1,7 @@
 //! Claude Code in print mode, with the permissions each role needs.
 
 use super::{Driver, Prepared};
+use crate::config::Pick;
 use crate::contract::string_or_empty;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
@@ -59,7 +60,7 @@ impl Driver for Claude {
         "claude".into()
     }
 
-    fn prepare(&self, request: &Value, profile: &Value) -> Result<Prepared> {
+    fn prepare(&self, request: &Value, profile: &Value, pick: &Pick) -> Result<Prepared> {
         let role = string_or_empty(&request["role"]);
         let config = &profile["roles"][role];
         // Print mode has nobody to approve prompts, so any tool that would ask
@@ -93,6 +94,12 @@ impl Driver for Claude {
             mode,
             "--strict-mcp-config",
         ]);
+        if let Some(model) = &pick.model {
+            command.args(["--model", model]);
+        }
+        if let Some(effort) = pick.effort {
+            command.args(["--effort", effort.as_str()]);
+        }
         if let Some(allowed) = allowed {
             command.args(["--allowedTools", allowed]);
             // Deny rules win over the allow rule above, so Bash stays usable

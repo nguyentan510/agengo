@@ -3,6 +3,7 @@
 //! protocol").
 
 use super::{Driver, Prepared};
+use crate::config::Pick;
 use anyhow::Result;
 use serde_json::Value;
 use std::process::Command;
@@ -16,7 +17,17 @@ impl Driver for Custom {
         self.executable.clone()
     }
 
-    fn prepare(&self, request: &Value, _profile: &Value) -> Result<Prepared> {
+    fn prepare(&self, request: &Value, _profile: &Value, pick: &Pick) -> Result<Prepared> {
+        // The tier, and the model and effort the user set for it, are for
+        // the adapter to use or ignore.
+        let mut request = request.clone();
+        request["tier"] = pick.tier.into();
+        if let Some(model) = &pick.model {
+            request["model"] = model.clone().into();
+        }
+        if let Some(effort) = pick.effort {
+            request["effort"] = effort.as_str().into();
+        }
         Ok(Prepared {
             command: Command::new(&self.executable),
             stdin: request.to_string(),

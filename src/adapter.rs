@@ -1,4 +1,4 @@
-use crate::{driver, process::run};
+use crate::{config::Config, contract::string_or_empty, driver, process::run};
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::{env, ffi::OsStr, path::Path};
@@ -43,6 +43,9 @@ pub fn select(flag: Option<&str>, root: &Path) -> Result<Option<String>> {
     match driver::selection(flag, root)? {
         driver::Selection::Chosen { name, source } => {
             let agent = executable(Some(&name))?;
+            if let Some(line) = crate::config::load(root)?.describe(&name) {
+                eprintln!("agengo: models · {line}");
+            }
             if source == driver::Source::OnlyOneInstalled && name != driver::CLAUDE {
                 eprintln!("agengo: using {name}, the only agent installed (`agengo agent use NAME` or --agent chooses another)");
             }
@@ -145,9 +148,12 @@ pub fn invoke_measured(
     cwd: &Path,
     timeout: u64,
     profile: &Value,
+    config: &Config,
 ) -> Invocation {
     let mut usage = None;
-    let reply = call(agent, auth, request, cwd, timeout, profile, &mut usage);
+    let reply = call(
+        agent, auth, request, cwd, timeout, profile, config, &mut usage,
+    );
     Invocation { reply, usage }
 }
 
@@ -199,6 +205,7 @@ fn authentication_action(agent: Option<&str>, auth: Auth, message: &str) -> Acti
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn call(
     agent: Option<&str>,
     auth: Auth,
@@ -206,6 +213,7 @@ fn call(
     cwd: &Path,
     timeout: u64,
     profile: &Value,
+    config: &Config,
     usage: &mut Option<Value>,
 ) -> Result<Value> {
     drive(
@@ -216,6 +224,7 @@ fn call(
         cwd,
         timeout,
         profile,
+        config,
         usage,
     )
 }
@@ -229,9 +238,14 @@ fn drive(
     cwd: &Path,
     timeout: u64,
     profile: &Value,
+    config: &Config,
     usage: &mut Option<Value>,
 ) -> Result<Value> {
-    let mut prepared = driver.prepare(request, profile)?;
+    let pick = config.pick(
+        string_or_empty(&request["role"]),
+        agent.unwrap_or(driver::CLAUDE),
+    );
+    let mut prepared = driver.prepare(request, profile, &pick)?;
     let mut asked_again = false;
     loop {
         prepared.command.current_dir(cwd);
@@ -275,7 +289,7 @@ fn drive(
         }
         let reply = driver.reply(result);
         if !reply.is_object() && !asked_again {
-            if let Some(next) = driver.retry(request, profile) {
+            if let Some(next) = driver.retry(request, profile, &pick) {
                 prepared = next?;
                 asked_again = true;
                 continue;
@@ -331,8 +345,16 @@ mod tests {
     /// exec, so that error alone is retried.
     fn call(agent: &str, auth: Auth, directory: &Path) -> Result<Value> {
         for _ in 0..20 {
-            let reply =
-                invoke_measured(Some(agent), auth, &json!({}), directory, 30, &Value::Null).reply;
+            let reply = invoke_measured(
+                Some(agent),
+                auth,
+                &json!({}),
+                directory,
+                30,
+                &Value::Null,
+                &Config::default(),
+            )
+            .reply;
             match &reply {
                 Err(error) if format!("{error:#}").contains("os error 26") => {
                     std::thread::sleep(std::time::Duration::from_millis(50));
@@ -340,7 +362,16 @@ mod tests {
                 _ => return reply,
             }
         }
-        invoke_measured(Some(agent), auth, &json!({}), directory, 30, &Value::Null).reply
+        invoke_measured(
+            Some(agent),
+            auth,
+            &json!({}),
+            directory,
+            30,
+            &Value::Null,
+            &Config::default(),
+        )
+        .reply
     }
 
     #[test]
@@ -427,6 +458,7 @@ mod tests {
                 directory.path(),
                 30,
                 profile,
+                &Config::default(),
                 &mut usage,
             );
             Invocation { reply, usage }
@@ -582,6 +614,7 @@ mod tests {
             directory,
             30,
             &profile,
+            &Config::default(),
             &mut None,
         )
     }
@@ -624,6 +657,162 @@ mod tests {
             args.contains("workspace-write") && !args.contains("read-only"),
             "{args}"
         );
+        Ok(())
+    }
+
+    /// The model and effort the user set for a tier reach each kind of agent
+    /// in that agent's own terms.
+    #[cfg(unix)]
+    #[test]
+    fn tiers_reach_each_agent_as_its_own_flags() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let profile = crate::contract::profile(None)?;
+        let config: Config = serde_yaml_ng::from_str(
+            "think: {model: big, effort: max, models: {codex: gpt-big}}\nbuild: {model: small, effort: low}\n",
+        )?;
+        let args_of = |name: &str, role: &str, count: &str| -> Result<Vec<String>> {
+            let script = recording_agent(
+                directory.path(),
+                r#"{"status":"pass","summary":"ok","response":"{\"status\":\"pass\",\"summary\":\"ok\"}"}"#,
+            )?;
+            let _ = std::fs::remove_file(directory.path().join("count"));
+            let agent = driver::Text::with_program(name, script.into());
+            drive(
+                &agent,
+                Some(name),
+                Auth::Subscription,
+                &json!({"role": role}),
+                directory.path(),
+                30,
+                &profile,
+                &config,
+                &mut None,
+            )?;
+            Ok(std::fs::read_to_string(directory.path().join(count))?
+                .lines()
+                .map(str::to_owned)
+                .collect())
+        };
+        // Codex: -m for the model, a config override for effort, `max` is
+        // spelled xhigh, and the models map wins for its own agent.
+        let args = args_of("codex", "review", "args1")?;
+        assert_eq!(
+            args[..8],
+            [
+                "exec",
+                "--sandbox",
+                "read-only",
+                "--skip-git-repo-check",
+                "-m",
+                "gpt-big",
+                "-c",
+                "model_reasoning_effort=\"xhigh\""
+            ]
+        );
+        assert_eq!(args[8], "-");
+        let args = args_of("codex", "build", "args1")?;
+        assert!(
+            args.windows(2).any(|pair| pair == ["-m", "small"]),
+            "{args:?}"
+        );
+        assert!(
+            args.contains(&"model_reasoning_effort=\"low\"".to_owned()),
+            "{args:?}"
+        );
+        // Antigravity: --model and --effort before the prompt.
+        let args = args_of("agy", "plan", "args1")?;
+        assert_eq!(
+            args[..6],
+            [
+                "--output-format",
+                "json",
+                "--model",
+                "big",
+                "--effort",
+                "max"
+            ]
+        );
+        assert_eq!(args[6], "-p");
+
+        // Claude Code.
+        let script = directory.path().join("claude");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{0}/claude-args'\ncat >/dev/null\n\
+                 printf '%s' '{{\"structured_output\":{{\"status\":\"pass\",\"summary\":\"ok\"}}}}'\n",
+                directory.path().display()
+            ),
+        )?;
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let claude = driver::Claude {
+            program: Some(script.into_os_string()),
+        };
+        let run = |role: &str, config: &Config| -> Result<String> {
+            drive(
+                &claude,
+                None,
+                Auth::Subscription,
+                &json!({"role": role}),
+                directory.path(),
+                30,
+                &profile,
+                config,
+                &mut None,
+            )?;
+            Ok(std::fs::read_to_string(
+                directory.path().join("claude-args"),
+            )?)
+        };
+        let args = run("review", &config)?;
+        assert!(args.contains("--model\nbig\n--effort\nmax\n"), "{args}");
+        let args = run("build", &config)?;
+        assert!(args.contains("--model\nsmall\n--effort\nlow\n"), "{args}");
+        let args = run("build", &Config::default())?;
+        assert!(
+            !args.contains("--model") && !args.contains("--effort"),
+            "{args}"
+        );
+
+        // A custom adapter is told the tier, model and effort in the request.
+        let adapter = recording_agent(directory.path(), r#"{"status":"pass","summary":"ok"}"#)?;
+        let _ = std::fs::remove_file(directory.path().join("count"));
+        let agent = adapter.to_str().unwrap();
+        invoke_measured(
+            Some(agent),
+            Auth::Subscription,
+            &json!({"role": "build"}),
+            directory.path(),
+            30,
+            &profile,
+            &config,
+        )
+        .reply?;
+        let sent: Value =
+            serde_json::from_str(&std::fs::read_to_string(directory.path().join("stdin1"))?)?;
+        assert_eq!(
+            (
+                sent["tier"].as_str(),
+                sent["model"].as_str(),
+                sent["effort"].as_str()
+            ),
+            (Some("build"), Some("small"), Some("low"))
+        );
+        let _ = std::fs::remove_file(directory.path().join("count"));
+        invoke_measured(
+            Some(agent),
+            Auth::Subscription,
+            &json!({"role": "plan"}),
+            directory.path(),
+            30,
+            &profile,
+            &Config::default(),
+        )
+        .reply?;
+        let sent: Value =
+            serde_json::from_str(&std::fs::read_to_string(directory.path().join("stdin1"))?)?;
+        assert_eq!(sent["tier"], "think");
+        assert!(sent.get("model").is_none() && sent.get("effort").is_none());
         Ok(())
     }
 

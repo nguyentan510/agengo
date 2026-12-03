@@ -4,6 +4,7 @@
 //! finds it.
 
 use super::{reply::extract_object, role_prompt, Driver, Prepared};
+use crate::config::Pick;
 use crate::contract::string_or_empty;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -32,6 +33,15 @@ pub struct Template {
     read_write: Vec<String>,
     #[serde(default)]
     extra: Vec<String>,
+    /// Arguments that set the model, followed by its name.
+    #[serde(default)]
+    model_flag: Vec<String>,
+    /// Arguments that set the effort; `{effort}` stands for the value.
+    #[serde(default)]
+    effort_flag: Vec<String>,
+    /// Effort values this agent spells differently (`max: xhigh`).
+    #[serde(default)]
+    effort_map: BTreeMap<String, String>,
     reply: String,
     #[allow(dead_code)]
     login: String,
@@ -87,7 +97,13 @@ impl Text {
         &templates()[&self.name]
     }
 
-    fn build(&self, request: &Value, profile: &Value, note: Option<&str>) -> Result<Prepared> {
+    fn build(
+        &self,
+        request: &Value,
+        profile: &Value,
+        pick: &Pick,
+        note: Option<&str>,
+    ) -> Result<Prepared> {
         let template = self.template();
         let role = string_or_empty(&request["role"]);
         if !matches!(role, "plan" | "specify" | "build" | "review" | "verify") {
@@ -124,6 +140,33 @@ impl Text {
             &template.read_only
         });
         command.args(&template.extra);
+        if let Some(model) = &pick.model {
+            if template.model_flag.is_empty() {
+                eprintln!("agengo: note: {} has no model setting here, so the model `{model}` is not passed", self.name);
+            } else {
+                command.args(&template.model_flag).arg(model);
+            }
+        }
+        if let Some(effort) = pick.effort {
+            if template.effort_flag.is_empty() {
+                eprintln!(
+                    "agengo: note: {} has no effort setting here, so effort `{}` is not passed",
+                    self.name,
+                    effort.as_str()
+                );
+            } else {
+                let value = template
+                    .effort_map
+                    .get(effort.as_str())
+                    .map_or(effort.as_str(), String::as_str);
+                command.args(
+                    template
+                        .effort_flag
+                        .iter()
+                        .map(|part| part.replace("{effort}", value)),
+                );
+            }
+        }
         let stdin = match template.prompt {
             PromptWhere::Stdin => {
                 if let Some(marker) = &template.prompt_marker {
@@ -155,14 +198,15 @@ impl Driver for Text {
         self.name.clone()
     }
 
-    fn prepare(&self, request: &Value, profile: &Value) -> Result<Prepared> {
-        self.build(request, profile, None)
+    fn prepare(&self, request: &Value, profile: &Value, pick: &Pick) -> Result<Prepared> {
+        self.build(request, profile, pick, None)
     }
 
-    fn retry(&self, request: &Value, profile: &Value) -> Option<Result<Prepared>> {
+    fn retry(&self, request: &Value, profile: &Value, pick: &Pick) -> Option<Result<Prepared>> {
         Some(self.build(
             request,
             profile,
+            pick,
             Some(
                 "Your previous reply did not contain the JSON object. Reply again with only \
                  the JSON object that matches the schema.",

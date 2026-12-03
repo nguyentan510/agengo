@@ -222,6 +222,17 @@ agengo does not fix an agent when it is installed. Each command that starts one 
 
 With none installed agengo says what to install. With **several installed and none chosen** it stops and does not guess, because the choice decides which login is used and who is billed. A run stores the agent it started with; `agengo resume ID --agent NAME` continues it with another one.
 
+### Model and effort
+
+Roles use two tiers: `think` for `plan`, `specify`, `review` and `verify`, and `build` for `build`. Set them in `.agengo/config.yaml`; nothing is set by default, so each agent uses its own default model.
+
+```yaml
+think: {model: opus, effort: high}
+build: {model: sonnet, effort: low}
+```
+
+`effort` is `low`, `medium`, `high` or `max`. agengo does not know or check model names: it passes them to the agent unchanged and records the model the agent reports. To use one agent per platform with different names, add a `models:` map to a tier (`think: {model: opus, models: {codex: gpt-5.5}}`); an entry for the agent in use wins over `model`. Agents without a model or effort flag get a note and use their own setting. A custom adapter receives `tier`, `model` and `effort` in the request when they are set. The commands print the tiers they use before any agent starts.
+
 ### Agents known by name
 
 `--agent codex` and `--agent agy` start those command-line agents with their own login, so work can use the model of the platform you already pay for. They are listed in [specs/agents.yaml](../specs/agents.yaml): the command, where the prompt goes, the flags for roles that only read and for the Builder, and where the final message is in the output.
