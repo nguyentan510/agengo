@@ -54,6 +54,7 @@ impl RepoFixture {
 
     pub fn cli(&self, expected: i32, args: &[&str]) -> Result<String> {
         let output = command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
+            .args(["--sandbox", "off"])
             .args(args)
             .env(FIXTURE_FLAG, "1")
             .env(FIXTURE_SCENARIO, self.scenario)
@@ -80,6 +81,7 @@ impl RepoFixture {
     /// Run the CLI with the fixture adapter and return its raw output.
     pub fn cli_output(&self, args: &[&str]) -> Result<Output> {
         Ok(command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
+            .args(["--sandbox", "off"])
             .args(args)
             .env(FIXTURE_FLAG, "1")
             .env(FIXTURE_SCENARIO, self.scenario)
@@ -90,6 +92,7 @@ impl RepoFixture {
     /// Run the CLI with the real agent (no fixture adapter variables).
     pub fn cli_without_fixture(&self, expected: i32, args: &[&str]) -> Result<String> {
         let output = command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
+            .args(["--sandbox", "off"])
             .args(args)
             .env("AGENGO_WORKTREES", self.worktrees())
             .output()?;
