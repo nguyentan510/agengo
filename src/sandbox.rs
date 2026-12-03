@@ -202,18 +202,197 @@ pub fn filter_env(command: &mut Command, extra: &[String]) {
         .envs(kept(std::env::vars(), extra, true));
 }
 
+/// Which kind of plan command is being started: `setup` installs what the
+/// task needs and so may use the network; everything else only checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Setup,
+    Check,
+}
+
+/// Home folders and files that hold credentials. They are hidden from plan
+/// commands in the sandbox.
+const SECRET_PATHS: &[&str] = &[
+    ".ssh",
+    ".aws",
+    ".gnupg",
+    ".kube",
+    ".docker",
+    ".azure",
+    ".config/gh",
+    ".config/gcloud",
+    ".netrc",
+    ".git-credentials",
+];
+
+/// Folders under home that build tools write to; they stay writable if they
+/// exist.
+const CACHE_PATHS: &[&str] = &[".cargo", ".npm", ".cache"];
+
+/// Whether commands from the plan can be put in a sandbox here: Linux with
+/// bubblewrap. (macOS and Windows have no wrapper yet.)
+fn plan_sandbox_unavailable(cwd: &Path) -> Option<String> {
+    let has_bwrap = crate::process::resolve(OsStr::new("bwrap"), cwd).is_some();
+    plan_sandbox_unavailable_for(std::env::consts::OS, has_bwrap)
+}
+
+fn plan_sandbox_unavailable_for(os: &str, bubblewrap: bool) -> Option<String> {
+    match (os, bubblewrap) {
+        ("linux", true) => None,
+        ("linux", false) => Some(
+            "plan commands need bubblewrap to be sandboxed (`sudo apt-get install bubblewrap`)"
+                .into(),
+        ),
+        (other, _) => Some(format!(
+            "plan commands cannot be sandboxed on {other} yet; run agengo on Linux or WSL2, or in a container"
+        )),
+    }
+}
+
+/// The `bwrap` arguments that confine a plan command: the whole file system
+/// read-only except the worktree (and the Git folder of that worktree), a
+/// scratch `/tmp`, the package caches and what the user lists; credential
+/// folders hidden; and no network unless `network` is set.
+fn bwrap_args(
+    worktree: &Path,
+    git_dir: Option<&Path>,
+    home: Option<&Path>,
+    exists: &dyn Fn(&Path) -> bool,
+    network: bool,
+    extra_write: &[String],
+) -> Vec<String> {
+    let text = |path: &Path| path.to_string_lossy().into_owned();
+    let mut args: Vec<String> = [
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+        "--die-with-parent",
+        "--new-session",
+    ]
+    .iter()
+    .map(|part| (*part).to_owned())
+    .collect();
+    let mut bind = |path: &Path| {
+        args.extend(["--bind".into(), text(path), text(path)]);
+    };
+    bind(worktree);
+    if let Some(git_dir) = git_dir {
+        bind(git_dir);
+    }
+    if let Some(home) = home {
+        for name in CACHE_PATHS {
+            let path = home.join(name);
+            if exists(&path) {
+                bind(&path);
+            }
+        }
+    }
+    for wanted in extra_write {
+        let path = match (wanted.strip_prefix("~/"), home) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => Path::new(wanted).to_path_buf(),
+        };
+        if exists(&path) {
+            bind(&path);
+        }
+    }
+    if let Some(home) = home {
+        for name in SECRET_PATHS {
+            let path = home.join(name);
+            if !exists(&path) {
+                continue;
+            }
+            if path.is_dir() {
+                args.extend(["--tmpfs".into(), text(&path)]);
+            } else {
+                args.extend(["--ro-bind".into(), "/dev/null".into(), text(&path)]);
+            }
+        }
+    }
+    if !network {
+        args.push("--unshare-net".into());
+    }
+    args.extend(["--chdir".into(), text(worktree), "--".into()]);
+    args
+}
+
 /// A `setup`, `verify` or other command from the plan. With `sandbox` not
 /// `off` it gets the same short environment as an agent, minus the API keys:
 /// a build or test command has no use for the key that pays for the agent.
-/// The command is not otherwise confined yet.
-pub fn plan_command(command: &[String], cwd: &Path, config: &Config) -> Result<Command> {
+/// On Linux with bubblewrap it also runs confined: it can write only in the
+/// worktree, its Git folder, a scratch `/tmp` and the package caches, cannot
+/// see credential folders, and has no network unless it is a `setup` command
+/// or `sandbox_check_network` is set. Where that is not possible `auto` says so
+/// once and runs it as before, and `strict` refuses.
+pub fn plan_command(
+    command: &[String],
+    cwd: &Path,
+    config: &Config,
+    phase: Phase,
+) -> Result<Command> {
+    let unavailable = if config.sandbox == Sandbox::Off {
+        None
+    } else {
+        plan_sandbox_unavailable(cwd)
+    };
+    plan_command_with(command, cwd, config, phase, unavailable)
+}
+
+fn plan_command_with(
+    command: &[String],
+    cwd: &Path,
+    config: &Config,
+    phase: Phase,
+    unavailable: Option<String>,
+) -> Result<Command> {
     let mut result = crate::process::argv(command, cwd)?;
-    if config.sandbox != Sandbox::Off {
-        result
-            .env_clear()
-            .envs(kept(std::env::vars(), &config.sandbox_env, false));
+    if config.sandbox == Sandbox::Off {
+        return Ok(result);
     }
-    Ok(result)
+    let vars = kept(std::env::vars(), &config.sandbox_env, false);
+    if let Some(reason) = unavailable {
+        if config.sandbox == Sandbox::Strict {
+            bail!("--sandbox strict cannot confine a plan command here: {reason}");
+        }
+        note_once("plan commands", &reason);
+        result.env_clear().envs(vars);
+        return Ok(result);
+    }
+    let git_dir = crate::process::run(
+        Command::new("git")
+            .current_dir(cwd)
+            .args(["rev-parse", "--absolute-git-dir"]),
+        None,
+        Some(10),
+    )
+    .ok()
+    .filter(|output| output.status.success())
+    .map(|output| std::path::PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()));
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let network = phase == Phase::Setup || config.sandbox_check_network;
+    let worktree = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    let mut wrapped = Command::new("bwrap");
+    wrapped
+        .args(bwrap_args(
+            &worktree,
+            git_dir.as_deref(),
+            home.as_deref(),
+            &|path| path.exists(),
+            network,
+            &config.sandbox_write,
+        ))
+        .arg(result.get_program())
+        .args(result.get_args())
+        .current_dir(cwd)
+        .env_clear()
+        .envs(vars);
+    Ok(wrapped)
 }
 
 #[cfg(test)]
@@ -321,16 +500,188 @@ mod tests {
                 sandbox,
                 ..Config::default()
             };
-            let mut command = plan_command(&["env".to_owned()], dir.path(), &config)?;
+            let mut command = plan_command_with(
+                &["env".to_owned()],
+                dir.path(),
+                &config,
+                Phase::Check,
+                Some("no wrapper in this test".into()),
+            )?;
             Ok(String::from_utf8(command.output()?.stdout)?)
         };
         // Cargo fills the test's environment with its own variables.
         assert!(run(Sandbox::Off)?.contains("CARGO_MANIFEST_DIR="));
-        for mode in [Sandbox::Auto, Sandbox::Strict] {
-            let env = run(mode)?;
-            assert!(env.contains("PATH="));
-            assert!(!env.contains("CARGO_MANIFEST_DIR="), "{env}");
+        let env = run(Sandbox::Auto)?;
+        assert!(env.contains("PATH="));
+        assert!(!env.contains("CARGO_MANIFEST_DIR="), "{env}");
+        Ok(())
+    }
+
+    #[test]
+    fn bwrap_confines_writes_hides_secrets_and_closes_the_network() {
+        let exists = |path: &Path| {
+            matches!(
+                path.to_str(),
+                Some("/home/u/.cargo" | "/home/u/.ssh" | "/home/u/.netrc" | "/home/u/data")
+            )
+        };
+        let args = bwrap_args(
+            Path::new("/work/wt"),
+            Some(Path::new("/repo/.git/worktrees/wt")),
+            Some(Path::new("/home/u")),
+            &exists,
+            false,
+            &["~/data".to_owned(), "~/missing".to_owned()],
+        );
+        let joined = args.join(" ");
+        assert!(joined.starts_with("--ro-bind / / --dev /dev --proc /proc --tmpfs /tmp"));
+        for wanted in [
+            "--bind /work/wt /work/wt",
+            "--bind /repo/.git/worktrees/wt /repo/.git/worktrees/wt",
+            "--bind /home/u/.cargo /home/u/.cargo",
+            "--bind /home/u/data /home/u/data",
+            "--ro-bind /dev/null /home/u/.netrc",
+            "--unshare-net",
+            "--chdir /work/wt --",
+        ] {
+            assert!(joined.contains(wanted), "{wanted} missing from {joined}");
         }
+        assert!(!joined.contains("/home/u/missing"));
+        assert!(
+            !joined.contains("--bind /home/u/.ssh"),
+            "secrets are hidden, not bound"
+        );
+        assert_eq!(args.last().map(String::as_str), Some("--"));
+        // With the network allowed, nothing unshares it.
+        let open = bwrap_args(Path::new("/work/wt"), None, None, &exists, true, &[]);
+        assert!(!open.contains(&"--unshare-net".to_owned()));
+    }
+
+    #[test]
+    fn plan_commands_run_through_bwrap_and_strict_refuses_without_it() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let config = |sandbox| Config {
+            sandbox,
+            ..Config::default()
+        };
+        let command = ["make".to_owned(), "test".to_owned()];
+        let wrapped = plan_command_with(
+            &command,
+            dir.path(),
+            &config(Sandbox::Auto),
+            Phase::Check,
+            None,
+        )?;
+        assert_eq!(wrapped.get_program(), "bwrap");
+        let args: Vec<_> = wrapped
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.contains(&"--unshare-net".to_owned()),
+            "checks have no network"
+        );
+        assert_eq!(&args[args.len() - 3..], ["--", "make", "test"]);
+        let setup = plan_command_with(
+            &command,
+            dir.path(),
+            &config(Sandbox::Auto),
+            Phase::Setup,
+            None,
+        )?;
+        assert!(
+            !setup.get_args().any(|a| a == "--unshare-net"),
+            "setup keeps the network"
+        );
+        // Off leaves the command alone; strict refuses what it cannot confine.
+        let plain = plan_command_with(
+            &command,
+            dir.path(),
+            &config(Sandbox::Off),
+            Phase::Check,
+            None,
+        )?;
+        assert_eq!(plain.get_program(), "make");
+        let error = plan_command_with(
+            &command,
+            dir.path(),
+            &config(Sandbox::Strict),
+            Phase::Check,
+            Some("no bwrap".into()),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("no bwrap"), "{error}");
+        assert!(plan_sandbox_unavailable_for("linux", true).is_none());
+        assert!(plan_sandbox_unavailable_for("linux", false)
+            .unwrap()
+            .contains("bubblewrap"));
+        assert!(plan_sandbox_unavailable_for("windows", true)
+            .unwrap()
+            .contains("windows"));
+        Ok(())
+    }
+
+    /// Runs real commands through bubblewrap, so it needs `bwrap` and is run
+    /// by hand: `cargo test real_bwrap -- --ignored`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs bubblewrap"]
+    fn real_bwrap_confines_a_plan_command() -> Result<()> {
+        let git = |dir: &Path, args: &[&str]| -> Result<()> {
+            let status = Command::new("git")
+                .current_dir(dir)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                .args(args)
+                .status()?;
+            anyhow::ensure!(status.success(), "git {args:?} failed");
+            Ok(())
+        };
+        let dir = tempfile::tempdir()?;
+        let repo = dir.path().join("repo");
+        let worktree = dir.path().join("wt");
+        std::fs::create_dir(&repo)?;
+        git(&repo, &["init", "-q"])?;
+        git(&repo, &["commit", "-q", "--allow-empty", "-m", "first"])?;
+        git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                worktree.to_str().unwrap(),
+                "-b",
+                "t1",
+            ],
+        )?;
+        let outside =
+            std::path::PathBuf::from(std::env::var("HOME")?).join("agengo-bwrap-outside.txt");
+        let script = format!(
+            "echo in > inside.txt; echo inside=$?; \
+             echo out > '{outside}' 2>/dev/null; echo outside=$?; \
+             curl -s -m 3 -o /dev/null https://example.com; echo net=$?; \
+             git status --short >/dev/null; echo gitstatus=$?",
+            outside = outside.display()
+        );
+        let command = ["sh".to_owned(), "-c".to_owned(), script];
+        let run = |phase| -> Result<String> {
+            let config = Config {
+                sandbox: Sandbox::Auto,
+                ..Config::default()
+            };
+            let mut wrapped = plan_command(&command, &worktree, &config, phase)?;
+            Ok(String::from_utf8(wrapped.output()?.stdout)?)
+        };
+        let check = run(Phase::Check)?;
+        assert!(check.contains("inside=0"), "{check}");
+        assert!(
+            !check.contains("outside=0"),
+            "wrote outside the worktree: {check}"
+        );
+        assert!(!check.contains("net=0"), "reached the network: {check}");
+        assert!(check.contains("gitstatus=0"), "{check}");
+        assert!(worktree.join("inside.txt").exists());
+        assert!(!outside.exists());
         Ok(())
     }
 }

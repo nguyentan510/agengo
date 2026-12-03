@@ -250,7 +250,12 @@ fn prepare_and_invoke(
     for command in plan.setup.iter().chain(&task.setup) {
         checked(
             run(
-                &mut crate::sandbox::plan_command(command, path, &settings.config)?,
+                &mut crate::sandbox::plan_command(
+                    command,
+                    path,
+                    &settings.config,
+                    crate::sandbox::Phase::Setup,
+                )?,
                 None,
                 Some(timeout),
             )?,
