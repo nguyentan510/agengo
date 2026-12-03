@@ -99,17 +99,7 @@ impl Driver for Claude {
             // for building and checking while the riskiest commands are refused.
             command.args(["--settings", &guard_settings()]);
         }
-        let mut prompt = string_or_empty(&config["instructions"]).to_owned();
-        if role == "build" {
-            prompt.push('\n');
-            prompt.push_str(string_or_empty(
-                &config["handoff_prompts"][request["builder_handoff"].as_str().unwrap_or("commit")],
-            ));
-        }
-        if request["review_scope"] == "integrated" {
-            prompt.push('\n');
-            prompt.push_str(string_or_empty(&config["integrated_prompt"]));
-        }
+        let prompt = super::role_prompt(request, profile);
         Ok(Prepared {
             command,
             stdin: format!("{prompt}\n\n{request}"),

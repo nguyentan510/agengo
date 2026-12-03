@@ -3,14 +3,34 @@ use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use std::{env, ffi::OsStr, path::Path};
 
+/// Resolve `--agent`. `None` is Claude Code. A name from `specs/agents.yaml`
+/// (`codex`, `agy`) is kept as the name; anything else is the path of a custom
+/// adapter.
 pub fn executable(agent: Option<&str>) -> Result<Option<String>> {
-    let found =
-        crate::process::resolve(OsStr::new(agent.unwrap_or("claude")), &env::current_dir()?);
+    let cwd = env::current_dir()?;
+    if let Some(name) = agent {
+        if let Some(program) = driver::known_program(name) {
+            if crate::process::resolve(OsStr::new(&program), &cwd).is_none() {
+                bail!("{name} is not on PATH (agengo runs `{program}`); install it, or pick another --agent");
+            }
+            if driver::is_experimental(name) {
+                eprintln!("agengo: note: support for {name} is experimental; its flags come from its documentation and have not been tried against a signed-in {name}");
+            }
+            return Ok(Some(name.to_owned()));
+        }
+    }
+    let found = crate::process::resolve(OsStr::new(agent.unwrap_or("claude")), &cwd);
     match (found, agent) {
         (Some(path), Some(_)) => Ok(Some(path.to_string_lossy().into())),
         (Some(_), None) => Ok(None),
-        (None, Some(agent)) => bail!("agent executable not found: {agent}"),
-        (None, None) => bail!("Claude Code is not on PATH; install it or pass --agent EXECUTABLE"),
+        (None, Some(agent)) => bail!(
+            "agent executable not found: {agent} (agents known by name: claude, {})",
+            driver::known_agents().join(", ")
+        ),
+        (None, None) => bail!(
+            "Claude Code is not on PATH; install it or pass --agent EXECUTABLE (or --agent {})",
+            driver::known_agents().join(" or --agent ")
+        ),
     }
 }
 
@@ -124,6 +144,8 @@ fn authentication_failure(text: &str) -> bool {
         "oauth token has expired",
         "credit balance is too low",
         "codex login",
+        "please set an auth method",
+        "authentication required",
     ]
     .iter()
     .any(|pattern| text.contains(pattern))
@@ -186,50 +208,60 @@ fn drive(
     usage: &mut Option<Value>,
 ) -> Result<Value> {
     let mut prepared = driver.prepare(request, profile)?;
-    prepared.command.current_dir(cwd);
-    if auth == Auth::Subscription {
-        for variable in API_KEY_VARIABLES {
-            prepared.command.env_remove(variable);
+    let mut asked_again = false;
+    loop {
+        prepared.command.current_dir(cwd);
+        if auth == Auth::Subscription {
+            for variable in API_KEY_VARIABLES {
+                prepared.command.env_remove(variable);
+            }
         }
-    }
-    let output = run(
-        &mut prepared.command,
-        Some(prepared.stdin.as_bytes()),
-        Some(timeout),
-    )?;
-    let mut result: Value = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
-    // Read usage before any error check: failed attempts are billed too.
-    *usage = driver.usage(&mut result);
-    if let Some(message) = driver.reported_error(&result) {
-        if authentication_failure(&message) {
-            return Err(authentication_action(agent, auth, &message).into());
+        let output = run(
+            &mut prepared.command,
+            Some(prepared.stdin.as_bytes()),
+            Some(timeout),
+        )?;
+        let mut result = driver.parse(&output.stdout);
+        // Read usage before any error check: failed attempts are billed too.
+        *usage = crate::usage::combine(usage.take(), driver.usage(&mut result));
+        if let Some(message) = driver.reported_error(&result) {
+            if authentication_failure(&message) {
+                return Err(authentication_action(agent, auth, &message).into());
+            }
+            bail!("{message}");
         }
-        bail!("{message}");
-    }
-    if !output.status.success() {
-        let error = String::from_utf8_lossy(if output.stderr.is_empty() && result.is_null() {
-            &output.stdout
-        } else {
-            &output.stderr
-        });
-        let mut tail: Vec<_> = error.trim().chars().rev().take(2400).collect();
-        tail.reverse();
-        let message = format!(
-            "{} exited with code {}\n{}",
-            driver.name(),
-            output.status.code().unwrap_or(-1),
-            tail.into_iter().collect::<String>()
-        );
-        if authentication_failure(&message) {
-            return Err(authentication_action(agent, auth, &message).into());
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(if output.stderr.is_empty() && result.is_null() {
+                &output.stdout
+            } else {
+                &output.stderr
+            });
+            let mut tail: Vec<_> = error.trim().chars().rev().take(2400).collect();
+            tail.reverse();
+            let message = format!(
+                "{} exited with code {}\n{}",
+                driver.name(),
+                output.status.code().unwrap_or(-1),
+                tail.into_iter().collect::<String>()
+            );
+            if authentication_failure(&message) {
+                return Err(authentication_action(agent, auth, &message).into());
+            }
+            bail!("{message}");
         }
-        bail!("{message}");
+        let reply = driver.reply(result);
+        if !reply.is_object() && !asked_again {
+            if let Some(next) = driver.retry(request, profile) {
+                prepared = next?;
+                asked_again = true;
+                continue;
+            }
+        }
+        if !reply.is_object() {
+            bail!("agent did not return a structured result");
+        }
+        return Ok(reply);
     }
-    let result = driver.reply(result);
-    if !result.is_object() {
-        bail!("agent did not return a structured result");
-    }
-    Ok(result)
 }
 
 pub fn existing_source(path: &Path) -> Result<String> {
@@ -494,6 +526,156 @@ mod tests {
             "agent did not return a structured result"
         );
         Ok(())
+    }
+
+    /// A script that records its arguments and stdin, then prints `output`.
+    #[cfg(unix)]
+    fn recording_agent(directory: &Path, output: &str) -> Result<std::path::PathBuf> {
+        let script = directory.join("agent");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nn=$(cat '{0}/count' 2>/dev/null || echo 0)\nn=$((n+1))\necho $n > '{0}/count'\n\
+                 for a in \"$@\"; do printf '%s\\n' \"$a\"; done > \"{0}/args$n\"\ncat > \"{0}/stdin$n\"\n\
+                 cat <<'AGENT_OUTPUT'\n{1}\nAGENT_OUTPUT\n",
+                directory.display(),
+                output
+            ),
+        )?;
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        Ok(script)
+    }
+
+    #[cfg(unix)]
+    fn drive_text(name: &str, script: &Path, role: &str, directory: &Path) -> Result<Value> {
+        let agent = driver::Text::with_program(name, script.into());
+        let profile = crate::contract::profile(None)?;
+        drive(
+            &agent,
+            Some(name),
+            Auth::Subscription,
+            &json!({"role": role, "builder_handoff": "commit"}),
+            directory,
+            30,
+            &profile,
+            &mut None,
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_is_started_per_role_and_its_final_message_is_read() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let script = recording_agent(
+            directory.path(),
+            "I looked at it.\n```json\n{\"status\":\"pass\",\"summary\":\"ok\"}\n```",
+        )?;
+        let reply = drive_text("codex", &script, "review", directory.path())?;
+        assert_eq!(reply, json!({"status": "pass", "summary": "ok"}));
+        let args = std::fs::read_to_string(directory.path().join("args1"))?;
+        assert_eq!(
+            args.lines().collect::<Vec<_>>(),
+            [
+                "exec",
+                "--sandbox",
+                "read-only",
+                "--skip-git-repo-check",
+                "-"
+            ]
+        );
+        let stdin = std::fs::read_to_string(directory.path().join("stdin1"))?;
+        let profile = crate::contract::profile(None)?;
+        let instructions = profile["roles"]["review"]["instructions"].as_str().unwrap();
+        assert!(stdin.starts_with(instructions));
+        assert!(stdin.contains(r#"{"builder_handoff":"commit","role":"review"}"#));
+        assert!(stdin.contains("reply with exactly one JSON object"));
+        assert!(
+            stdin.contains("\"changes_requested\""),
+            "the schema is in the prompt"
+        );
+
+        drive_text("codex", &script, "build", directory.path())?;
+        let args = std::fs::read_to_string(directory.path().join("args2"))?;
+        assert!(
+            args.contains("workspace-write") && !args.contains("read-only"),
+            "{args}"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_without_json_is_asked_for_once_more() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let script = directory.path().join("agent");
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\ncat > '{0}/stdin'\nif [ -e '{0}/asked' ]; then echo '{{\"status\":\"pass\",\"summary\":\"ok\"}}'; \
+                 else touch '{0}/asked'; echo 'All good, nothing to report.'; fi\n",
+                directory.path().display()
+            ),
+        )?;
+        std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        let reply = drive_text("codex", &script, "review", directory.path())?;
+        assert_eq!(reply, json!({"status": "pass", "summary": "ok"}));
+        let stdin = std::fs::read_to_string(directory.path().join("stdin"))?;
+        assert!(stdin.contains("did not contain the JSON object"), "{stdin}");
+
+        let silent = recording_agent(directory.path(), "no json at all")?;
+        let error = drive_text("codex", &silent, "review", directory.path()).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "agent did not return a structured result"
+        );
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("count"))?.trim(),
+            "2",
+            "it asks once, not forever"
+        );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_gets_the_prompt_as_an_argument_and_returns_json_in_response() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let envelope = r#"{"status":"SUCCESS","response":"Done: {\"status\":\"pass\",\"summary\":\"ok\"}","usage":{"input_tokens":5}}"#;
+        let script = recording_agent(directory.path(), envelope)?;
+        let reply = drive_text("agy", &script, "review", directory.path())?;
+        assert_eq!(reply, json!({"status": "pass", "summary": "ok"}));
+        let args = std::fs::read_to_string(directory.path().join("args1"))?;
+        let args: Vec<&str> = args.splitn(4, '\n').collect();
+        assert_eq!(&args[..3], ["--output-format", "json", "-p"]);
+        assert!(args[3].contains(r#"{"builder_handoff":"commit","role":"review"}"#));
+        assert_eq!(
+            std::fs::read_to_string(directory.path().join("stdin1"))?,
+            ""
+        );
+
+        // Errors the agent reports in its envelope, and a missing login.
+        let failed = recording_agent(
+            directory.path(),
+            r#"{"status":"ERROR","error":"unknown model: nope"}"#,
+        )?;
+        let error = drive_text("agy", &failed, "review", directory.path()).unwrap_err();
+        assert_eq!(error.to_string(), "unknown model: nope");
+        let login = recording_agent(
+            directory.path(),
+            r#"{"status":"ERROR","error":"authentication required"}"#,
+        )?;
+        let error = drive_text("agy", &login, "review", directory.path()).unwrap_err();
+        assert!(error.downcast_ref::<Action>().is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn agents_known_by_name_are_resolved_by_name() {
+        assert_eq!(driver::known_program("codex").as_deref(), Some("codex"));
+        assert_eq!(driver::known_program("agy").as_deref(), Some("agy"));
+        assert_eq!(driver::known_program("claude"), None);
+        assert_eq!(driver::known_program("./codex"), None);
+        assert!(label(Some("codex"), Auth::Subscription).contains("agent codex "));
     }
 
     #[test]
