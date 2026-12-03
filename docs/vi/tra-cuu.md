@@ -63,8 +63,8 @@ pending → building → [verifying] → ready_review → reviewing → passed �
 ```
 
 1. **Build.** Builder làm việc trong worktree mới, trên nhánh `af-work/<run>/<task>/<attempt>`. Có hai chế độ bàn giao:
-   - `worktree` (mặc định với Claude Code): Builder chỉ sửa file. agengo tự ghi lại thay đổi thành commit và ghim nó tại `refs/agengo/builds/...`.
-   - `commit` (mặc định với `--agent`): Builder tự commit lên nhánh được giao.
+   - `worktree` (mặc định với Claude Code và Codex): Builder chỉ sửa file. agengo tự ghi lại thay đổi thành commit và ghim nó tại `refs/agengo/builds/...`.
+   - `commit` (mặc định với adapter tuỳ biến hoặc `--agent agy`): Builder tự commit lên nhánh được giao.
 2. **Kiểm tra bản build.** `setup` và `verify` của việc chạy trên commit ứng viên, trong worktree sạch. Reviewer chỉ nhận commit đã đạt bước này.
 3. **Review.** Reviewer phải trả lời đúng SHA được giao. Nếu yêu cầu sửa, các finding (`F-01`…) được chuyển cho Builder ở lượt sau. Mỗi finding có mức độ nghiêm trọng: `critical` và `high` chặn task, còn `medium` và `low` được ghi với trạng thái `advisory` trong `status --json` và không gửi lại cho Builder. Review vẫn có thể pass khi có finding advisory. Quá `--review-limit` lượt thì run hỏi ý bạn.
 4. **Tích hợp.** agengo chạy `merge --no-ff` vào `af/<run>`, rồi chạy `verify` của việc và `integration_verify`. Lỗi tích hợp được giao lại cho Builder; quá `--gate-limit` lần thì hỏi ý bạn.
@@ -256,9 +256,11 @@ Khác với adapter, các agent này không bị yêu cầu trả JSON ra stdout
 
 - `off`: không sandbox từ agengo, môi trường truyền nguyên vẹn.
 - `auto`: Bash của Claude Code chạy trong sandbox của nó khi khởi động được (nếu không thì in một ghi chú); agent khác in ghi chú là không có sandbox; agent chỉ nhận một danh sách ngắn biến môi trường.
-- `strict`: như `auto`, nhưng sandbox không khởi động được thì dừng lượt đó, và agent mà agengo không đảm bảo được (Codex, `agy`, adapter tuỳ biến) bị từ chối.
+- `strict`: như `auto`, nhưng sandbox không khởi động được thì dừng lượt đó, và agent mà agengo không đảm bảo được bị từ chối: `agy` (nó lặng lẽ bỏ qua `--sandbox` khi sandbox không có) và adapter tuỳ biến luôn bị từ chối, còn Codex được chấp nhận ở nơi sandbox của nó khởi động được (macOS, Windows, Linux có `bwrap`). Với `agy`, `auto` và `strict` thêm cờ `--sandbox`.
 
 Với Claude Code, Builder, Reviewer và verifier nhận `--settings` có `sandbox.enabled`, `failIfUnavailable`, `allowUnsandboxedCommands: false`, không cho host mạng nào, cùng các luật chặn ở trên. Sandbox cho lệnh shell ghi trong worktree và thư mục tạm; `git commit` vẫn chạy vì ghi vào `.git` chung được phép (`hooks/` và `config` chỉ đọc). Cần `bubblewrap` và `socat` trên Linux và WSL2, dùng Seatbelt trên macOS, không có trên Windows native. Nó chỉ bao Bash: tool Read, Edit, Write theo luật quyền, và đọc được gần cả máy. `agengo doctor` cho biết có dùng được không.
+
+Sandbox của Codex luôn áp dụng cho agent agengo gọi theo tên (`read-only` cho vai chỉ đọc, `workspace-write` cho Builder; `.git` chỉ đọc, mạng đóng). Vì `.git` của worktree nằm ngoài workspace, với `--agent codex` agengo mặc định `--builder-handoff worktree` để chính agengo commit.
 
 Ở `auto` và `strict`, agent nhận `PATH`, `HOME`, locale, thư mục tạm, proxy, chứng chỉ, thư mục công cụ phổ biến (`CARGO_HOME`, `GOPATH`…) và biến bắt đầu bằng `CLAUDE`, `CODEX`, `ANTIGRAVITY`, `AGY_`, `ANTHROPIC_`, `OPENAI_`, `GEMINI_`, `XDG_`, `LC_`. Token như `GITHUB_TOKEN`, `AWS_*`, `NPM_TOKEN` không đi qua; thêm tên cần dùng vào `sandbox_env:` trong `.agengo/config.yaml`. Lệnh trong plan (`setup`, `verify`…) cũng nhận danh sách ngắn này ở `auto` và `strict`, không kèm biến API key; thêm thứ chúng cần (ví dụ `NPM_TOKEN`) vào `sandbox_env:`. Ngoài ra chúng chưa bị giam: vẫn ghi được mọi nơi bạn ghi được và dùng mạng.
 

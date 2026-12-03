@@ -61,8 +61,8 @@ pending → building → [verifying] → ready_review → reviewing → passed �
 ```
 
 1. **Build.** The Builder works in a fresh worktree on branch `af-work/<run>/<task>/<attempt>`. There are two handoff modes:
-   - `worktree` (default with Claude Code): the Builder only edits files. agengo captures the changes as a commit and pins it at `refs/agengo/builds/...`.
-   - `commit` (default with `--agent`): the Builder commits to its assigned branch.
+   - `worktree` (default with Claude Code and Codex): the Builder only edits files. agengo captures the changes as a commit and pins it at `refs/agengo/builds/...`.
+   - `commit` (default with a custom adapter or `--agent agy`): the Builder commits to its assigned branch. `--agent codex` defaults to `worktree` (see [Sandbox](#sandbox)).
 2. **Verify.** The task's `setup` and `verify` commands run on the candidate commit in a clean worktree. The Reviewer only sees commits that pass.
 3. **Review.** The Reviewer must report on exactly the SHA it was given. Requested changes become findings (`F-01`, …) that the next Builder attempt receives. Each finding has a severity: `critical` and `high` findings block the task, while `medium` and `low` findings are recorded with state `advisory` in `status --json` and do not go back to the Builder. A review can pass with advisory findings. After `--review-limit` rounds, the run asks you.
 4. **Integrate.** agengo runs `merge --no-ff` into `af/<run>`, then the task's `verify` and `integration_verify`. Integration failures go back to the Builder; after `--gate-limit` failures, the run asks you.
@@ -251,15 +251,17 @@ Unlike an adapter, these agents are not asked for JSON on stdout. agengo sends t
 
 `--sandbox off|auto|strict` (on any command; or `sandbox:` in `.agengo/config.yaml`, and `--sandbox` wins) says how far agengo goes to confine the agents it starts. The default is `off`, which behaves as before.
 
-| Mode | Claude Code | Codex | `agy` and custom adapters | Environment |
-|---|---|---|---|---|
-| `off` | no sandbox | its own `--sandbox` option, as always | none | passed unchanged |
-| `auto` | Bash runs in Claude Code's sandbox when it can start; otherwise one note says so | as `off` | one note says there is no sandbox | only a short list |
-| `strict` | as `auto`, and a sandbox that cannot start stops the attempt | refused: agengo cannot check Codex's sandbox yet | refused | only a short list |
+| Mode | Claude Code | Codex | `agy` | Custom adapters | Environment |
+|---|---|---|---|---|---|
+| `off` | no sandbox | its own `--sandbox` option, as always | none | none | passed unchanged |
+| `auto` | Bash runs in Claude Code's sandbox when it can start; otherwise one note says so | as `off`; one note if its sandbox may not start (no `bwrap` on Linux) | `--sandbox` is added; one note says agengo cannot check it | one note says there is no sandbox | only a short list |
+| `strict` | as `auto`, and a sandbox that cannot start stops the attempt | allowed where its sandbox can start (macOS, Windows, Linux with `bwrap`), otherwise refused | refused: agy ignores `--sandbox` silently when its sandbox is unavailable | refused | only a short list |
 
 With Claude Code, the Builder, Reviewer and verifier get `--settings` with `sandbox.enabled`, `failIfUnavailable` and `allowUnsandboxedCommands: false`, no allowed network hosts, and the deny rules above. Its sandbox lets shell commands write in the worktree and a temporary directory, and `git commit` still works in a worktree because writes to the shared `.git` are allowed (Claude Code keeps `hooks/` and `config` there read-only). It needs `bubblewrap` and `socat` on Linux and WSL2, uses Seatbelt on macOS, and does not exist on native Windows. It covers Bash only: the Read, Edit and Write tools follow permission rules, and it reads most of the machine. `agengo doctor` says whether it is available.
 
-The environment an agent receives in `auto` and `strict` holds `PATH`, `HOME`, locale, temporary-directory, proxy and certificate variables, common toolchain homes (`CARGO_HOME`, `GOPATH`, …), and variables starting with `CLAUDE`, `CODEX`, `ANTIGRAVITY`, `AGY_`, `ANTHROPIC_`, `OPENAI_`, `GEMINI_`, `XDG_` or `LC_`. Tokens such as `GITHUB_TOKEN`, `AWS_*` and `NPM_TOKEN` are left out; list names you need under `sandbox_env:` in `.agengo/config.yaml` (`sandbox_env: [NPM_TOKEN]`). `--auth subscription` still removes API key variables. Plan commands (`setup`, `verify`, …) get the same short list in `auto` and `strict`, without API key variables, so a build or test command does not see the key that pays for the agent; add what they need (for example `NPM_TOKEN`) to `sandbox_env:`. They are not otherwise confined yet: they can still write anywhere you can and use the network.
+The environment an agent receives in `auto` and `strict` holds `PATH`, `HOME`, locale, temporary-directory, proxy and certificate variables, common toolchain homes (`CARGO_HOME`, `GOPATH`, …), and variables starting with `CLAUDE`, `CODEX`, `ANTIGRAVITY`, `AGY_`, `ANTHROPIC_`, `OPENAI_`, `GEMINI_`, `XDG_` or `LC_`. Tokens such as `GITHUB_TOKEN`, `AWS_*` and `NPM_TOKEN` are left out; list names you need under `sandbox_env:` in `.agengo/config.yaml` (`sandbox_env: [NPM_TOKEN]`). `--auth subscription` still removes API key variables. Codex's own sandbox always applies to the agents agengo starts by name: `read-only` for the roles that only read and `workspace-write` for the Builder, which keeps `.git` read-only and the network closed. Because a worktree's `.git` lies outside the workspace, agengo defaults to `--builder-handoff worktree` with `--agent codex`, so agengo makes the commit.
+
+Plan commands (`setup`, `verify`, …) get the same short list in `auto` and `strict`, without API key variables, so a build or test command does not see the key that pays for the agent; add what they need (for example `NPM_TOKEN`) to `sandbox_env:`. They are not otherwise confined yet: they can still write anywhere you can and use the network.
 
 ### Claude Code
 

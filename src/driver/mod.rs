@@ -83,6 +83,18 @@ pub fn known_program(name: &str) -> Option<String> {
 }
 
 /// Whether `name` is experimental: its flags come from documentation only.
+/// How the Builder hands over its work when `--builder-handoff` is not given:
+/// the agent's own default from `specs/agents.yaml`, else `commit`.
+pub fn default_handoff(agent: &str) -> &'static str {
+    match text::templates()
+        .get(agent)
+        .and_then(|t| t.handoff.as_deref())
+    {
+        Some("worktree") => "worktree",
+        _ => "commit",
+    }
+}
+
 pub fn is_experimental(name: &str) -> bool {
     text::templates().get(name).is_some_and(|t| t.experimental)
 }

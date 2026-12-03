@@ -33,6 +33,13 @@ pub struct Template {
     read_write: Vec<String>,
     #[serde(default)]
     extra: Vec<String>,
+    /// Added when `--sandbox` is `auto` or `strict`.
+    #[serde(default)]
+    sandbox: Vec<String>,
+    /// How the Builder hands over its work when the user does not say:
+    /// `worktree` or `commit` (the default).
+    #[serde(default)]
+    pub handoff: Option<String>,
     /// Arguments that set the model, followed by its name.
     #[serde(default)]
     model_flag: Vec<String>,
@@ -140,6 +147,9 @@ impl Text {
             &template.read_only
         });
         command.args(&template.extra);
+        if pick.sandbox != crate::config::Sandbox::Off {
+            command.args(&template.sandbox);
+        }
         if let Some(model) = &pick.model {
             if template.model_flag.is_empty() {
                 eprintln!("agengo: note: {} has no model setting here, so the model `{model}` is not passed", self.name);
@@ -199,16 +209,19 @@ impl Driver for Text {
     }
 
     fn sandbox_support(&self) -> crate::sandbox::Support {
-        use crate::sandbox::Support;
-        if self
-            .template()
-            .read_only
-            .iter()
-            .any(|flag| flag == "--sandbox")
-        {
-            Support::Unchecked(
-                "agengo passes its own --sandbox option and cannot check that it works; Codex on Linux needs bubblewrap".into(),
-            )
+        use crate::sandbox::{self, Support};
+        let template = self.template();
+        let cwd = std::env::current_dir().unwrap_or_default();
+        if template.read_only.iter().any(|flag| flag == "--sandbox") {
+            // agengo always passes `--sandbox`; what is left to say is
+            // whether it can start here.
+            sandbox::codex_support(&cwd)
+        } else if !template.sandbox.is_empty() {
+            Support::Unchecked(format!(
+                "{} ignores {} without a message when its sandbox is not available, so agengo cannot tell whether it is in force",
+                self.name,
+                template.sandbox.join(" ")
+            ))
         } else {
             Support::Unavailable(format!(
                 "agengo has no sandbox option for {} yet; run agengo in a container or VM",

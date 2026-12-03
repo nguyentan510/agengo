@@ -649,8 +649,7 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
     let mode = match args.builder_handoff {
         Some(Handoff::Commit) => "commit",
         Some(Handoff::Worktree) => "worktree",
-        None if agent.is_some() => "commit",
-        None => "worktree",
+        None => agent.as_deref().map_or("worktree", driver::default_handoff),
     };
     // Without --id the run is named after the plan file, so the plan, the
     // branch af/<run-id> and the reports share one name.

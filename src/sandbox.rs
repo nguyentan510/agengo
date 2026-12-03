@@ -42,6 +42,26 @@ pub fn claude_support(cwd: &Path) -> Support {
     claude_support_for(std::env::consts::OS, has("bwrap"), has("socat"))
 }
 
+/// Whether Codex's sandbox can run here. It is built in on macOS and Windows;
+/// on Linux and WSL2 it uses bubblewrap, and without `bwrap` on PATH it falls
+/// back to a bundled helper that needs unprivileged user namespaces, which
+/// agengo cannot check.
+pub fn codex_support(cwd: &Path) -> Support {
+    let bubblewrap = crate::process::resolve(OsStr::new("bwrap"), cwd).is_some();
+    codex_support_for(std::env::consts::OS, bubblewrap)
+}
+
+fn codex_support_for(os: &str, bubblewrap: bool) -> Support {
+    match os {
+        "macos" | "windows" => Support::Enforced,
+        "linux" if bubblewrap => Support::Enforced,
+        "linux" => Support::Unchecked(
+            "Codex's sandbox on Linux uses bubblewrap (`sudo apt-get install bubblewrap`); without it Codex falls back to a helper that needs user namespaces, which agengo cannot check".into(),
+        ),
+        other => Support::Unchecked(format!("agengo does not know whether Codex's sandbox works on {other}")),
+    }
+}
+
 fn claude_support_for(os: &str, bubblewrap: bool, socat: bool) -> Support {
     match os {
         "macos" => Support::Enforced,
@@ -264,6 +284,17 @@ mod tests {
         assert!(claude_support_for("windows", true, true)
             .reason()
             .contains("WSL2"));
+    }
+
+    #[test]
+    fn codex_sandbox_support_by_platform() {
+        assert!(codex_support_for("windows", false).is_enforced());
+        assert!(codex_support_for("macos", false).is_enforced());
+        assert!(codex_support_for("linux", true).is_enforced());
+        assert!(!codex_support_for("linux", false).is_enforced());
+        assert!(codex_support_for("linux", false)
+            .reason()
+            .contains("bubblewrap"));
     }
 
     #[test]
