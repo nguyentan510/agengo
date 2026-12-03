@@ -10,7 +10,7 @@
 mod claude;
 mod custom;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub use claude::guard_settings;
 pub use claude::Claude;
 
