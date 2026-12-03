@@ -13,7 +13,8 @@ agengo is one Rust binary (`src/main.rs` and 19 modules, about 11,700 lines) wit
 | `contract.rs` | Validation of plans and role catalogs against the schemas in `specs/`, identifier and scope-path rules, `owns` overlap tests, embeds `specs/state.sql` and built-in prompts |
 | `plan.rs` | Typed view (`Plan`, `Task`, `Quality`, …) of a plan that `contract` has validated |
 | `agent.rs` | Typed `Assignment` (the request sent to an agent) and `Outcome` (the reply), with checks on reply fields |
-| `adapter.rs` | Starts the agent process: Claude Code by default, or `--agent EXECUTABLE`; chooses the tools per role; hides API-key variables in `subscription` mode |
+| `adapter.rs` | Starts the agent process and reads its result: runs it with a timeout, hides API-key variables in `subscription` mode, reads usage before errors, and turns login problems into an action request |
+| `driver/` | What differs between agents, behind one `Driver` trait: `claude.rs` (Claude Code by default; the tools and permissions per role) and `custom.rs` (`--agent EXECUTABLE`, the JSON adapter protocol) |
 | `process.rs` | Running commands with timeouts, output limits and process groups (Job Objects on Windows); the `Repo` type; Git helpers that ignore hooks |
 | `store.rs` | The SQLite connection, the per-run lock, settings, and notices (requests) as rows |
 | `engine.rs` | The coordinator: schedules tasks, dispatches Builders and Reviewers, runs checks, integrates, runs final steps and delivers |
