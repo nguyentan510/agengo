@@ -34,7 +34,7 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 | `spec --idea I` / `spec FILE` | Turn an idea into a spec by answering questions (`--answer Q-n=…`, `--decision`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`, `--force` to replace an existing spec file). Exit `2` while questions are open |
 | `plan --file F` / `--goal G` / `--from F` / `--spec S` | Validate a plan, or have the agent draft one (`--brief`, `--format yaml`, `--context`; `--stories` and `--approve-spec CODE` with `--spec`). Exit `2` when a `--spec` draft has questions |
 | `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run. Without `--id`, a plan kept in `.agengo/plans/` whose file name is a valid run ID names the run (`.agengo/plans/p1-admin.yaml` → `p1-admin`); otherwise agengo generates one, so rerunning a reused `plan.yaml` still works. If that run or its branch `af/<id>` already exists, pass `--id` (or `agengo resume <id>`). Before any agent starts, it prints the agent, how it logs in, the handoff mode, jobs, limits and timeout. Other options: `--review-limit` (default 3), `--gate-limit` (default 2), `--timeout` seconds per agent attempt (default 900), `--builder-handoff worktree\|commit`, `--agent`, `--auth subscription\|api` (default `subscription`, see [Authentication](guide.md#authentication)), `--roles`, `--await-approval` |
-| `resume ID` | Continue or recover a run |
+| `resume ID [--agent A]` | Continue or recover a run. `--agent` continues it with another agent (`claude`, `codex`, `agy` or a custom adapter path) and stores that choice, for when the one it started with is unavailable. Without it the run keeps its agent, and the command says so when that agent is not installed |
 | `resume ID --task T` / `pause ID --task T` | Unpause / pause one task |
 | `status ID [--json]` | Plan, task states, requests and evidence (`--json` includes every attempt's request and result). When a run is marked `running` but no agengo process drives it (its coordinator was killed or the machine restarted), it says so, lists attempts left marked active as stalled, and prints `agengo resume ID`; `--json` adds `driven` and `resume_command`. Read-only: it never resumes the run itself |
 | `status ID --watch [--interval SECONDS]` | Print the status and the attempts and cost so far every 10 seconds (or SECONDS). Stops when the run is delivered or failed, a request waits for you, no agengo process drives the run, or on Ctrl+C. Read-only |
@@ -45,9 +45,10 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 | `metrics ID [--json]` | Time, tokens and cost per role, per task and in total; rework count; reliability figures (see [Metrics](#metrics)) |
 | `metrics --all [--json]` | One row per run in the state database, a combined row and per-model rows (see [Metrics](#metrics)) |
 | `clean ID` | Remove the run's worktrees, and its temporary refs once the run is delivered |
+| `agent` / `agent use NAME` | List the coding agents installed and the one commands will use, or choose one for this repository in `.agengo/config.yaml` (`agent: NAME`). `agent use auto` removes the choice. See [Choosing the agent](#choosing-the-agent) |
 | `roles [--file F]` | Validate a custom role catalog and its prompts |
 | `init [--no-agents-md]` | Install the agengo skill and an `AGENTS.md` section, and create `.agengo/principles.md` and `.agengo/plans/` (see [Agent integration](guide.md#agent-integration)) |
-| `doctor` | Check git (2.31+, identity), that the repository has commits and a clean tree, that every file `init` writes is present (with the fix for a missing one), and that Claude Code is on `PATH` and logged in. Exits 1 if a run would fail |
+| `doctor` | Check git (2.31+, identity), that the repository has commits and a clean tree, that every file `init` writes is present (with the fix for a missing one), and which coding agents are installed (Claude Code, Codex, Antigravity), which one commands will use, and that Claude Code is logged in when it is that one. Exits 1 if a run would fail |
 
 `-C <dir>` (`--repo`) selects the repository; the default is the current directory.
 
@@ -209,6 +210,17 @@ Mapping from common providers (field names as in each provider's API):
 | `cache_write_tokens` | `cache_creation_input_tokens` | — | — | — | — |
 
 If your agent calls a model several times in one attempt, sum the values before returning them.
+
+### Choosing the agent
+
+agengo does not fix an agent when it is installed. Each command that starts one (`spec`, `plan`, `run`) picks it, in this order:
+
+1. `--agent NAME` (`claude`, `codex`, `agy` or the path of a custom adapter).
+2. The environment variable `AGENGO_AGENT`, with the same values.
+3. `agent: NAME` in `.agengo/config.yaml`, which `agengo agent use NAME` writes. `auto`, or no value, goes to the next step.
+4. The only agent installed: of `claude`, `codex` and `agy`, the one whose program is on `PATH`. A note says which was used, except for Claude Code.
+
+With none installed agengo says what to install. With **several installed and none chosen** it stops and does not guess, because the choice decides which login is used and who is billed. A run stores the agent it started with; `agengo resume ID --agent NAME` continues it with another one.
 
 ### Agents known by name
 

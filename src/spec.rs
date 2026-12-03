@@ -239,7 +239,7 @@ pub fn execute(cwd: &Path, command: Command) -> Result<i32> {
         let finalize = round >= max_rounds || command.proceed;
         let repo = Repo::open(cwd)?;
         let profile = contract::profile(command.roles.as_deref())?;
-        let agent = adapter::executable(command.agent.as_deref())?;
+        let agent = adapter::select(command.agent.as_deref(), &repo.root)?;
         let request = json!({
             "schema_version": 1,
             "role": "specify",

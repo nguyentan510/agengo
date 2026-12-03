@@ -36,7 +36,7 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 | `spec --idea I` / `spec FILE` | Biến ý tưởng thành spec bằng cách trả lời câu hỏi (`--answer Q-n=…`, `--decision`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`, `--force` để ghi đè file spec có sẵn). Exit `2` khi còn câu hỏi |
 | `plan --file F` / `--goal G` / `--from F` / `--spec S` | Xác thực kế hoạch, hoặc nhờ agent soạn (`--brief`, `--format yaml`, `--context`; `--stories` và `--approve-spec MÃ` đi với `--spec`). Exit `2` khi bản nháp từ `--spec` còn câu hỏi |
 | `run PLAN [--id ID] [--jobs N] [--base REV]` | Bắt đầu run. Không có `--id` thì kế hoạch nằm trong `.agengo/plans/` có tên file là run ID hợp lệ sẽ đặt tên cho run (`.agengo/plans/p1-admin.yaml` → `p1-admin`); nếu không agengo tự sinh, nên chạy lại một `plan.yaml` dùng lại vẫn được. Nếu run đó hoặc nhánh `af/<id>` đã có, hãy truyền `--id` (hoặc `agengo resume <id>`). Trước khi agent nào chạy, lệnh in ra agent, cách đăng nhập, chế độ bàn giao, số job, các giới hạn và timeout. Các tuỳ chọn khác: `--review-limit` (mặc định 3), `--gate-limit` (mặc định 2), `--timeout` giây cho mỗi lượt agent (mặc định 900), `--builder-handoff worktree\|commit`, `--agent`, `--roles`, `--await-approval` |
-| `resume ID` | Tiếp tục hoặc phục hồi run |
+| `resume ID [--agent A]` | Tiếp tục hoặc phục hồi run. `--agent` tiếp tục run bằng agent khác (`claude`, `codex`, `agy` hoặc đường dẫn adapter tuỳ biến) và lưu lựa chọn đó, dùng khi agent ban đầu không còn dùng được. Không có cờ thì run giữ agent của nó, và lệnh báo nếu agent đó chưa được cài |
 | `resume ID --task T` / `pause ID --task T` | Bỏ tạm dừng / tạm dừng một việc |
 | `status ID [--json]` | Kế hoạch, trạng thái việc, yêu cầu, bằng chứng (`--json` có đủ request/result của từng lượt). Khi run đang ở trạng thái `running` mà không còn tiến trình agengo nào điều khiển (coordinator bị tắt hoặc máy khởi động lại), lệnh báo rõ điều đó, liệt kê các lượt còn đánh dấu active là bị treo, và in `agengo resume ID`; `--json` thêm `driven` và `resume_command`. Chỉ đọc: không bao giờ tự resume run |
 | `status ID --watch [--interval GIÂY]` | In lại trạng thái, số lượt và chi phí đến lúc đó mỗi 10 giây (hoặc GIÂY). Dừng khi run đã bàn giao hoặc thất bại, có yêu cầu chờ bạn, không còn tiến trình agengo nào điều khiển run, hoặc khi nhấn Ctrl+C. Chỉ đọc |
@@ -48,7 +48,8 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 | `metrics --all [--json]` | Mỗi run trong cơ sở dữ liệu trạng thái một dòng, thêm một dòng tổng hợp và các dòng theo model (xem [Số liệu](#số-liệu)) |
 | `clean ID` | Xoá worktree của run. Với run đã bàn giao thì xoá cả các ref tạm |
 | `init [--no-agents-md]` | Cài skill agengo cho Claude Code (`.claude/skills/agengo/`) và Codex (`.agents/skills/agengo/`), thêm một mục vào `AGENTS.md`, để agent trong repo biết khi nào giao việc cho agengo, và tạo `.agengo/principles.md` cùng thư mục `.agengo/plans/` |
-| `doctor` | Kiểm tra git (2.31+, danh tính), repo đã có commit và cây làm việc sạch, đã chạy `init`, Claude Code có trên `PATH` và đã đăng nhập. Thoát với mã 1 nếu một lần chạy sẽ thất bại |
+| `doctor` | Kiểm tra git (2.31+, danh tính), repo đã có commit và cây làm việc sạch, đã chạy `init`, các agent lập trình nào đã cài (Claude Code, Codex, Antigravity), lệnh sẽ dùng agent nào, và Claude Code đã đăng nhập khi nó là agent đó. Thoát với mã 1 nếu một lần chạy sẽ thất bại |
+| `agent` / `agent use TÊN` | Liệt kê các agent lập trình đã cài và agent các lệnh sẽ dùng, hoặc chọn một agent cho repo này trong `.agengo/config.yaml` (`agent: TÊN`). `agent use auto` bỏ lựa chọn. Xem [Chọn agent](#chọn-agent) |
 | `roles [--file F]` | Kiểm tra bộ vai trò và prompt tuỳ chỉnh |
 
 `-C <dir>` (`--repo`) chọn repo, mặc định là thư mục hiện tại.
@@ -212,6 +213,17 @@ Adapter có thể thêm một object `usage` ở cấp ngoài cùng của kết 
 
 Nếu agent của bạn gọi model nhiều lần trong một lượt, hãy cộng dồn trước khi trả về.
 
+
+### Chọn agent
+
+agengo không cố định agent khi cài đặt. Mỗi lệnh khởi chạy agent (`spec`, `plan`, `run`) chọn theo thứ tự:
+
+1. `--agent TÊN` (`claude`, `codex`, `agy` hoặc đường dẫn adapter tuỳ biến).
+2. Biến môi trường `AGENGO_AGENT`, cùng các giá trị đó.
+3. `agent: TÊN` trong `.agengo/config.yaml`, do `agengo agent use TÊN` ghi. `auto`, hoặc không có giá trị, thì chuyển sang bước sau.
+4. Agent duy nhất đã cài: trong `claude`, `codex` và `agy`, cái có chương trình trên `PATH`. Một dòng ghi chú cho biết đã dùng cái nào, trừ Claude Code.
+
+Không có agent nào thì agengo nói cần cài gì. **Có nhiều agent mà chưa chọn** thì agengo dừng và không đoán, vì lựa chọn quyết định dùng đăng nhập nào và ai trả tiền. Run lưu agent nó bắt đầu bằng; `agengo resume ID --agent TÊN` tiếp tục run bằng agent khác.
 
 ### Agent gọi theo tên
 

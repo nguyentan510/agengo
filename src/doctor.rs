@@ -138,10 +138,69 @@ fn checks(cwd: &Path) -> Vec<(Level, String)> {
             out.extend(init_files(cwd, Path::new(&top)));
         }
     }
-    if resolve(OsStr::new("claude"), cwd).is_none() {
-        out.push((Level::Warn, "claude: Claude Code is not on PATH; install it, or pass `--agent <executable>` to use another agent".into()));
-    } else {
-        out.push((Level::Ok, "claude: found on PATH".into()));
+    let root = git(cwd, &["rev-parse", "--show-toplevel"])
+        .map_or_else(|| cwd.to_path_buf(), std::path::PathBuf::from);
+    out.extend(agent_checks(cwd, &root));
+    if std::env::var_os("ANTHROPIC_API_KEY").is_some() {
+        out.push((
+            Level::Warn,
+            "ANTHROPIC_API_KEY is set; agengo removes it for agents unless you pass `--auth api`"
+                .into(),
+        ));
+    }
+    out
+}
+
+/// The first line of `<program> --version`, if it can be run.
+fn program_version(program: &str, cwd: &Path) -> Option<String> {
+    let path = resolve(OsStr::new(program), cwd)?;
+    let output = run(
+        std::process::Command::new(path)
+            .current_dir(cwd)
+            .arg("--version"),
+        None,
+        Some(10),
+    )
+    .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text.lines().next().unwrap_or_default().trim();
+    (output.status.success() && !line.is_empty()).then(|| line.to_owned())
+}
+
+/// Which coding agents are installed, which one commands will use, and
+/// whether Claude Code is logged in when it is the one in use.
+fn agent_checks(cwd: &Path, root: &Path) -> Vec<(Level, String)> {
+    use crate::driver::{self, Selection};
+    let mut out = Vec::new();
+    let installed = driver::installed(cwd);
+    let selection = driver::selection(None, root);
+    let uses_claude = match &selection {
+        Ok(Selection::Chosen { name, .. }) => name == driver::CLAUDE,
+        _ => false,
+    };
+    for name in &installed {
+        let program = driver::program(name).unwrap_or_else(|| name.clone());
+        match program_version(&program, cwd) {
+            Some(version) if name != driver::CLAUDE => {
+                out.push((Level::Ok, format!("{name}: found on PATH ({version})")))
+            }
+            _ => out.push((Level::Ok, format!("{name}: found on PATH"))),
+        }
+    }
+    match selection {
+        Err(error) => out.push((Level::Fail, format!("agent: {error:#}"))),
+        Ok(Selection::Nothing) => out.push((Level::Warn, "agent: none found on PATH; install Claude Code, Codex or Antigravity, or pass `--agent <executable>` to use a custom adapter".into())),
+        Ok(Selection::Several(names)) => out.push((Level::Fail, format!("agent: {} are installed and none is chosen, so a run would stop; run `agengo agent use NAME`", names.join(", ")))),
+        Ok(Selection::Chosen { name, source }) => {
+            let known = driver::program(&name).is_some();
+            if known && !installed.contains(&name) {
+                out.push((Level::Fail, format!("agent: {name} ({}) is not on PATH; install it or choose another with `agengo agent use NAME`", source.describe())));
+            } else {
+                out.push((Level::Ok, format!("agent: {name} ({})", source.describe())));
+            }
+        }
+    }
+    if installed.iter().any(|name| name == driver::CLAUDE) {
         let status = run(
             std::process::Command::new("claude")
                 .current_dir(cwd)
@@ -150,20 +209,19 @@ fn checks(cwd: &Path) -> Vec<(Level, String)> {
             None,
         )
         .ok();
+        // Not being logged in only stops a run that uses Claude Code.
+        let unusable = if uses_claude {
+            Level::Fail
+        } else {
+            Level::Warn
+        };
         match status {
             Some(o) if o.status.success() && String::from_utf8_lossy(&o.stdout).contains("\"loggedIn\": false") => {
-                out.push((Level::Fail, "claude: not logged in; run `claude`, then `/login`".into()))
+                out.push((unusable, "claude: not logged in; run `claude`, then `/login`".into()))
             }
             Some(o) if o.status.success() => out.push((Level::Ok, "claude: logged in".into())),
             _ => out.push((Level::Warn, "claude: could not confirm login; if a run fails at once, run `claude` and `/login`".into())),
         }
-    }
-    if std::env::var_os("ANTHROPIC_API_KEY").is_some() {
-        out.push((
-            Level::Warn,
-            "ANTHROPIC_API_KEY is set; agengo removes it for agents unless you pass `--auth api`"
-                .into(),
-        ));
     }
     out
 }

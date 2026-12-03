@@ -109,6 +109,14 @@ fn main() -> Result<()> {
             plan_questions_go_back_to_the_spec,
         ),
         ("claude_code_end_to_end", claude_code_end_to_end),
+        (
+            "agent_is_chosen_from_what_is_installed",
+            agent_is_chosen_from_what_is_installed,
+        ),
+        (
+            "resume_can_continue_with_another_agent",
+            resume_can_continue_with_another_agent,
+        ),
     ];
     run_cases(cases)
 }
@@ -1771,6 +1779,138 @@ fn principles_reach_the_agents() -> Result<()> {
     Ok(())
 }
 
+/// Scripts named like the agents, so that they count as installed. They are
+/// never run: every command here stops before starting an agent.
+#[cfg(unix)]
+fn install_agents(directory: &std::path::Path, names: &[&str]) -> Result<()> {
+    fs::create_dir_all(directory)?;
+    for name in names {
+        let path = directory.join(name);
+        fs::write(&path, "#!/bin/sh\necho \"$0 1.0\"\n")?;
+        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn text_of(output: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+/// With one agent installed it is used; with several, agengo stops and says
+/// how to choose; `agent use` keeps the choice for the repository.
+#[cfg(unix)]
+fn agent_is_chosen_from_what_is_installed() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let bin = repo.path("bin");
+
+    install_agents(&bin, &["codex"])?;
+    let shown = text_of(&repo.cli_with_agents(&bin, &["agent"])?);
+    assert!(
+        shown.contains("- codex: found") && shown.contains("- claude: not found"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("Commands will use: codex (the only agent installed)"),
+        "{shown}"
+    );
+
+    install_agents(&bin, &["claude"])?;
+    let shown = text_of(&repo.cli_with_agents(&bin, &["agent"])?);
+    assert!(
+        shown.contains("Several are installed (claude, codex)"),
+        "{shown}"
+    );
+    let plan = repo.write_plan("plan.json", &plan(vec![task("a", "out/a.txt", &[])]))?;
+    let refused = repo.cli_with_agents(&bin, &["run", &plan, "--id", "demo"])?;
+    let message = text_of(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{message}");
+    assert!(
+        message.contains("several agents are installed (claude, codex)")
+            && message.contains("agengo agent use NAME"),
+        "{message}"
+    );
+    assert!(repo.status().is_err(), "no run was created");
+
+    let chosen = text_of(&repo.cli_with_agents(&bin, &["agent", "use", "codex"])?);
+    assert!(chosen.contains("now uses codex"), "{chosen}");
+    assert_eq!(
+        fs::read_to_string(repo.path("repo/.agengo/config.yaml"))?,
+        "agent: codex\n"
+    );
+    let shown = text_of(&repo.cli_with_agents(&bin, &["agent"])?);
+    assert!(
+        shown.contains("Commands will use: codex (.agengo/config.yaml)"),
+        "{shown}"
+    );
+
+    // A name that is neither known nor an executable is refused, and `auto`
+    // undoes the choice.
+    let unknown = repo.cli_with_agents(&bin, &["agent", "use", "nope"])?;
+    assert!(!unknown.status.success());
+    assert!(text_of(&unknown).contains("agent executable not found: nope"));
+    repo.cli_with_agents(&bin, &["agent", "use", "auto"])?;
+    let shown = text_of(&repo.cli_with_agents(&bin, &["agent"])?);
+    assert!(shown.contains("Several are installed"), "{shown}");
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn agent_is_chosen_from_what_is_installed() -> Result<()> {
+    Ok(())
+}
+
+/// A run that stopped can continue with another agent: `resume --agent`
+/// stores the new one, and it is the one that finishes the run.
+#[cfg(unix)]
+fn resume_can_continue_with_another_agent() -> Result<()> {
+    let repo = RepoFixture::new("crash-once")?;
+    repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 2, "commit", &[])?;
+    let started_with = repo.status()?["run"]["agent"].as_str().map(str::to_owned);
+    let status = repo.status()?;
+    let code = status["requests"][0]["code"]
+        .as_str()
+        .context("missing code")?
+        .to_owned();
+    repo.cli(
+        0,
+        &[
+            "respond",
+            "demo",
+            &code,
+            "--choice",
+            "A",
+            "--note",
+            "Switch agent",
+        ],
+    )?;
+
+    // The same adapter under another name stands for another agent.
+    let other = repo.path("other-agent");
+    std::os::unix::fs::symlink(env::current_exe()?, &other)?;
+    let other = other.to_str().context("path is not UTF-8")?;
+    repo.cli(0, &["resume", "demo", "--agent", other])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    assert_eq!(status["run"]["agent"], other);
+    assert_ne!(started_with.as_deref(), Some(other));
+
+    // The flag cannot be combined with --task.
+    let refused = repo.cli_output(&["resume", "demo", "--agent", other, "--task", "a"])?;
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("cannot be used with"));
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn resume_can_continue_with_another_agent() -> Result<()> {
+    Ok(())
+}
+
 fn claude_code_end_to_end() -> Result<()> {
     if env::var("AGENGO_CLAUDE_E2E").as_deref() != Ok("1") {
         println!("(skipped: set AGENGO_CLAUDE_E2E=1 to call Claude Code)");
@@ -1785,7 +1925,19 @@ fn claude_code_end_to_end() -> Result<()> {
     document["final_verify"] = json!([["grep", "-qx", "hello world", "hello.txt"]]);
     document["quality"] = json!({"python_duplicates":"off"});
     let path = repo.write_plan("plan.json", &document)?;
-    repo.cli_without_fixture(0, &["run", &path, "--id", "demo", "--timeout", "600"])?;
+    repo.cli_without_fixture(
+        0,
+        &[
+            "run",
+            &path,
+            "--id",
+            "demo",
+            "--timeout",
+            "600",
+            "--agent",
+            "claude",
+        ],
+    )?;
     let status = repo.status()?;
     assert_eq!(status["run"]["state"], "done");
     assert_eq!(repo.git(&["show", "af/demo:hello.txt"])?, "hello world");
