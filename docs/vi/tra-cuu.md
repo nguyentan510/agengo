@@ -260,7 +260,7 @@ Khác với adapter, các agent này không bị yêu cầu trả JSON ra stdout
 
 Với Claude Code, Builder, Reviewer và verifier nhận `--settings` có `sandbox.enabled`, `failIfUnavailable`, `allowUnsandboxedCommands: false`, không cho host mạng nào, cùng các luật chặn ở trên. Sandbox cho lệnh shell ghi trong worktree và thư mục tạm; `git commit` vẫn chạy vì ghi vào `.git` chung được phép (`hooks/` và `config` chỉ đọc). Cần `bubblewrap` và `socat` trên Linux và WSL2, dùng Seatbelt trên macOS, không có trên Windows native. Nó chỉ bao Bash: tool Read, Edit, Write theo luật quyền, và đọc được gần cả máy. `agengo doctor` cho biết có dùng được không.
 
-Ở `auto` và `strict`, agent nhận `PATH`, `HOME`, locale, thư mục tạm, proxy, chứng chỉ, thư mục công cụ phổ biến (`CARGO_HOME`, `GOPATH`…) và biến bắt đầu bằng `CLAUDE`, `CODEX`, `ANTIGRAVITY`, `AGY_`, `ANTHROPIC_`, `OPENAI_`, `GEMINI_`, `XDG_`, `LC_`. Token như `GITHUB_TOKEN`, `AWS_*`, `NPM_TOKEN` không đi qua; thêm tên cần dùng vào `sandbox_env:` trong `.agengo/config.yaml`. Lệnh trong plan (`setup`, `verify`…) chưa được bao và vẫn chạy với toàn bộ môi trường.
+Ở `auto` và `strict`, agent nhận `PATH`, `HOME`, locale, thư mục tạm, proxy, chứng chỉ, thư mục công cụ phổ biến (`CARGO_HOME`, `GOPATH`…) và biến bắt đầu bằng `CLAUDE`, `CODEX`, `ANTIGRAVITY`, `AGY_`, `ANTHROPIC_`, `OPENAI_`, `GEMINI_`, `XDG_`, `LC_`. Token như `GITHUB_TOKEN`, `AWS_*`, `NPM_TOKEN` không đi qua; thêm tên cần dùng vào `sandbox_env:` trong `.agengo/config.yaml`. Lệnh trong plan (`setup`, `verify`…) cũng nhận danh sách ngắn này ở `auto` và `strict`, không kèm biến API key; thêm thứ chúng cần (ví dụ `NPM_TOKEN`) vào `sandbox_env:`. Ngoài ra chúng chưa bị giam: vẫn ghi được mọi nơi bạn ghi được và dùng mạng.
 
 ### Claude Code
 

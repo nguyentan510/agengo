@@ -5,7 +5,7 @@
 //! it is not complete isolation (see docs/guide.md, "Security limits").
 
 use crate::adapter::API_KEY_VARIABLES;
-use crate::config::Sandbox;
+use crate::config::{Config, Sandbox};
 use anyhow::{bail, Result};
 use std::{ffi::OsStr, path::Path, process::Command};
 
@@ -154,22 +154,46 @@ const KEPT_PREFIXES: &[&str] = &[
 
 /// The variables to pass on, from `vars`. Names compare without regard to
 /// case, because Windows does not tell them apart.
-fn kept(vars: impl Iterator<Item = (String, String)>, extra: &[String]) -> Vec<(String, String)> {
+fn kept(
+    vars: impl Iterator<Item = (String, String)>,
+    extra: &[String],
+    api_keys: bool,
+) -> Vec<(String, String)> {
     vars.filter(|(name, _)| {
         let upper = name.to_ascii_uppercase();
+        if extra.iter().any(|wanted| wanted.eq_ignore_ascii_case(name)) {
+            return true;
+        }
+        if API_KEY_VARIABLES.contains(&upper.as_str()) {
+            return api_keys;
+        }
         KEPT.contains(&upper.as_str())
             || KEPT_PREFIXES.iter().any(|prefix| upper.starts_with(prefix))
-            || API_KEY_VARIABLES.contains(&upper.as_str())
-            || extra.iter().any(|wanted| wanted.eq_ignore_ascii_case(name))
     })
     .collect()
 }
 
-/// Give `command` only the variables in `kept`. With `--auth subscription`
-/// the caller removes the API key variables afterwards, as before.
+/// Give an agent's `command` only the variables in `kept`. With `--auth
+/// subscription` the caller removes the API key variables afterwards, as
+/// before.
 pub fn filter_env(command: &mut Command, extra: &[String]) {
-    let vars = kept(std::env::vars(), extra);
-    command.env_clear().envs(vars);
+    command
+        .env_clear()
+        .envs(kept(std::env::vars(), extra, true));
+}
+
+/// A `setup`, `verify` or other command from the plan. With `sandbox` not
+/// `off` it gets the same short environment as an agent, minus the API keys:
+/// a build or test command has no use for the key that pays for the agent.
+/// The command is not otherwise confined yet.
+pub fn plan_command(command: &[String], cwd: &Path, config: &Config) -> Result<Command> {
+    let mut result = crate::process::argv(command, cwd)?;
+    if config.sandbox != Sandbox::Off {
+        result
+            .env_clear()
+            .envs(kept(std::env::vars(), &config.sandbox_env, false));
+    }
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -198,7 +222,7 @@ mod tests {
             "Path",
         ]);
         let names = |extra: &[String]| -> Vec<String> {
-            kept(all.clone().into_iter(), extra)
+            kept(all.clone().into_iter(), extra, true)
                 .into_iter()
                 .map(|(name, _)| name)
                 .collect()
@@ -221,6 +245,13 @@ mod tests {
         // subscription` removes them afterwards.
         assert!(plain.contains(&"OPENAI_API_KEY".to_owned()));
         assert!(names(&["github_token".to_owned()]).contains(&"GITHUB_TOKEN".to_owned()));
+        // Plan commands never get the API keys.
+        let no_keys: Vec<String> = kept(all.clone().into_iter(), &[], false)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect();
+        assert!(!no_keys.contains(&"OPENAI_API_KEY".to_owned()));
+        assert!(no_keys.contains(&"PATH".to_owned()));
     }
 
     #[test]
@@ -248,5 +279,27 @@ mod tests {
             error.contains("agy") && error.contains("no sandbox here"),
             "{error}"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn plan_commands_get_the_short_environment_only_when_asked() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let run = |sandbox| -> Result<String> {
+            let config = Config {
+                sandbox,
+                ..Config::default()
+            };
+            let mut command = plan_command(&["env".to_owned()], dir.path(), &config)?;
+            Ok(String::from_utf8(command.output()?.stdout)?)
+        };
+        // Cargo fills the test's environment with its own variables.
+        assert!(run(Sandbox::Off)?.contains("CARGO_MANIFEST_DIR="));
+        for mode in [Sandbox::Auto, Sandbox::Strict] {
+            let env = run(mode)?;
+            assert!(env.contains("PATH="));
+            assert!(!env.contains("CARGO_MANIFEST_DIR="), "{env}");
+        }
+        Ok(())
     }
 }
