@@ -1017,6 +1017,18 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn antigravity_denied_tools_are_named() {
+        use driver::Driver;
+        let agent = driver::Text::new("agy");
+        let output = agent.parse(
+            br#"{"status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}"#,
+        );
+        let error = agent.reported_error(&output).unwrap();
+        assert!(error.contains("not allowed to use Bash"), "{error}");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn antigravity_is_asked_for_its_sandbox_only_when_the_mode_is_not_off() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let envelope =

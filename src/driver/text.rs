@@ -203,6 +203,34 @@ impl Text {
     }
 }
 
+impl Text {
+    /// agy cannot ask for approval when it has no terminal: a tool it needs is
+    /// denied, the run still ends with `SUCCESS` and an empty `response`.
+    fn denied_actions(&self, stdout: &str) -> Option<String> {
+        let envelope = serde_json::from_str::<Value>(stdout).ok()?;
+        let names: Vec<String> = envelope["denied_actions"]
+            .as_array()?
+            .iter()
+            .filter_map(|action| {
+                action["display_name"]
+                    .as_str()
+                    .or(action["action"].as_str())
+            })
+            .map(str::to_owned)
+            .collect();
+        if names.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "{} was not allowed to use {} and stopped without a result: it cannot ask for approval when it runs without a terminal. \
+             Allow the tool under `permissions.allow` in its settings.json (for agy, ~/.gemini/antigravity-cli/settings.json), \
+             or run it by hand once to approve it, or use another agent (`agengo agent use claude`)",
+            self.name,
+            names.join(", ")
+        ))
+    }
+}
+
 impl Driver for Text {
     fn name(&self) -> String {
         self.name.clone()
@@ -249,7 +277,7 @@ impl Driver for Text {
     fn parse(&self, stdout: &[u8]) -> Value {
         let text = String::from_utf8_lossy(stdout);
         let message = match self.template().reply.strip_prefix("json:") {
-            None => text.into_owned(),
+            None => text.clone().into_owned(),
             Some(field) => {
                 let Ok(envelope) = serde_json::from_str::<Value>(&text) else {
                     return Value::Null;
@@ -282,7 +310,12 @@ impl Driver for Text {
                 envelope[field].as_str().unwrap_or_default().to_owned()
             }
         };
-        extract_object(&message).unwrap_or(Value::Null)
+        match extract_object(&message) {
+            Some(reply) => reply,
+            None => self
+                .denied_actions(&text)
+                .map_or(Value::Null, |error| json!({ ERROR_KEY: error })),
+        }
     }
 
     fn usage(&self, _output: &mut Value) -> Option<Value> {

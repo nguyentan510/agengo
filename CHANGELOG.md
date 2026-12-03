@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Changed
-- When an agent returns no JSON object, the error now shows the end of its stdout and stderr (or says it printed nothing), so an agent that prints nothing to a pipe can be told from one that answered in prose. For `agy`, a failed `status` in its envelope is reported as the error and `structured_output` is used when present.
+- When an agent returns no JSON object, the error now shows the end of its stdout and stderr (or says it printed nothing), so an agent that prints nothing to a pipe can be told from one that answered in prose. For `agy`, a failed `status` in its envelope is reported as the error and `structured_output` is used when present, and a tool agy was denied (`denied_actions`, e.g. Bash, which headless agy cannot ask approval for) is named in the error with the fix.
 
 ## 0.5.0 - 2026-12-03
 

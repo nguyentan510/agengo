@@ -245,7 +245,7 @@ Unlike an adapter, these agents are not asked for JSON on stdout. agengo sends t
 | `codex` | `codex exec -` (prompt on stdin) | `--sandbox read-only` | `--sandbox workspace-write` |
 | `agy` (experimental) | `agy --output-format json -p PROMPT` | agy's own default | agy's own default |
 
-`agy` is experimental: its flags come from its documentation and have not been tried against a signed-in agy, and the prompt travels as an argument, so a prompt longer than 30,000 bytes is refused. Codex on Linux needs `bubblewrap` for its sandbox. A name that is not in the file is taken as the path of a custom adapter, as before.
+`agy` is experimental: its flags come from its documentation. Run without a terminal, agy cannot ask for approval: a tool it needs (such as `command`) is denied and the run ends with an empty reply. agengo reports the denied tool; allow it under `permissions.allow` in `~/.gemini/antigravity-cli/settings.json` (agy's own settings). Also, and the prompt travels as an argument, so a prompt longer than 30,000 bytes is refused. Codex on Linux needs `bubblewrap` for its sandbox. A name that is not in the file is taken as the path of a custom adapter, as before.
 
 ### Sandbox
 
