@@ -4,7 +4,6 @@
 
 # Claude Code
 api.anthropic.com
-statsig.anthropic.com
 sentry.io
 # Codex
 api.openai.com

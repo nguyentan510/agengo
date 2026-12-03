@@ -2,7 +2,7 @@
 
 A starting point for running agengo and its coding agents inside a container, with outbound traffic limited to a short list of hosts. Copy this folder to `.devcontainer/` in your repository, add your project's toolchain to the `Dockerfile`, and open the folder in VS Code (Dev Containers), GitHub Codespaces or another tool that supports the Dev Containers spec. How it fits with the other safeguards is in the [user guide](../guide.md#running-in-a-container).
 
-**Not tested end to end.** It was written against the current Claude Code dev container documentation and its reference firewall, but it has not been built and run. Build it, run `agengo doctor`, and check that `curl https://example.com` is refused before you rely on it.
+**Tested once, on Docker Desktop for Windows:** the image builds (about four minutes), the firewall starts, `example.com` is refused, and GitHub, npm, `api.anthropic.com` and `api.openai.com` are reachable. Not tested: logging in to the agents inside it, a full `agengo run`, Linux or macOS hosts, or Codespaces. Before you rely on it, check that `curl https://example.com` is refused. The npm package of agengo is installed in the image, which may be older than the repository's `main`.
 
 | File | What it does |
 |---|---|
