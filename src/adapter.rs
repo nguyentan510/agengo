@@ -709,8 +709,25 @@ mod tests {
         let env = std::fs::read_to_string(directory.path().join("env"))?;
         assert!(env.contains("PATH="));
         assert!(!env.contains("CARGO_MANIFEST_DIR="), "auto filters {env}");
-        // Strict refuses an agent whose sandbox agengo cannot check.
-        let error = run(crate::config::Sandbox::Strict).unwrap_err().to_string();
+        // Strict refuses an agent whose sandbox agengo cannot check. Codex
+        // passes where its sandbox can start, so ask for agy, which never does.
+        let unchecked = driver::Text::with_program("agy", directory.path().join("agent").into());
+        let error = drive(
+            &unchecked,
+            Some("agy"),
+            Auth::Subscription,
+            &request,
+            directory.path(),
+            30,
+            &profile,
+            &Config {
+                sandbox: crate::config::Sandbox::Strict,
+                ..Config::default()
+            },
+            &mut None,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("--sandbox strict"), "{error}");
         Ok(())
     }
