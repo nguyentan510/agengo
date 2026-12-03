@@ -534,7 +534,12 @@ mod tests {
                 directory.path(),
                 30,
                 profile,
-                &Config::default(),
+                // `auto` adds Claude Code's sandbox where it can start (macOS),
+                // which these documented arguments do not include.
+                &Config {
+                    sandbox: Sandbox::Off,
+                    ..Config::default()
+                },
                 &mut usage,
             );
             Invocation { reply, usage }
