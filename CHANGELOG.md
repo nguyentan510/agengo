@@ -2,9 +2,6 @@
 
 ## Unreleased
 
-### Changed
-- **`--sandbox` now defaults to `auto`.** Agents and plan commands receive only a short list of environment variables (tokens such as `GITHUB_TOKEN`, `AWS_*` and `NPM_TOKEN` are left out; add what you need under `sandbox_env:`), Claude Code's and Codex's sandboxes are switched on where they can start, and on Linux with `bubblewrap` plan commands run confined, with no network for the checks. Where a sandbox is not available (native Windows for Claude Code, macOS for plan commands, `agy`), one note says so and the run goes on. If a plan command now fails because it needed a variable, a folder or the network, list it under `sandbox_env:`, `sandbox_write:` or `sandbox_check_network: true`, or set `sandbox: off` in `.agengo/config.yaml` (or pass `--sandbox off`) to get the old behaviour. See [Sandbox](docs/reference.md#sandbox).
-
 ### Added
 - **`--sandbox auto` and `strict` confine plan commands on Linux.** With `bubblewrap`, `setup`, `verify` and the other commands in a plan run with a read-only file system except the worktree, its Git folder, a scratch `/tmp` and the package caches; credential folders (`~/.ssh`, `~/.aws`, …) are hidden; and the checks have no network (`setup` keeps it; `sandbox_check_network: true` and `sandbox_write: [...]` in `.agengo/config.yaml` loosen this). Where agengo cannot wrap them (macOS, Windows, no `bwrap`), `auto` says so once and runs them as before, and `strict` now refuses to run plan commands. See [Sandbox](docs/reference.md#sandbox).
 - **`--sandbox` now covers Codex and `agy`.** Codex counts as sandboxed where its sandbox can start (macOS, Windows, Linux with `bwrap`), so `--sandbox strict` accepts it there; `agy` gets `--sandbox` in `auto` and `strict`, but agy ignores the flag silently when its sandbox is unavailable, so `strict` still refuses it. `agengo doctor` reports each installed agent's sandbox. See [Sandbox](docs/reference.md#sandbox).
@@ -39,9 +36,8 @@
 - **`agengo run` without `--id` names the run after the plan file** (`.agengo/plans/p1-admin.yaml` → run `p1-admin`, branch `af/p1-admin`) when the name is a valid run ID; otherwise it generates one as before. If a run with that name exists, it stops and suggests `resume` or `--id`. agengo's own backlog moved from `plans/ecc-adoption/` to `.agengo/plans/` under this convention.
 - **agengo keeps its files in `.agengo/`.** `agengo spec --idea` now writes `.agengo/spec.yaml` instead of `spec.yaml` at the repository root, creating the folder if needed; `-o` still chooses another path, and existing specs keep working wherever they are. The README, the user guide, the `AGENTS.md` section and the skill now keep one plan per run in `.agengo/plans/<run-id>.yaml` and name runs `<phase>-<scope>` (such as `p1-admin`), so the plan file, the branch `af/<run-id>` and the reports share one name. Re-run `agengo init` to refresh the skill.
 
-
-### Changed
 - **The Builder deletes files its tests leave outside `owns`.** In worktree handoff the Builder prompt now says that running tests or verify commands can leave build output or generated files, and that any not git-ignored must be removed before it returns; before, such a file blocked the task with `files outside owns`.
+- **`--sandbox` now defaults to `auto`.** Agents and plan commands receive only a short list of environment variables (tokens such as `GITHUB_TOKEN`, `AWS_*` and `NPM_TOKEN` are left out; add what you need under `sandbox_env:`), Claude Code's and Codex's sandboxes are switched on where they can start, and on Linux with `bubblewrap` plan commands run confined, with no network for the checks. Where a sandbox is not available (native Windows for Claude Code, macOS for plan commands, `agy`), one note says so and the run goes on. If a plan command now fails because it needed a variable, a folder or the network, list it under `sandbox_env:`, `sandbox_write:` or `sandbox_check_network: true`, or set `sandbox: off` in `.agengo/config.yaml` (or pass `--sandbox off`) to get the old behaviour. See [Sandbox](docs/reference.md#sandbox).
 
 ## 0.4.0
 
