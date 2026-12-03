@@ -9,7 +9,7 @@ agengo is one Rust binary (`src/main.rs` and 19 modules, about 11,700 lines) wit
 | Module | Responsibility |
 |---|---|
 | `main.rs` | The CLI (clap definitions), the glue for `plan` and `run`, exit codes, closed-pipe handling |
-| `spec.rs` | `agengo spec`: the interview that turns an idea into a spec, question limits, approval digest and code, `--decision`, the C0–C4 coverage checks against a plan |
+| `spec/` | `agengo spec`: the interview that turns an idea into a spec, question limits, approval digest and code, `--decision` (`mod.rs`); validation of the spec and its questions (`validate.rs`); saved plan drafts (`drafts.rs`); the C0–C4 coverage checks against a plan and the spec kept with a run (`plan_link.rs`) |
 | `contract.rs` | Validation of plans and role catalogs against the schemas in `specs/`, identifier and scope-path rules, `owns` overlap tests, embeds `specs/state.sql` and built-in prompts |
 | `plan.rs` | Typed view (`Plan`, `Task`, `Quality`, …) of a plan that `contract` has validated |
 | `agent.rs` | Typed `Assignment` (the request sent to an agent) and `Outcome` (the reply), with checks on reply fields |
@@ -18,7 +18,7 @@ agengo is one Rust binary (`src/main.rs` and 19 modules, about 11,700 lines) wit
 | `driver/` | What differs between agents, behind one `Driver` trait (`choose.rs` decides which agent a command uses: flag, `AGENGO_AGENT`, config, the only one installed): `claude.rs` (Claude Code by default; the tools and permissions per role) `text.rs` with `reply.rs` (agents started by name from `specs/agents.yaml`, whose final message is searched for a JSON object) and `custom.rs` (`--agent EXECUTABLE`, the JSON adapter protocol) |
 | `process.rs` | Running commands with timeouts, output limits and process groups (Job Objects on Windows); the `Repo` type; Git helpers that ignore hooks |
 | `store.rs` | The SQLite connection, the per-run lock, settings, and notices (requests) as rows |
-| `engine.rs` | The coordinator: schedules tasks, dispatches Builders and Reviewers, runs checks, integrates, runs final steps and delivers |
+| `engine/` | The coordinator. `mod.rs`: the `Engine` type, notices and requests, checks, and the `execute` loop; `dispatch.rs`: preparing and starting an attempt, build handoff; `complete.rs`: handling an agent's reply; `integrate.rs`: integration, final steps and delivery |
 | `handoff.rs` | How a Builder's work becomes a candidate commit (worktree or commit handoff), scope checks on the changed paths, and pinning candidates as `refs/agengo/builds/<run>/<attempt>` |
 | `context.rs` | Builds the context packet an agent receives (decisions, related tasks, review findings, `last_failure`, spec excerpts) and records findings and their resolutions |
 | `quality.rs` | Duplicate-function detection (tree-sitter) and the whole-branch review at the end of a run |
@@ -38,14 +38,14 @@ agengo is one Rust binary (`src/main.rs` and 19 modules, about 11,700 lines) wit
 | `specs/*.schema.json` | JSON Schemas for plans, requests, outcomes, usage, specs and role output | `contract.rs`, adapters, planners |
 | `specs/state.sql` | The state database schema | `contract.rs` (compiled in), `store.rs` |
 | `specs/roles.yaml`, `specs/prompts/*.md` | Default role catalog and prompts, compiled into the binary; overridden by `--roles` | `contract::builtin_asset` |
-| `specs/skill/SKILL.md`, `specs/principles-template.md` | Templates that `agengo init` writes into the user's repository | `init.rs`, `spec.rs` |
+| `specs/skill/SKILL.md`, `specs/principles-template.md` | Templates that `agengo init` writes into the user's repository | `init.rs`, `spec/` |
 | `tests/system.rs`, `tests/support/mod.rs` | System tests that run the binary against temporary Git repositories with a simulated adapter | CI |
 
 The prompts and skill are part of the product: changing one changes what agents are told, so treat that like a code change.
 
 ## How a run flows
 
-1. `plan` (or a file you wrote) is validated by `contract::validate_plan` and typed by `plan.rs`. `run` stores the plan, its spec and the role profile in the state database, takes the run lock and starts an `Engine` (`engine.rs`).
+1. `plan` (or a file you wrote) is validated by `contract::validate_plan` and typed by `plan.rs`. `run` stores the plan, its spec and the role profile in the state database, takes the run lock and starts an `Engine` (`engine/`).
 2. `Engine::execute` loops over the tasks. It chooses tasks that are ready (dependencies integrated, `owns` disjoint from every running task, not paused) up to `--jobs`.
 3. For each task, `dispatch` builds an `Assignment` with the context packet, prepares a worktree (`handoff::prepare`) and calls the agent through `adapter.rs`.
 4. `complete` handles the reply. A Builder's work is captured as a candidate commit; `handoff::scope` rejects changes outside `owns`; the task's `verify` commands run in a clean worktree (`checks`).
