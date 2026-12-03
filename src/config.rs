@@ -4,7 +4,7 @@
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_yaml_ng::{Mapping, Value};
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path, sync::OnceLock};
 
 pub const PATH: &str = ".agengo/config.yaml";
 
@@ -21,6 +21,45 @@ pub struct Config {
     /// For the role that builds.
     #[serde(default)]
     pub build: Tier,
+    /// How far agengo goes to confine the agents it starts; see `Sandbox`.
+    #[serde(default)]
+    pub sandbox: Sandbox,
+    /// Environment variables to pass to agents on top of the short list
+    /// agengo keeps when `sandbox` is not `off`.
+    #[serde(default)]
+    pub sandbox_env: Vec<String>,
+}
+
+/// How far agengo goes to confine the agents it starts.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Sandbox {
+    /// Start agents as before: no OS sandbox, the whole environment passes.
+    #[default]
+    Off,
+    /// Use the agent's OS sandbox where agengo can switch it on, say so where
+    /// it cannot, and pass only a short list of environment variables.
+    Auto,
+    /// As `auto`, but refuse to start an agent whose sandbox agengo cannot
+    /// enforce.
+    Strict,
+}
+
+impl Sandbox {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Auto => "auto",
+            Self::Strict => "strict",
+        }
+    }
+}
+
+/// Set once from `--sandbox`; wins over `sandbox:` in the file.
+static OVERRIDE: OnceLock<Sandbox> = OnceLock::new();
+
+pub fn override_sandbox(mode: Sandbox) {
+    let _ = OVERRIDE.set(mode);
 }
 
 /// What a tier asks of the agent. All of it is optional: what is not set is
@@ -69,6 +108,7 @@ pub struct Pick {
     pub tier: &'static str,
     pub model: Option<String>,
     pub effort: Option<Effort>,
+    pub sandbox: Sandbox,
 }
 
 impl Config {
@@ -98,6 +138,7 @@ impl Config {
                 .or(settings.model.as_ref())
                 .cloned(),
             effort: settings.effort,
+            sandbox: self.sandbox,
         }
     }
 
@@ -125,14 +166,26 @@ pub fn load(root: &Path) -> Result<Config> {
     let path = root.join(PATH);
     let text = match fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Config::default()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut config = Config::default();
+            if let Some(mode) = OVERRIDE.get() {
+                config.sandbox = *mode;
+            }
+            return Ok(config);
+        }
         Err(error) => return Err(error).with_context(|| format!("cannot read {PATH}")),
     };
     // An empty file, or one holding only comments, is no configuration.
-    if text.trim().is_empty() || serde_yaml_ng::from_str::<Value>(&text)?.is_null() {
-        return Ok(Config::default());
+    let mut config = if text.trim().is_empty() || serde_yaml_ng::from_str::<Value>(&text)?.is_null()
+    {
+        Config::default()
+    } else {
+        serde_yaml_ng::from_str(&text).with_context(|| format!("invalid {PATH}"))?
+    };
+    if let Some(mode) = OVERRIDE.get() {
+        config.sandbox = *mode;
     }
-    serde_yaml_ng::from_str(&text).with_context(|| format!("invalid {PATH}"))
+    Ok(config)
 }
 
 /// Set `agent` (or remove it with `None`), keeping any other key. Comments in
@@ -146,13 +199,13 @@ pub fn set_agent(root: &Path, agent: Option<&str>) -> Result<()> {
 fn key_path(key: &str) -> Result<Vec<&str>> {
     let parts: Vec<&str> = key.split('.').collect();
     let valid = match parts.as_slice() {
-        ["agent"] => true,
+        ["agent"] | ["sandbox"] => true,
         ["think" | "build", "model" | "effort"] => true,
         ["think" | "build", "models", name] => !name.is_empty(),
         _ => false,
     };
     if !valid {
-        bail!("unknown setting `{key}`; use agent, think.model, think.effort, build.model, build.effort, think.models.NAME or build.models.NAME");
+        bail!("unknown setting `{key}`; use agent, sandbox, think.model, think.effort, build.model, build.effort, think.models.NAME or build.models.NAME");
     }
     Ok(parts)
 }
@@ -229,6 +282,15 @@ pub fn describe(root: &Path) -> Result<Vec<String>> {
         ),
         tier("think", &config.think),
         tier("build", &config.build),
+        format!(
+            "sandbox: {}{}",
+            config.sandbox.as_str(),
+            if config.sandbox_env.is_empty() {
+                String::new()
+            } else {
+                format!(" · extra environment: {}", config.sandbox_env.join(", "))
+            }
+        ),
     ])
 }
 

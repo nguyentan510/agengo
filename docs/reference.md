@@ -46,7 +46,7 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 | `metrics --all [--json]` | One row per run in the state database, a combined row and per-model rows (see [Metrics](#metrics)) |
 | `clean ID` | Remove the run's worktrees, and its temporary refs once the run is delivered |
 | `agent` / `agent use NAME` | List the coding agents installed and the one commands will use, or choose one for this repository in `.agengo/config.yaml` (`agent: NAME`). `agent use auto` removes the choice. See [Choosing the agent](#choosing-the-agent) |
-| `config` / `config set KEY VALUE` / `config unset KEY` | Show the repository's settings, or change one in `.agengo/config.yaml`. Keys: `agent`, `think.model`, `think.effort`, `build.model`, `build.effort` (`low`, `medium`, `high`, `max`), and `think.models.AGENT` / `build.models.AGENT`. A value that would make the file invalid is refused and nothing is written; comments in the file are not kept. See [Model and effort](#model-and-effort) |
+| `config` / `config set KEY VALUE` / `config unset KEY` | Show the repository's settings, or change one in `.agengo/config.yaml`. Keys: `agent`, `sandbox` (`off`, `auto`, `strict`), `think.model`, `think.effort`, `build.model`, `build.effort` (`low`, `medium`, `high`, `max`), and `think.models.AGENT` / `build.models.AGENT`. A value that would make the file invalid is refused and nothing is written; comments in the file are not kept. See [Model and effort](#model-and-effort) |
 | `roles [--file F]` | Validate a custom role catalog and its prompts |
 | `init [--no-agents-md]` | Install the agengo skill and an `AGENTS.md` section, and create `.agengo/principles.md` and `.agengo/plans/` (see [Agent integration](guide.md#agent-integration)) |
 | `doctor` | Check git (2.31+, identity), that the repository has commits and a clean tree, that every file `init` writes is present (with the fix for a missing one), and which coding agents are installed (Claude Code, Codex, Antigravity), which one commands will use, and that Claude Code is logged in when it is that one. Exits 1 if a run would fail |
@@ -246,6 +246,20 @@ Unlike an adapter, these agents are not asked for JSON on stdout. agengo sends t
 | `agy` (experimental) | `agy --output-format json -p PROMPT` | agy's own default | agy's own default |
 
 `agy` is experimental: its flags come from its documentation and have not been tried against a signed-in agy, and the prompt travels as an argument, so a prompt longer than 30,000 bytes is refused. Codex on Linux needs `bubblewrap` for its sandbox. A name that is not in the file is taken as the path of a custom adapter, as before.
+
+### Sandbox
+
+`--sandbox off|auto|strict` (on any command; or `sandbox:` in `.agengo/config.yaml`, and `--sandbox` wins) says how far agengo goes to confine the agents it starts. The default is `off`, which behaves as before.
+
+| Mode | Claude Code | Codex | `agy` and custom adapters | Environment |
+|---|---|---|---|---|
+| `off` | no sandbox | its own `--sandbox` option, as always | none | passed unchanged |
+| `auto` | Bash runs in Claude Code's sandbox when it can start; otherwise one note says so | as `off` | one note says there is no sandbox | only a short list |
+| `strict` | as `auto`, and a sandbox that cannot start stops the attempt | refused: agengo cannot check Codex's sandbox yet | refused | only a short list |
+
+With Claude Code, the Builder, Reviewer and verifier get `--settings` with `sandbox.enabled`, `failIfUnavailable` and `allowUnsandboxedCommands: false`, no allowed network hosts, and the deny rules above. Its sandbox lets shell commands write in the worktree and a temporary directory, and `git commit` still works in a worktree because writes to the shared `.git` are allowed (Claude Code keeps `hooks/` and `config` there read-only). It needs `bubblewrap` and `socat` on Linux and WSL2, uses Seatbelt on macOS, and does not exist on native Windows. It covers Bash only: the Read, Edit and Write tools follow permission rules, and it reads most of the machine. `agengo doctor` says whether it is available.
+
+The environment an agent receives in `auto` and `strict` holds `PATH`, `HOME`, locale, temporary-directory, proxy and certificate variables, common toolchain homes (`CARGO_HOME`, `GOPATH`, …), and variables starting with `CLAUDE`, `CODEX`, `ANTIGRAVITY`, `AGY_`, `ANTHROPIC_`, `OPENAI_`, `GEMINI_`, `XDG_` or `LC_`. Tokens such as `GITHUB_TOKEN`, `AWS_*` and `NPM_TOKEN` are left out; list names you need under `sandbox_env:` in `.agengo/config.yaml` (`sandbox_env: [NPM_TOKEN]`). `--auth subscription` still removes API key variables. Plan commands (`setup`, `verify`, …) are not covered yet and still run with your full environment.
 
 ### Claude Code
 

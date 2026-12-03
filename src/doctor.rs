@@ -209,6 +209,17 @@ fn agent_checks(cwd: &Path, root: &Path) -> Vec<(Level, String)> {
             None,
         )
         .ok();
+        match crate::sandbox::claude_support(cwd) {
+            crate::sandbox::Support::Enforced => out.push((
+                Level::Ok,
+                "claude: sandbox available (`--sandbox auto` or `strict` can use it)".into(),
+            )),
+            crate::sandbox::Support::Unchecked(reason)
+            | crate::sandbox::Support::Unavailable(reason) => out.push((
+                Level::Warn,
+                format!("claude: no sandbox ({reason}); `--sandbox strict` would refuse it"),
+            )),
+        }
         // Not being logged in only stops a run that uses Claude Code.
         let unusable = if uses_claude {
             Level::Fail

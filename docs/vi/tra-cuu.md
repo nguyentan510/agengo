@@ -250,6 +250,18 @@ Khác với adapter, các agent này không bị yêu cầu trả JSON ra stdout
 
 `agy` ở mức thử nghiệm: cờ lấy từ tài liệu của nó và chưa được thử với một agy đã đăng nhập, và prompt đi qua đối số nên prompt dài hơn 30.000 byte bị từ chối. Codex trên Linux cần `bubblewrap` cho sandbox. Tên không có trong file được hiểu là đường dẫn của adapter tuỳ biến, như trước.
 
+### Sandbox
+
+`--sandbox off|auto|strict` (trên mọi lệnh; hoặc `sandbox:` trong `.agengo/config.yaml`, `--sandbox` thắng) quyết định agengo giam agent đến đâu. Mặc định `off`, hành vi như trước.
+
+- `off`: không sandbox từ agengo, môi trường truyền nguyên vẹn.
+- `auto`: Bash của Claude Code chạy trong sandbox của nó khi khởi động được (nếu không thì in một ghi chú); agent khác in ghi chú là không có sandbox; agent chỉ nhận một danh sách ngắn biến môi trường.
+- `strict`: như `auto`, nhưng sandbox không khởi động được thì dừng lượt đó, và agent mà agengo không đảm bảo được (Codex, `agy`, adapter tuỳ biến) bị từ chối.
+
+Với Claude Code, Builder, Reviewer và verifier nhận `--settings` có `sandbox.enabled`, `failIfUnavailable`, `allowUnsandboxedCommands: false`, không cho host mạng nào, cùng các luật chặn ở trên. Sandbox cho lệnh shell ghi trong worktree và thư mục tạm; `git commit` vẫn chạy vì ghi vào `.git` chung được phép (`hooks/` và `config` chỉ đọc). Cần `bubblewrap` và `socat` trên Linux và WSL2, dùng Seatbelt trên macOS, không có trên Windows native. Nó chỉ bao Bash: tool Read, Edit, Write theo luật quyền, và đọc được gần cả máy. `agengo doctor` cho biết có dùng được không.
+
+Ở `auto` và `strict`, agent nhận `PATH`, `HOME`, locale, thư mục tạm, proxy, chứng chỉ, thư mục công cụ phổ biến (`CARGO_HOME`, `GOPATH`…) và biến bắt đầu bằng `CLAUDE`, `CODEX`, `ANTIGRAVITY`, `AGY_`, `ANTHROPIC_`, `OPENAI_`, `GEMINI_`, `XDG_`, `LC_`. Token như `GITHUB_TOKEN`, `AWS_*`, `NPM_TOKEN` không đi qua; thêm tên cần dùng vào `sandbox_env:` trong `.agengo/config.yaml`. Lệnh trong plan (`setup`, `verify`…) chưa được bao và vẫn chạy với toàn bộ môi trường.
+
 ### Claude Code
 
 Khi không có `--agent`, agengo gọi `claude -p --output-format json --json-schema … --strict-mcp-config` với prompt trong [specs/prompts](../../specs/prompts). Ở chế độ `-p` không có người để duyệt quyền, nên quyền được cấp sẵn theo vai trò:
