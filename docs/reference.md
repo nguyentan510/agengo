@@ -210,6 +210,19 @@ Mapping from common providers (field names as in each provider's API):
 
 If your agent calls a model several times in one attempt, sum the values before returning them.
 
+### Agents known by name
+
+`--agent codex` and `--agent agy` start those command-line agents with their own login, so work can use the model of the platform you already pay for. They are listed in [specs/agents.yaml](../specs/agents.yaml): the command, where the prompt goes, the flags for roles that only read and for the Builder, and where the final message is in the output.
+
+Unlike an adapter, these agents are not asked for JSON on stdout. agengo sends the role's instructions, the request and the reply schema as the prompt, asks the agent to end with one JSON object, finds the last JSON object in the output (a code fence or an introduction around it is fine), and checks it as it checks any reply. If the output holds no JSON object, agengo asks once more; a second miss is an error. The same size and structure checks as for any adapter then apply, and usage is not read, so these attempts report no tokens or model.
+
+| Name | Runs | Read-only roles | Builder |
+|---|---|---|---|
+| `codex` | `codex exec -` (prompt on stdin) | `--sandbox read-only` | `--sandbox workspace-write` |
+| `agy` (experimental) | `agy --output-format json -p PROMPT` | agy's own default | agy's own default |
+
+`agy` is experimental: its flags come from its documentation and have not been tried against a signed-in agy, and the prompt travels as an argument, so a prompt longer than 30,000 bytes is refused. Codex on Linux needs `bubblewrap` for its sandbox. A name that is not in the file is taken as the path of a custom adapter, as before.
+
 ### Claude Code
 
 Without `--agent`, agengo runs `claude -p --output-format json --json-schema … --strict-mcp-config` with the prompts in [specs/prompts](../specs/prompts). Print mode has nobody to approve permission prompts, so permissions are granted per role:

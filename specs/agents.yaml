@@ -1,0 +1,34 @@
+# How agengo starts the coding agents it knows by name (`--agent NAME`).
+# Each agent is told to finish with one JSON object; agengo finds it in the
+# agent's output, checks it, and asks once more if there is none. Claude Code
+# is not listed: it has its own driver. Any other executable is a custom
+# adapter that speaks the JSON protocol (docs/reference.md).
+agents:
+  codex:
+    command: [codex, exec]
+    # Where the prompt goes: on stdin (with `prompt_marker` as the argument
+    # that says so) or as an argument after `prompt_flag`.
+    prompt: stdin
+    prompt_marker: "-"
+    # Added for roles that only read (plan, specify, review, verify) and for
+    # the Builder.
+    read_only: [--sandbox, read-only]
+    read_write: [--sandbox, workspace-write]
+    extra: [--skip-git-repo-check]
+    # `text`: the whole output is the final message, as `codex exec` prints it.
+    reply: text
+    login: codex login
+  agy:
+    command: [agy]
+    prompt: arg
+    prompt_flag: -p
+    read_only: []
+    read_write: []
+    extra: [--output-format, json]
+    # `json:response`: the output is a JSON envelope whose `response` field is
+    # the final message.
+    reply: "json:response"
+    login: agy
+    # Flags below are from the published documentation and have not been
+    # tried against a signed-in agy: agengo says so when it starts one.
+    experimental: true

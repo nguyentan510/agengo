@@ -213,6 +213,19 @@ Adapter có thể thêm một object `usage` ở cấp ngoài cùng của kết 
 Nếu agent của bạn gọi model nhiều lần trong một lượt, hãy cộng dồn trước khi trả về.
 
 
+### Agent gọi theo tên
+
+`--agent codex` và `--agent agy` chạy các agent dòng lệnh đó bằng đăng nhập riêng của chúng, nên công việc dùng được model của nền tảng bạn đã trả tiền. Danh sách ở [specs/agents.yaml](../../specs/agents.yaml): lệnh, nơi đặt prompt, cờ cho vai chỉ đọc và cho Builder, và vị trí tin nhắn cuối trong đầu ra.
+
+Khác với adapter, các agent này không bị yêu cầu trả JSON ra stdout. agengo gửi hướng dẫn của vai trò, request và schema của kết quả làm prompt, yêu cầu agent kết thúc bằng một object JSON, tìm object JSON cuối cùng trong đầu ra (có hàng rào mã hay lời dẫn quanh nó cũng được) và kiểm tra như mọi kết quả khác. Nếu đầu ra không có object JSON, agengo hỏi thêm một lần; lần hai vẫn thiếu thì báo lỗi. Số liệu `usage` không được đọc, nên các lượt này không báo token hay model.
+
+| Tên | Chạy | Vai chỉ đọc | Builder |
+|---|---|---|---|
+| `codex` | `codex exec -` (prompt qua stdin) | `--sandbox read-only` | `--sandbox workspace-write` |
+| `agy` (thử nghiệm) | `agy --output-format json -p PROMPT` | mặc định của agy | mặc định của agy |
+
+`agy` ở mức thử nghiệm: cờ lấy từ tài liệu của nó và chưa được thử với một agy đã đăng nhập, và prompt đi qua đối số nên prompt dài hơn 30.000 byte bị từ chối. Codex trên Linux cần `bubblewrap` cho sandbox. Tên không có trong file được hiểu là đường dẫn của adapter tuỳ biến, như trước.
+
 ### Claude Code
 
 Khi không có `--agent`, agengo gọi `claude -p --output-format json --json-schema … --strict-mcp-config` với prompt trong [specs/prompts](../../specs/prompts). Ở chế độ `-p` không có người để duyệt quyền, nên quyền được cấp sẵn theo vai trò:

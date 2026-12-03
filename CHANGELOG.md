@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **`--agent codex` and `--agent agy` start those agents by name**, with their own login. They are listed in `specs/agents.yaml`; agengo sends the role's prompt and the reply schema, asks the agent to end with one JSON object, finds it in the output and asks once more if there is none. `agy` is experimental. See [Agents known by name](docs/reference.md#agents-known-by-name).
 - **Plan approval lists every command the run will execute**, and marks risky ones with `!` (a shell string, `sudo`, network tools, `rm` outside the worktree, a download piped into a shell). Shown in `agengo run --await-approval` and in the `agengo plan --brief` draft. It is a reading aid, not a sandbox.
 - **The Builder and Reviewer can no longer run the riskiest Bash commands.** agengo passes `--settings` with deny rules (`curl`, `wget`, `ssh`, `sudo`, `git push`, `git config`, `git remote`, `git worktree`, reads of `~/.ssh`, `~/.aws`, `.env`…) to `claude -p`. Prefix rules can be bypassed, so this narrows accidents and does not replace a container or VM.
 - **`agengo doctor` checks every file `init` writes** (both skills with their version, the `AGENTS.md` section, `.agengo/principles.md`, `.agengo/plans/`) and says how to get a missing one back: `git restore <file>` when it is committed, otherwise `agengo init`. `agengo spec` and `agengo plan` note on stderr when there are no project principles, because the agents then guess the stack and commands.
