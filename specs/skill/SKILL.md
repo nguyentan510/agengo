@@ -10,8 +10,8 @@ metadata:
 # agengo
 
 agengo is a command-line tool installed on this machine. It does not write
-code itself: for every task in a plan it starts a coding agent (Claude Code by
-default), runs the plan's `verify` commands, starts a second agent to review
+code itself: for every task in a plan it starts a coding agent (the one this
+repository chose with `agengo agent use`, or the only one installed), runs the plan's `verify` commands, starts a second agent to review
 the exact commit, and merges passing work into the local branch `af/<run-id>`.
 It never touches `main` and never pushes.
 
