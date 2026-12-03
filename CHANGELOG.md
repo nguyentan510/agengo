@@ -36,6 +36,10 @@
 - **`agengo run` without `--id` names the run after the plan file** (`.agengo/plans/p1-admin.yaml` → run `p1-admin`, branch `af/p1-admin`) when the name is a valid run ID; otherwise it generates one as before. If a run with that name exists, it stops and suggests `resume` or `--id`. agengo's own backlog moved from `plans/ecc-adoption/` to `.agengo/plans/` under this convention.
 - **agengo keeps its files in `.agengo/`.** `agengo spec --idea` now writes `.agengo/spec.yaml` instead of `spec.yaml` at the repository root, creating the folder if needed; `-o` still chooses another path, and existing specs keep working wherever they are. The README, the user guide, the `AGENTS.md` section and the skill now keep one plan per run in `.agengo/plans/<run-id>.yaml` and name runs `<phase>-<scope>` (such as `p1-admin`), so the plan file, the branch `af/<run-id>` and the reports share one name. Re-run `agengo init` to refresh the skill.
 
+
+### Changed
+- **The Builder deletes files its tests leave outside `owns`.** In worktree handoff the Builder prompt now says that running tests or verify commands can leave build output or generated files, and that any not git-ignored must be removed before it returns; before, such a file blocked the task with `files outside owns`.
+
 ## 0.4.0
 
 ### Added
