@@ -12,7 +12,7 @@ use crate::{
     handoff, inbox,
     integrity::Baseline,
     plan::{Argv, Plan, Task},
-    process::{argv, run, Repo, INTERRUPTED},
+    process::{run, Repo, INTERRUPTED},
     store::{code, parse, request_kind, show, Settings, Store, HANDOFFS},
 };
 use anyhow::{bail, Context, Result};
@@ -498,7 +498,11 @@ impl<'a> Engine<'a> {
                 &json!({"command":command,"worktree":path,"head":head}),
             )?;
             let started = Instant::now();
-            let result = run(&mut argv(command, path)?, None, Some(self.timeout()));
+            let result = run(
+                &mut crate::sandbox::plan_command(command, path, &self.settings.config)?,
+                None,
+                Some(self.timeout()),
+            );
             let report = match &result {
                 Ok(output) => match self.repo.snapshot(path, &head) {
                     Ok(()) => {
