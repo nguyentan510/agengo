@@ -4,17 +4,121 @@
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_yaml_ng::{Mapping, Value};
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 pub const PATH: &str = ".agengo/config.yaml";
 
-#[derive(Debug, Default, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// The agent to use: `claude`, `codex`, `agy`, the path of a custom
     /// adapter, or `auto` to use the only one installed.
     #[serde(default)]
     pub agent: Option<String>,
+    /// For the roles that plan, specify, review and verify.
+    #[serde(default)]
+    pub think: Tier,
+    /// For the role that builds.
+    #[serde(default)]
+    pub build: Tier,
+}
+
+/// What a tier asks of the agent. All of it is optional: what is not set is
+/// left to the agent's own default.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Tier {
+    /// A model name, passed to the agent as it is written; agengo does not
+    /// check it.
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub effort: Option<Effort>,
+    /// Model names for particular agents (`claude`, `codex`, `agy`), for when
+    /// the platform changes and the names do not carry over. They win over
+    /// `model`.
+    #[serde(default)]
+    pub models: BTreeMap<String, String>,
+}
+
+/// How hard the model should think, on one scale for every agent; each
+/// agent's driver turns it into that agent's own setting.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    Max,
+}
+
+impl Effort {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Max => "max",
+        }
+    }
+}
+
+/// The tier a role belongs to and what that tier asks of the agent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pick {
+    pub tier: &'static str,
+    pub model: Option<String>,
+    pub effort: Option<Effort>,
+}
+
+impl Config {
+    /// Roles that plan, specify, review or verify think; the Builder builds.
+    pub fn tier_of(role: &str) -> &'static str {
+        if role == "build" {
+            "build"
+        } else {
+            "think"
+        }
+    }
+
+    /// What to ask of `agent` (`claude`, `codex`, `agy` or a custom
+    /// adapter's path) for `role`.
+    pub fn pick(&self, role: &str, agent: &str) -> Pick {
+        let tier = Self::tier_of(role);
+        let settings = if tier == "build" {
+            &self.build
+        } else {
+            &self.think
+        };
+        Pick {
+            tier,
+            model: settings
+                .models
+                .get(agent)
+                .or(settings.model.as_ref())
+                .cloned(),
+            effort: settings.effort,
+        }
+    }
+
+    /// One line saying what each configured tier asks for, `None` when
+    /// nothing is configured.
+    pub fn describe(&self, agent: &str) -> Option<String> {
+        let parts: Vec<String> = [("think", "plan"), ("build", "build")]
+            .iter()
+            .filter_map(|(label, role)| {
+                let pick = self.pick(role, agent);
+                let detail = match (pick.model, pick.effort) {
+                    (None, None) => return None,
+                    (Some(model), None) => model,
+                    (None, Some(effort)) => format!("effort {}", effort.as_str()),
+                    (Some(model), Some(effort)) => format!("{model}, effort {}", effort.as_str()),
+                };
+                Some(format!("{label}: {detail}"))
+            })
+            .collect();
+        (!parts.is_empty()).then(|| parts.join(" · "))
+    }
 }
 
 pub fn load(root: &Path) -> Result<Config> {
@@ -89,6 +193,47 @@ mod tests {
             error.contains("invalid .agengo/config.yaml") && error.contains("agnet"),
             "{error}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn tiers_pick_model_and_effort_per_agent() -> Result<()> {
+        let config: Config = serde_yaml_ng::from_str(
+            "think: {model: big, effort: high, models: {codex: gpt-big}}\nbuild: {effort: low}\n",
+        )?;
+        let think = config.pick("review", "claude");
+        assert_eq!(
+            (think.tier, think.model.as_deref(), think.effort),
+            ("think", Some("big"), Some(Effort::High))
+        );
+        assert_eq!(
+            config.pick("plan", "codex").model.as_deref(),
+            Some("gpt-big")
+        );
+        for role in ["plan", "specify", "review", "verify"] {
+            assert_eq!(Config::tier_of(role), "think", "{role}");
+        }
+        let build = config.pick("build", "claude");
+        assert_eq!(
+            (build.tier, build.model, build.effort),
+            ("build", None, Some(Effort::Low))
+        );
+        assert_eq!(
+            config.describe("codex").as_deref(),
+            Some("think: gpt-big, effort high · build: effort low")
+        );
+        assert_eq!(Config::default().describe("claude"), None);
+        assert_eq!(
+            Config::default().pick("build", "claude"),
+            Pick {
+                tier: "build",
+                ..Pick::default()
+            }
+        );
+        // An unknown effort or key is refused, naming it.
+        for text in ["think: {effort: extreme}\n", "build: {modle: x}\n"] {
+            assert!(serde_yaml_ng::from_str::<Config>(text).is_err(), "{text}");
+        }
         Ok(())
     }
 

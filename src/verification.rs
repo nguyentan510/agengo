@@ -9,6 +9,7 @@
 use crate::{
     adapter::{invoke_measured, Auth},
     agent::{Assignment, Severity},
+    config::Config,
     context,
     contract::array_or_empty,
 };
@@ -75,6 +76,8 @@ fn verdicts(reply: &Value, sent: &BTreeSet<usize>) -> Result<Value> {
 /// worktree at the reviewed commit. Returns the verifier's usage and a report
 /// holding either `verdicts` or the `error` that kept every finding blocking;
 /// `None` when there is nothing to verify.
+// Each argument is a separate input of the verifier call.
+#[allow(clippy::too_many_arguments)]
 pub fn verify(
     review: &Assignment,
     reply: &Value,
@@ -83,6 +86,7 @@ pub fn verify(
     auth: Auth,
     timeout: u64,
     profile: &Value,
+    config: &Config,
 ) -> Option<(Option<Value>, Value)> {
     let findings = blocking(reply);
     if findings.is_empty() {
@@ -99,7 +103,7 @@ pub fn verify(
             item
         })
         .collect::<Vec<_>>());
-    let invocation = invoke_measured(agent, auth, &request, cwd, timeout, profile);
+    let invocation = invoke_measured(agent, auth, &request, cwd, timeout, profile, config);
     let report = match invocation.reply.and_then(|reply| verdicts(&reply, &sent)) {
         Ok(verdicts) => json!({"verdicts": verdicts}),
         Err(error) => json!({"error": format!("{error:#}")}),

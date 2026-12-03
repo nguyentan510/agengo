@@ -77,6 +77,9 @@ pub struct Settings {
     pub agent: Option<String>,
     /// Whether agents use their subscription login or API keys.
     pub auth: Auth,
+    /// The repository's `.agengo/config.yaml`, read when the engine starts;
+    /// not stored with the run, so a resumed run follows the current file.
+    pub config: crate::config::Config,
 }
 
 impl Settings {
@@ -95,6 +98,7 @@ impl Settings {
             revision: number("revision")?,
             agent: run["agent"].as_str().map(str::to_owned),
             auth: Auth::from_stored(run["auth"].as_str())?,
+            config: crate::config::Config::default(),
         })
     }
 }
@@ -480,6 +484,7 @@ mod tests {
                 revision: 4,
                 agent: None,
                 auth: Auth::Api,
+                config: crate::config::Config::default(),
             }
         );
         let mut subscription = row.clone();

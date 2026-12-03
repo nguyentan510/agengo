@@ -21,6 +21,7 @@ pub use choose::{installed, program, selection, show, use_agent, Selection, Sour
 pub use claude::guard_settings;
 pub use claude::Claude;
 
+use crate::config::Pick;
 use anyhow::Result;
 use serde_json::Value;
 use std::process::Command;
@@ -36,7 +37,7 @@ pub trait Driver {
     fn name(&self) -> String;
 
     /// The command for one request and what to write to its stdin.
-    fn prepare(&self, request: &Value, profile: &Value) -> Result<Prepared>;
+    fn prepare(&self, request: &Value, profile: &Value, pick: &Pick) -> Result<Prepared>;
 
     /// Read the process's standard output as a JSON value, `Null` if it holds
     /// none. Agents that print a final message rather than JSON override it.
@@ -47,7 +48,7 @@ pub trait Driver {
     /// The command to run when the first reply held no JSON object: the same
     /// request, with a reminder of what to reply. `None` if asking again
     /// would not help.
-    fn retry(&self, _request: &Value, _profile: &Value) -> Option<Result<Prepared>> {
+    fn retry(&self, _request: &Value, _profile: &Value, _pick: &Pick) -> Option<Result<Prepared>> {
         None
     }
 

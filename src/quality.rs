@@ -189,6 +189,7 @@ fn review(
             &path,
             engine.timeout(),
             &engine.profile,
+            &engine.settings.config,
         );
         usage = invocation.usage;
         let result = invocation.reply?;
@@ -204,6 +205,7 @@ fn review(
                     engine.settings.auth,
                     engine.timeout(),
                     &engine.profile,
+                    &engine.settings.config,
                 )
             })
             .flatten()

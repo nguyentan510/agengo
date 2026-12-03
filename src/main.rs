@@ -380,6 +380,7 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
             &repo.root,
             args.timeout,
             &profile,
+            &config::load(&repo.root)?,
         );
         if let Some(summary) = invocation.usage.as_ref().and_then(usage::describe_call) {
             eprintln!("agengo: plan drafting used {summary}");
