@@ -6,7 +6,7 @@ use crate::{
     contract::string_or_empty,
     handoff,
     plan::{Plan, Task},
-    process::{argv, checked, run, Repo, INTERRUPTED},
+    process::{checked, run, Repo, INTERRUPTED},
     store::{parse, show, Settings, HANDOFFS},
     verification,
 };
@@ -249,7 +249,11 @@ fn prepare_and_invoke(
     repo.worktree(path, start, branch.as_deref())?;
     for command in plan.setup.iter().chain(&task.setup) {
         checked(
-            run(&mut argv(command, path)?, None, Some(timeout))?,
+            run(
+                &mut crate::sandbox::plan_command(command, path, &settings.config)?,
+                None,
+                Some(timeout),
+            )?,
             "setup failed",
         )?;
         repo.snapshot(path, start)?;
