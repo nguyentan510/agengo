@@ -344,10 +344,36 @@ fn drive(
             }
         }
         if !reply.is_object() {
-            bail!("agent did not return a structured result");
+            bail!(
+                "agent did not return a structured result{}",
+                what_it_printed(&output)
+            );
         }
         return Ok(reply);
     }
+}
+
+/// The end of what the agent printed, so a reply that holds no JSON object
+/// can be told from an empty one (an agent that prints nothing when its output
+/// is a pipe) and from a refusal.
+fn what_it_printed(output: &std::process::Output) -> String {
+    let tail = |bytes: &[u8]| {
+        let text = String::from_utf8_lossy(bytes);
+        let mut chars: Vec<_> = text.trim().chars().rev().take(800).collect();
+        chars.reverse();
+        chars.into_iter().collect::<String>()
+    };
+    let (out, err) = (tail(&output.stdout), tail(&output.stderr));
+    let mut message = String::new();
+    if out.is_empty() {
+        message.push_str("\nthe agent printed nothing on stdout");
+    } else {
+        message.push_str(&format!("\nstdout (end): {out}"));
+    }
+    if !err.is_empty() {
+        message.push_str(&format!("\nstderr (end): {err}"));
+    }
+    message
 }
 
 pub fn existing_source(path: &Path) -> Result<String> {
@@ -627,9 +653,11 @@ mod tests {
         assert_eq!(error.to_string(), "model overloaded");
         report(r#"{"result":"no structured output"}"#)?;
         let error = run(&request, &profile).reply.unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "agent did not return a structured result"
+        assert!(
+            error
+                .to_string()
+                .starts_with("agent did not return a structured result\n"),
+            "{error}"
         );
         Ok(())
     }
@@ -955,9 +983,11 @@ mod tests {
 
         let silent = recording_agent(directory.path(), "no json at all")?;
         let error = drive_text("codex", &silent, "review", directory.path()).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "agent did not return a structured result"
+        assert!(
+            error
+                .to_string()
+                .starts_with("agent did not return a structured result\n"),
+            "{error}"
         );
         assert_eq!(
             std::fs::read_to_string(directory.path().join("count"))?.trim(),
@@ -965,6 +995,24 @@ mod tests {
             "it asks once, not forever"
         );
         Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_envelopes_are_read_by_status_and_structured_output() {
+        use driver::Driver;
+        let agent = driver::Text::new("agy");
+        let parse = |text: &str| agent.reported_error(&agent.parse(text.as_bytes()));
+        assert!(parse(r#"{"status":"WAITING","response":""}"#)
+            .unwrap()
+            .contains("status WAITING"));
+        assert_eq!(
+            agent.parse(
+                br#"{"status":"SUCCESS","response":"","structured_output":{"status":"pass"}}"#
+            ),
+            json!({"status": "pass"})
+        );
+        assert_eq!(agent.parse(b""), serde_json::Value::Null);
     }
 
     #[cfg(unix)]

@@ -260,6 +260,25 @@ impl Driver for Text {
                 {
                     return json!({ ERROR_KEY: error });
                 }
+                // agy reports a run it could not finish in `status`, with the
+                // reason in `response` or on stderr.
+                if let Some(status) = envelope["status"].as_str() {
+                    if matches!(
+                        status,
+                        "ERROR" | "INVALID" | "CANCELED" | "INTERRUPTED" | "WAITING" | "RUNNING"
+                    ) {
+                        let detail = envelope[field].as_str().unwrap_or_default().trim();
+                        return json!({ ERROR_KEY: if detail.is_empty() {
+                            format!("{} finished with status {status}", self.name)
+                        } else {
+                            format!("{} finished with status {status}: {detail}", self.name)
+                        } });
+                    }
+                }
+                // With a schema the envelope also carries the parsed object.
+                if envelope["structured_output"].is_object() {
+                    return envelope["structured_output"].clone();
+                }
                 envelope[field].as_str().unwrap_or_default().to_owned()
             }
         };

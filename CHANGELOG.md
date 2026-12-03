@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- When an agent returns no JSON object, the error now shows the end of its stdout and stderr (or says it printed nothing), so an agent that prints nothing to a pipe can be told from one that answered in prose. For `agy`, a failed `status` in its envelope is reported as the error and `structured_output` is used when present.
+
 ## 0.5.0 - 2026-12-03
 
 ### Known limits of `--sandbox`
