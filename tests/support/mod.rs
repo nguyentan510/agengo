@@ -65,9 +65,10 @@ impl RepoFixture {
     /// Run the CLI with a PATH of only `bin` and the system directories that
     /// hold Git, no fixture adapter and no agent variables, and return its
     /// output. `bin` holds the agents that count as installed.
-    #[cfg(unix)]
     pub fn cli_with_agents(&self, bin: &Path, args: &[&str]) -> Result<Output> {
-        let path = env::join_paths([bin, Path::new("/usr/bin"), Path::new("/bin")])?;
+        let mut directories = vec![bin.to_path_buf()];
+        directories.extend(system_directories());
+        let path = env::join_paths(directories)?;
         Ok(command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
             .args(args)
             .env("PATH", path)
@@ -671,4 +672,20 @@ pub fn adapter() -> Result<()> {
     };
     serde_json::to_writer(io::stdout().lock(), &response)?;
     Ok(())
+}
+
+/// The directories a test PATH keeps besides the agents: those that hold Git
+/// (and, on Windows, the command interpreter that runs `.cmd` files).
+#[cfg(unix)]
+fn system_directories() -> Vec<PathBuf> {
+    vec![PathBuf::from("/usr/bin"), PathBuf::from("/bin")]
+}
+
+#[cfg(windows)]
+fn system_directories() -> Vec<PathBuf> {
+    env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .filter(|directory| {
+            directory.join("git.exe").is_file() || directory.join("cmd.exe").is_file()
+        })
+        .collect()
 }

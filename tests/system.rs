@@ -1781,18 +1781,26 @@ fn principles_reach_the_agents() -> Result<()> {
 
 /// Scripts named like the agents, so that they count as installed. They are
 /// never run: every command here stops before starting an agent.
-#[cfg(unix)]
+/// Put a program that prints its version in `directory` for each name: a shell
+/// script on Unix, a `.cmd` file on Windows (found through `PATHEXT`).
 fn install_agents(directory: &std::path::Path, names: &[&str]) -> Result<()> {
     fs::create_dir_all(directory)?;
     for name in names {
-        let path = directory.join(name);
-        fs::write(&path, "#!/bin/sh\necho \"$0 1.0\"\n")?;
-        fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        #[cfg(unix)]
+        {
+            let path = directory.join(name);
+            fs::write(&path, "#!/bin/sh\necho \"$0 1.0\"\n")?;
+            fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        }
+        #[cfg(windows)]
+        fs::write(
+            directory.join(format!("{name}.cmd")),
+            "@echo off\r\necho %~f0 1.0\r\n",
+        )?;
     }
     Ok(())
 }
 
-#[cfg(unix)]
 fn text_of(output: &std::process::Output) -> String {
     format!(
         "{}{}",
@@ -1803,7 +1811,6 @@ fn text_of(output: &std::process::Output) -> String {
 
 /// With one agent installed it is used; with several, agengo stops and says
 /// how to choose; `agent use` keeps the choice for the repository.
-#[cfg(unix)]
 fn agent_is_chosen_from_what_is_installed() -> Result<()> {
     let repo = RepoFixture::new("")?;
     let bin = repo.path("bin");
@@ -1869,14 +1876,8 @@ fn agent_is_chosen_from_what_is_installed() -> Result<()> {
     Ok(())
 }
 
-#[cfg(not(unix))]
-fn agent_is_chosen_from_what_is_installed() -> Result<()> {
-    Ok(())
-}
-
 /// A run that stopped can continue with another agent: `resume --agent`
 /// stores the new one, and it is the one that finishes the run.
-#[cfg(unix)]
 fn resume_can_continue_with_another_agent() -> Result<()> {
     let repo = RepoFixture::new("crash-once")?;
     repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 2, "commit", &[])?;
@@ -1900,8 +1901,19 @@ fn resume_can_continue_with_another_agent() -> Result<()> {
     )?;
 
     // The same adapter under another name stands for another agent.
-    let other = repo.path("other-agent");
-    std::os::unix::fs::symlink(env::current_exe()?, &other)?;
+    #[cfg(unix)]
+    let other = {
+        let other = repo.path("other-agent");
+        std::os::unix::fs::symlink(env::current_exe()?, &other)?;
+        other
+    };
+    #[cfg(windows)]
+    let other = {
+        // Creating symbolic links needs a privilege on Windows: copy instead.
+        let other = repo.path("other-agent.exe");
+        fs::copy(env::current_exe()?, &other)?;
+        other
+    };
     let other = other.to_str().context("path is not UTF-8")?;
     repo.cli(0, &["resume", "demo", "--agent", other])?;
     let status = repo.status()?;
@@ -1913,11 +1925,6 @@ fn resume_can_continue_with_another_agent() -> Result<()> {
     let refused = repo.cli_output(&["resume", "demo", "--agent", other, "--task", "a"])?;
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("cannot be used with"));
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn resume_can_continue_with_another_agent() -> Result<()> {
     Ok(())
 }
 
