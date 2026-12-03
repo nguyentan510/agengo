@@ -537,6 +537,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn bwrap_confines_writes_hides_secrets_and_closes_the_network() {
         let exists = |path: &Path| {
             matches!(
@@ -578,6 +579,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn plan_commands_run_through_bwrap_and_strict_refuses_without_it() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let config = |sandbox| Config {
