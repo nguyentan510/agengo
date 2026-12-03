@@ -71,7 +71,7 @@ agengo is **not** a sandbox, a code generator, CI or a model router, and there i
 
 ## Features
 
-- 🤖 **Multi-agent workflow:** Builder → verification → Reviewer → integration → final checks. Claude Code works out of the box; any other agent can plug in through a [JSON adapter](docs/reference.md#adapter-protocol).
+- 🤖 **Multi-agent workflow:** Builder → verification → Reviewer → integration → final checks. Claude Code, Codex and Antigravity start by name with their own subscription login, and any other agent can plug in through a [JSON adapter](docs/reference.md#adapter-protocol).
 - 🌳 **Git worktree isolation:** every build, review and integration attempt runs in its own worktree, and worktrees are cleaned up automatically.
 - ⚡ **Safe parallelism:** `--jobs N` runs independent tasks concurrently; tasks with overlapping file scopes are serialized, and `depends` ordering is enforced.
 - ✅ **Mandatory verification:** each task's `verify` commands, `integration_verify` after every merge, and `final_verify` before hand-off.
@@ -97,7 +97,7 @@ Tasks move through `pending → building → ready_review → reviewing → pass
 - Linux, macOS or Windows 10/11. On Windows, Claude Code needs [Git for Windows](https://git-scm.com/downloads/win).
 - Node.js 14.18+ for the npm package, or Rust/Cargo 1.90+ and a C compiler to build from source. Prebuilt binaries need neither.
 - Git 2.31+ with `user.name` and `user.email` configured.
-- Either [Claude Code](https://claude.com/claude-code) on `PATH` and logged in, or your own adapter passed with `--agent <executable>`.
+- A coding agent on `PATH` and logged in: [Claude Code](https://claude.com/claude-code) (`claude`), Codex (`codex`) or Antigravity (`agy`); or your own adapter passed with `--agent <executable>`. With several installed, run `agengo agent use NAME` once; `agengo config set think.model …` sets a stronger model for planning and review and a cheaper one for building.
 
 ## Installation
 
@@ -163,7 +163,7 @@ The [reference](docs/reference.md) has the exact [plan format](docs/reference.md
 No. It only creates and updates the local branch `af/<run-id>` and never pushes. Merging is your decision.
 
 **Can I use an agent other than Claude Code?**
-Yes. Any executable that speaks the [JSON adapter protocol](docs/reference.md#adapter-protocol) works.
+Yes. `--agent codex` and `--agent agy` start Codex and Antigravity with their own login, `agengo agent use NAME` keeps the choice for a repository, and any executable that speaks the [JSON adapter protocol](docs/reference.md#adapter-protocol) works. If one platform is down, switch with `--agent` or `agengo resume ID --agent NAME`.
 
 **Does it use my Claude or ChatGPT subscription, or an API key?**
 Your subscription. By default (`--auth subscription`) agengo removes `ANTHROPIC_API_KEY`, `OPENAI_API_KEY` and similar variables from the agents' environment, because Claude Code and Codex would otherwise bill the key first. Log in once with the agent's own CLI (`claude` then `/login`, or `codex login`). Pass `--auth api` to use API keys instead.

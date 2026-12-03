@@ -11,7 +11,7 @@ How to use agengo: install it, run it the first time, turn an idea into a spec, 
 - Git 2.31+ with `user.name` and `user.email` configured.
 - Under WSL, keep repositories in your Linux home directory rather than `/tmp`: WSL shuts down when it has been idle for a while and may clear `/tmp`, taking the run state in `.git/agent-flow/` with it.
 - One of:
-  - [Claude Code](https://claude.com/claude-code) on `PATH` and logged in; or
+  - [Claude Code](https://claude.com/claude-code), Codex or Antigravity on `PATH` and logged in (see [Choosing the agent](reference.md#choosing-the-agent)); or
   - your own adapter passed with `--agent <executable>` (see [Adapter protocol](reference.md#adapter-protocol)).
 
 Install a prebuilt binary (Linux and macOS, x64 and arm64; Windows, x64) with npm, the shell installer or the PowerShell installer, or build from source:

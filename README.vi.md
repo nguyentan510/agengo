@@ -66,7 +66,7 @@ agengo **không phải** là sandbox, bộ sinh code, CI hay bộ định tuyế
 
 ## Tính năng
 
-- 🤖 **Quy trình nhiều agent:** Builder → kiểm tra → Reviewer → tích hợp → kiểm tra cuối. Hỗ trợ **Claude Code** sẵn, hoặc bất kỳ agent nào qua [giao thức adapter JSON](docs/vi/tra-cuu.md#giao-thức-adapter).
+- 🤖 **Quy trình nhiều agent:** Builder → kiểm tra → Reviewer → tích hợp → kiểm tra cuối. Claude Code, Codex và Antigravity chạy theo tên bằng đăng nhập subscription riêng, còn agent khác qua [giao thức adapter JSON](docs/vi/tra-cuu.md#giao-thức-adapter).
 - 🌳 **Cô lập bằng Git worktree:** mỗi lượt build, review, tích hợp có một worktree riêng. Worktree được dọn tự động khi xong.
 - ⚡ **Chạy song song an toàn:** `--jobs N` chạy nhiều việc cùng lúc; các việc có phạm vi file chồng nhau tự được xếp lần lượt. Thứ tự phụ thuộc (`depends`) được tôn trọng.
 - ✅ **Kiểm chứng bắt buộc:** lệnh `verify` của từng việc, `integration_verify` sau mỗi lần gộp, `final_verify` trước khi bàn giao.
@@ -89,7 +89,7 @@ Mỗi đầu việc đi qua các trạng thái `pending → building → ready_r
 
 ## Bắt đầu nhanh
 
-**Yêu cầu:** Linux, macOS hoặc Windows 10/11, Git 2.31+, và [Claude Code](https://claude.com/claude-code) đã đăng nhập (hoặc agent riêng qua `--agent`). Có binary build sẵn cho Linux và macOS (x64, arm64) và Windows (x64); chọn một trong các cách cài:
+**Yêu cầu:** Linux, macOS hoặc Windows 10/11, Git 2.31+, và một agent lập trình đã đăng nhập: [Claude Code](https://claude.com/claude-code), Codex hoặc Antigravity (hoặc agent riêng qua `--agent`). Cài nhiều agent thì chạy `agengo agent use TÊN` một lần; `agengo config set think.model …` đặt model mạnh hơn cho lập kế hoạch và review, model rẻ hơn cho build. Có binary build sẵn cho Linux và macOS (x64, arm64) và Windows (x64); chọn một trong các cách cài:
 
 ```bash
 npm install -g agengo          # hoặc dùng thử không cần cài: npx agengo --help
@@ -159,7 +159,7 @@ Chạy `agengo init` trong repo. Lệnh này cài skill agengo mà cả hai agen
 Không. agengo chỉ tạo và cập nhật nhánh cục bộ `af/<run-id>`, không bao giờ push. Bạn tự quyết định merge.
 
 **Có dùng được agent khác ngoài Claude Code không?**
-Có. Truyền `--agent <executable>`: agengo gửi yêu cầu JSON qua stdin và nhận kết quả JSON từ stdout. Xem [giao thức adapter](docs/vi/tra-cuu.md#giao-thức-adapter).
+Có. `--agent codex` và `--agent agy` chạy Codex và Antigravity bằng đăng nhập riêng của chúng, `agengo agent use TÊN` giữ lựa chọn cho repo, và nền tảng nào bảo trì thì đổi bằng `--agent` hoặc `agengo resume ID --agent TÊN`. Agent khác: truyền `--agent <executable>`: agengo gửi yêu cầu JSON qua stdin và nhận kết quả JSON từ stdout. Xem [giao thức adapter](docs/vi/tra-cuu.md#giao-thức-adapter).
 
 **Agent bị treo hoặc lỗi giữa chừng thì sao?**
 Mỗi lượt có timeout (`--timeout`, mặc định 900 giây). Khi agent lỗi, quá thời gian hoặc trả lời sai định dạng, việc đó chuyển sang `blocked` kèm yêu cầu `Y-xx`. Bạn trả lời bằng `agengo respond`, rồi `agengo resume`.

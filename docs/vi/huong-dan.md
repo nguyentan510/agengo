@@ -13,7 +13,7 @@ Bản dịch tiếng Việt của [docs/guide.md](../guide.md). Bản tiếng An
 - Git 2.31+ đã cấu hình `user.name` và `user.email`.
 - Khi dùng WSL, đặt repo trong thư mục home của Linux thay vì `/tmp`: WSL tự tắt sau một lúc không dùng và có thể xóa `/tmp`, kéo theo trạng thái run trong `.git/agent-flow/`.
 - Một trong hai:
-  - [Claude Code](https://claude.com/claude-code) trên `PATH`, đã đăng nhập; hoặc
+  - [Claude Code](https://claude.com/claude-code), Codex hoặc Antigravity trên `PATH`, đã đăng nhập (xem [Chọn agent](tra-cuu.md#chọn-agent)); hoặc
   - Một adapter riêng, truyền vào bằng `--agent <executable>` (xem [Giao thức adapter](tra-cuu.md#giao-thức-adapter)).
 
 Cài binary build sẵn (Linux và macOS, x64 và arm64; Windows, x64) bằng npm, script shell hoặc script PowerShell, hoặc build từ mã nguồn:
