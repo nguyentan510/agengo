@@ -357,6 +357,7 @@ pub fn existing_source(path: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::config::Sandbox;
     use serde_json::json;
 
