@@ -41,7 +41,12 @@ echo "Adding hosts from $LIST..."
 while read -r domain; do
   [[ -z "$domain" || "$domain" == \#* ]] && continue
   ips=$(dig +noall +answer A "$domain" | awk '$4 == "A" {print $5}')
-  [ -n "$ips" ] || { echo "ERROR: cannot resolve $domain"; exit 1; }
+  # A host that does not resolve stays blocked, which is the safe outcome, so
+  # skip it with a warning instead of leaving the firewall off.
+  if [ -z "$ips" ]; then
+    echo "WARNING: cannot resolve $domain, so it stays blocked"
+    continue
+  fi
   while read -r ip; do
     ipset add -exist allowed-domains "$ip"
   done < <(echo "$ips")
