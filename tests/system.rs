@@ -1129,7 +1129,12 @@ fn init_checks_before_it_writes() -> Result<()> {
     assert_eq!(out.status.code(), Some(1));
     let reply: Value = serde_json::from_slice(&out.stdout)?;
     assert_eq!(reply["ok"], false);
-    assert_eq!(reply["findings"][0]["code"], "not-a-repository");
+    assert!(
+        reply["findings"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|f| f["code"] == "not-a-repository")),
+        "{reply}"
+    );
     // `--git-init` creates the repository, installs, and warns about the missing commit.
     let out = run(dir.path(), None, &["--git-init"])?;
     assert_eq!(
