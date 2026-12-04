@@ -46,7 +46,9 @@ pub fn select(flag: Option<&str>, root: &Path) -> Result<Option<String>> {
             if let Some(line) = crate::config::load(root)?.describe(&name) {
                 eprintln!("agengo: models · {line}");
             }
-            if source == driver::Source::OnlyOneInstalled && name != driver::CLAUDE {
+            if source == driver::Source::Host {
+                eprintln!("agengo: using {name}, the agent running this command (`agengo agent use NAME` or --agent chooses another)");
+            } else if source == driver::Source::OnlyOneInstalled && name != driver::CLAUDE {
                 eprintln!("agengo: using {name}, the only agent installed (`agengo agent use NAME` or --agent chooses another)");
             }
             Ok(agent)

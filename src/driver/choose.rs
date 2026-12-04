@@ -18,6 +18,8 @@ pub enum Source {
     Flag,
     Env,
     Config,
+    /// The coding agent whose shell is running agengo.
+    Host,
     OnlyOneInstalled,
 }
 
@@ -27,6 +29,7 @@ impl Source {
             Self::Flag => "--agent",
             Self::Env => ENV,
             Self::Config => config::PATH,
+            Self::Host => "the agent running this command",
             Self::OnlyOneInstalled => "the only agent installed",
         }
     }
@@ -69,12 +72,38 @@ pub fn installed(cwd: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The decision, from the four inputs. The first of flag, environment and
-/// configuration that names an agent wins; `auto` and empty values are skipped.
+/// The agent whose shell started this process, from its environment variables.
+/// Claude Code sets `CLAUDECODE` (and `AI_AGENT=claude-code_...`); Codex's
+/// binary carries `CODEX_THREAD_ID` and `CODEX_CI`. Only one signature may
+/// match: two means the process was started through more than one agent (or
+/// a stale environment), and agengo does not guess. Antigravity is left out
+/// until its variable is confirmed against a real `agy`.
+pub fn host_from(var: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+    let set = |name: &str| var(name).is_some_and(|value| !value.trim().is_empty());
+    let claude = set("CLAUDECODE")
+        || var("AI_AGENT").is_some_and(|value| value.trim().starts_with("claude-code"));
+    let codex = set("CODEX_THREAD_ID") || set("CODEX_CI");
+    match (claude, codex) {
+        (true, false) => Some(CLAUDE),
+        (false, true) => Some("codex"),
+        _ => None,
+    }
+}
+
+/// The host of the real process environment.
+pub fn host() -> Option<&'static str> {
+    host_from(|name| std::env::var(name).ok())
+}
+
+/// The decision, from the five inputs. The first of flag, environment and
+/// configuration that names an agent wins; `auto` and empty values are
+/// skipped. Next comes the host, when it is installed, then the only agent
+/// installed.
 pub fn decide(
     flag: Option<&str>,
     env: Option<&str>,
     config: Option<&str>,
+    host: Option<&str>,
     installed: &[String],
 ) -> Selection {
     for (value, source) in [
@@ -91,6 +120,12 @@ pub fn decide(
                 source,
             };
         }
+    }
+    if let Some(host) = host.filter(|host| installed.iter().any(|name| name == host)) {
+        return Selection::Chosen {
+            name: host.to_owned(),
+            source: Source::Host,
+        };
     }
     match installed {
         [] => Selection::Nothing,
@@ -110,6 +145,7 @@ pub fn selection(flag: Option<&str>, root: &Path) -> Result<Selection> {
         flag,
         env.as_deref(),
         configured.as_deref(),
+        host(),
         &installed(root),
     ))
 }
@@ -236,7 +272,7 @@ mod tests {
     #[test]
     fn the_flag_beats_the_environment_beats_the_configuration() {
         let both = names(&["claude", "codex"]);
-        let chosen = |flag, env, config| match decide(flag, env, config, &both) {
+        let chosen = |flag, env, config| match decide(flag, env, config, None, &both) {
             Selection::Chosen { name, source } => (name, source),
             other => panic!("{other:?}"),
         };
@@ -261,17 +297,88 @@ mod tests {
 
     #[test]
     fn without_a_choice_the_installed_agents_decide() {
-        assert_eq!(decide(None, None, Some("auto"), &[]), Selection::Nothing);
         assert_eq!(
-            decide(None, None, None, &names(&["codex"])),
+            decide(None, None, Some("auto"), None, &[]),
+            Selection::Nothing
+        );
+        assert_eq!(
+            decide(None, None, None, None, &names(&["codex"])),
             Selection::Chosen {
                 name: "codex".into(),
                 source: Source::OnlyOneInstalled
             }
         );
         assert_eq!(
-            decide(None, None, None, &names(&["claude", "agy"])),
+            decide(None, None, None, None, &names(&["claude", "agy"])),
             Selection::Several(names(&["claude", "agy"]))
+        );
+    }
+
+    fn vars(pairs: &[(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+        let pairs = pairs.to_vec();
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_owned())
+        }
+    }
+
+    #[test]
+    fn the_host_is_known_only_when_exactly_one_agent_shows() {
+        assert_eq!(host_from(vars(&[])), None);
+        assert_eq!(host_from(vars(&[("CLAUDECODE", "1")])), Some("claude"));
+        assert_eq!(
+            host_from(vars(&[("AI_AGENT", "claude-code_2-1-336_agent")])),
+            Some("claude")
+        );
+        assert_eq!(
+            host_from(vars(&[("CODEX_THREAD_ID", "t-1")])),
+            Some("codex")
+        );
+        assert_eq!(host_from(vars(&[("CODEX_CI", "1")])), Some("codex"));
+        // Empty values do not count, and two agents together are not guessed.
+        assert_eq!(host_from(vars(&[("CLAUDECODE", " ")])), None);
+        assert_eq!(host_from(vars(&[("AI_AGENT", "something-else")])), None);
+        assert_eq!(
+            host_from(vars(&[("CLAUDECODE", "1"), ("CODEX_THREAD_ID", "t")])),
+            None
+        );
+    }
+
+    #[test]
+    fn the_host_comes_after_every_explicit_choice_and_must_be_installed() {
+        let both = names(&["claude", "codex"]);
+        assert_eq!(
+            decide(None, None, None, Some("codex"), &both),
+            Selection::Chosen {
+                name: "codex".into(),
+                source: Source::Host
+            }
+        );
+        // Configuration, environment and flag all beat the host.
+        assert!(matches!(
+            decide(None, None, Some("claude"), Some("codex"), &both),
+            Selection::Chosen {
+                source: Source::Config,
+                ..
+            }
+        ));
+        assert!(matches!(
+            decide(None, Some("claude"), None, Some("codex"), &both),
+            Selection::Chosen {
+                source: Source::Env,
+                ..
+            }
+        ));
+        // A host that is not installed decides nothing.
+        assert_eq!(
+            decide(None, None, None, Some("codex"), &names(&["claude", "agy"])),
+            Selection::Several(names(&["claude", "agy"]))
+        );
+        assert_eq!(
+            decide(None, None, None, Some("codex"), &[]),
+            Selection::Nothing
         );
     }
 
@@ -279,7 +386,7 @@ mod tests {
     fn a_choice_is_kept_even_when_that_agent_is_not_installed() {
         // The commands that use it say so; deciding is not checking.
         assert!(matches!(
-            decide(Some("codex"), None, None, &[]),
+            decide(Some("codex"), None, None, None, &[]),
             Selection::Chosen { .. }
         ));
     }

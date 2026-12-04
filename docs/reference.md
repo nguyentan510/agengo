@@ -221,9 +221,12 @@ agengo does not fix an agent when it is installed. Each command that starts one 
 1. `--agent NAME` (`claude`, `codex`, `agy` or the path of a custom adapter).
 2. The environment variable `AGENGO_AGENT`, with the same values.
 3. `agent: NAME` in `.agengo/config.yaml`, which `agengo agent use NAME` writes. `auto`, or no value, goes to the next step.
-4. The only agent installed: of `claude`, `codex` and `agy`, the one whose program is on `PATH`. A note says which was used, except for Claude Code.
+4. The agent that is running the command, when it is installed: inside Claude Code (`CLAUDECODE` or `AI_AGENT=claude-code…` is set) that is `claude`, inside Codex (`CODEX_THREAD_ID` or `CODEX_CI` is set) that is `codex`. When both signs are present agengo does not guess. A note says which was used. Antigravity is not detected this way yet.
+5. The only agent installed: of `claude`, `codex` and `agy`, the one whose program is on `PATH`. A note says which was used, except for Claude Code.
 
-With none installed agengo says what to install. With **several installed and none chosen** it does not guess, because the choice decides which login is used and who is billed: at a terminal it asks once and keeps the answer in `.agengo/config.yaml`; without one (a script, or an agent calling agengo) it stops and prints the command to run, such as `agengo agent use codex`. A run stores the agent it started with; `agengo resume ID --agent NAME` continues it with another one.
+`agengo init` run from inside Claude Code or Codex keeps that agent in `.agengo/config.yaml` when the repository has no choice yet, and says so; a choice already made is never replaced.
+
+With none installed agengo says what to install. With **several installed, none chosen and no host agent** it does not guess, because the choice decides which login is used and who is billed: at a terminal it asks once and keeps the answer in `.agengo/config.yaml`; without one (a script, or an agent calling agengo) it stops and prints the command to run, such as `agengo agent use codex`. A run stores the agent it started with; `agengo resume ID --agent NAME` continues it with another one.
 
 ### Model and effort
 

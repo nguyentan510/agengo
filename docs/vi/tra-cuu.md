@@ -223,9 +223,12 @@ agengo không cố định agent khi cài đặt. Mỗi lệnh khởi chạy age
 1. `--agent TÊN` (`claude`, `codex`, `agy` hoặc đường dẫn adapter tuỳ biến).
 2. Biến môi trường `AGENGO_AGENT`, cùng các giá trị đó.
 3. `agent: TÊN` trong `.agengo/config.yaml`, do `agengo agent use TÊN` ghi. `auto`, hoặc không có giá trị, thì chuyển sang bước sau.
-4. Agent duy nhất đã cài: trong `claude`, `codex` và `agy`, cái có chương trình trên `PATH`. Một dòng ghi chú cho biết đã dùng cái nào, trừ Claude Code.
+4. Agent đang chạy lệnh, nếu đã cài: trong Claude Code (có `CLAUDECODE` hoặc `AI_AGENT=claude-code…`) là `claude`, trong Codex (có `CODEX_THREAD_ID` hoặc `CODEX_CI`) là `codex`. Có cả hai dấu hiệu thì agengo không đoán. Một dòng ghi chú cho biết đã dùng cái nào. Antigravity chưa nhận diện theo cách này.
+5. Agent duy nhất đã cài: trong `claude`, `codex` và `agy`, cái có chương trình trên `PATH`. Một dòng ghi chú cho biết đã dùng cái nào, trừ Claude Code.
 
-Không có agent nào thì agengo nói cần cài gì. **Có nhiều agent mà chưa chọn** thì agengo không đoán, vì lựa chọn quyết định dùng đăng nhập nào và ai trả tiền: ở terminal nó hỏi một lần và giữ câu trả lời trong `.agengo/config.yaml`; không có terminal (script, hoặc agent gọi agengo) thì nó dừng và in lệnh cần chạy, ví dụ `agengo agent use codex`. Run lưu agent nó bắt đầu bằng; `agengo resume ID --agent TÊN` tiếp tục run bằng agent khác.
+`agengo init` chạy từ trong Claude Code hoặc Codex sẽ giữ agent đó trong `.agengo/config.yaml` khi repo chưa có lựa chọn, và nói rõ; lựa chọn đã có thì không bị thay.
+
+Không có agent nào thì agengo nói cần cài gì. **Có nhiều agent, chưa chọn và không có agent chủ** thì agengo không đoán, vì lựa chọn quyết định dùng đăng nhập nào và ai trả tiền: ở terminal nó hỏi một lần và giữ câu trả lời trong `.agengo/config.yaml`; không có terminal (script, hoặc agent gọi agengo) thì nó dừng và in lệnh cần chạy, ví dụ `agengo agent use codex`. Run lưu agent nó bắt đầu bằng; `agengo resume ID --agent TÊN` tiếp tục run bằng agent khác.
 
 ### Model và effort
 

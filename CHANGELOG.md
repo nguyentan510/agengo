@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- **The agent running the command is the default.** Run from inside Claude Code (`CLAUDECODE` or `AI_AGENT=claude-code…`) or Codex (`CODEX_THREAD_ID` or `CODEX_CI`), agengo uses that agent when it is installed and nothing else is chosen (`--agent`, `AGENGO_AGENT` and `.agengo/config.yaml` still win). `agengo init` keeps it in `.agengo/config.yaml` when the repository has no choice yet. Both signs together, or neither, change nothing: with several agents installed agengo still asks or stops. Antigravity is not detected yet.
+
 ## 0.5.5 - 2026-12-04
 
 ### Added
