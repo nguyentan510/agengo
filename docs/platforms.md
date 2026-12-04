@@ -19,7 +19,7 @@ Install agengo, your coding agents and your repositories **inside WSL2**, not on
 3. Install the agents you use (`claude`, `codex`, `agy`) and agengo inside Ubuntu, following [Requirements](guide.md#requirements).
 4. Log in to each agent once inside Ubuntu. Your Windows logins live under `C:\Users\<you>\` and are not visible to WSL. The same account and plan work; it is a separate login, not a separate cost.
 5. Set up Git (`git config --global user.name`, `user.email`) and clone repositories into your Linux home folder, for example `~/code/my-repo`.
-6. Run `agengo doctor` in the repository and fix what it reports.
+6. Run `agengo setup` (it prints what is still missing, with the commands; `agengo setup --apply` installs the packages), then `agengo doctor` and `agengo agent check` in the repository and fix what they report.
 
 **Keep repositories in `~/`, not `/mnt/c/...`.** Git and builds on a Windows drive mounted in WSL are many times slower, and `agengo doctor` warns when the repository is there. Also avoid `/tmp`: WSL shuts down when idle and may clear it, taking the run state in `.git/agent-flow/` with it.
 

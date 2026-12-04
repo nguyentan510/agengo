@@ -20,6 +20,7 @@ mod platform;
 mod process;
 mod quality;
 mod sandbox;
+mod setup;
 mod spec;
 mod store;
 mod usage;
@@ -139,6 +140,12 @@ enum Command {
         /// Print the checks as JSON (level, code and text of each), for a coding agent to read.
         #[arg(long)]
         json: bool,
+    },
+    /// Print what this Linux or WSL2 machine still needs (packages, agents on PATH, logins); with --apply, install the missing packages.
+    Setup {
+        /// Run the package installation (apt-get) instead of only printing it.
+        #[arg(long)]
+        apply: bool,
     },
     /// Show the coding agents installed and which one commands use, or choose one.
     Agent {
@@ -802,6 +809,10 @@ fn execution(cli: Cli) -> Result<i32> {
         } else {
             1
         });
+    }
+    if let Command::Setup { apply } = cli.command {
+        setup::run_setup(&cli.repo, apply)?;
+        return Ok(0);
     }
     if let Command::Agent { action } = cli.command {
         let repo = Repo::open(&cli.repo)?;
