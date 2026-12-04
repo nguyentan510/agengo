@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **`agengo init --json`** prints one object (`ok`, `findings` with a stable `code`, `changes`, `next_steps`) for a coding agent to read, and never asks a question.
+- **`run` refuses to start when Claude Code says it is not logged in**, naming `claude` then `/login`, instead of stopping at the first step with an exit code. Anything else (not installed, unknown reply) is not treated as logged out.
+
+### Added
 - **`agengo init` checks what it needs before it writes anything.** It stops, with the command that fixes it for your system, when git is missing or older than 2.31, the folder is not a Git repository or the repository is bare. For a folder that is not a repository it asks `Create one here with git init? [y/N]` on a terminal; `--git-init` does it without asking. It warns about native Windows and macOS limits, a WSL2 repository on `/mnt/c`, a Windows `git`, a missing git identity, no commits yet, a linked worktree and a missing or fake (Microsoft Store) Python. It ends by listing what is still missing before a first run: an agent to install or choose, and the sandbox tools (`agengo setup --apply`). `--skip-checks` goes ahead past the stops that can be worked around. A missing git always stops.
 
 ## 0.5.4 - 2026-12-04

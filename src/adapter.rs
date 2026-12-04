@@ -380,6 +380,23 @@ pub fn existing_source(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))
 }
 
+/// Whether Claude Code says it is not logged in. Anything else (not
+/// installed, an unknown reply, a failing command) counts as "not known to be
+/// logged out", so a run is never refused on a guess.
+pub fn claude_logged_out(cwd: &std::path::Path) -> bool {
+    crate::process::run(
+        std::process::Command::new("claude")
+            .current_dir(cwd)
+            .args(["auth", "status"]),
+        None,
+        Some(20),
+    )
+    .is_ok_and(|output| {
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).contains("\"loggedIn\": false")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

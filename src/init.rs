@@ -73,7 +73,7 @@ pub enum Change {
 }
 
 impl Change {
-    fn label(&self) -> &'static str {
+    pub fn label(&self) -> &'static str {
         match self {
             Self::Created => "created",
             Self::Updated => "updated",
