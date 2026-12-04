@@ -16,6 +16,8 @@ Requirements: Rust 1.90 or newer (`rust-version` in `Cargo.toml`), Git 2.31+, an
 
 `tests/support/mod.rs` builds temporary Git repositories and a simulated adapter; scenarios are selected with `AGENGO_SYSTEM_TEST_SCENARIO`. System tests run in parallel, one thread per CPU; set `AGENGO_TEST_THREADS=1` to run them one at a time.
 
+`scripts/code-shape.py` lists the longest and most deeply nested functions in `src/` (`--max-lines N` and `--max-depth N` show only those over a limit). Aim for functions under about 60 lines and three levels of nesting; the script is a rough guide, not a check.
+
 ## How a change goes in
 
 - Branch from `main` and open a pull request. `main` is protected: changes arrive through a pull request and only squash merges are allowed.
