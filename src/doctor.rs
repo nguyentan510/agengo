@@ -177,106 +177,148 @@ fn program_version(program: &str, cwd: &Path) -> Option<String> {
 /// whether Claude Code is logged in when it is the one in use.
 fn agent_checks(cwd: &Path, root: &Path) -> Vec<(Level, String)> {
     use crate::driver::{self, Selection};
-    let mut out = Vec::new();
     let installed = driver::installed(cwd);
     let selection = driver::selection(None, root);
-    let uses_claude = match &selection {
-        Ok(Selection::Chosen { name, .. }) => name == driver::CLAUDE,
-        _ => false,
-    };
+    let uses_claude = matches!(&selection,
+        Ok(Selection::Chosen { name, .. }) if name == driver::CLAUDE);
     let environment = crate::platform::detect();
-    for name in &installed {
-        let program = driver::program(name).unwrap_or_else(|| name.clone());
-        if let Some(path) = resolve(OsStr::new(&program), cwd) {
-            if crate::platform::is_windows_program_in_wsl(&environment, &path) {
-                out.push((
-                    Level::Warn,
-                    crate::platform::windows_program_warning(name, &path),
-                ));
-                continue;
-            }
-        }
-        match program_version(&program, cwd) {
-            Some(version) if name != driver::CLAUDE => {
-                out.push((Level::Ok, format!("{name}: found on PATH ({version})")))
-            }
-            _ => out.push((Level::Ok, format!("{name}: found on PATH"))),
-        }
-    }
+    let mut out: Vec<_> = installed
+        .iter()
+        .map(|name| found_check(name, &environment, cwd))
+        .collect();
     for name in installed.iter().filter(|name| *name != driver::CLAUDE) {
-        match driver::for_agent(Some(name)).sandbox_support() {
-            crate::sandbox::Support::Enforced => out.push((
-                Level::Ok,
-                format!("{name}: sandbox available (`--sandbox strict` can use it)"),
-            )),
-            crate::sandbox::Support::Boundary(reason) => out.push((
-                Level::Ok,
-                format!("{name}: no sandbox of its own is needed; {reason} (`--sandbox strict` accepts it)"),
-            )),
-            crate::sandbox::Support::Unchecked(reason)
-            | crate::sandbox::Support::Unavailable(reason) => out.push((
-                Level::Warn,
-                format!(
-                    "{name}: sandbox not checkable ({reason}); `--sandbox strict` would refuse it"
-                ),
-            )),
-        }
+        out.push(sandbox_check(
+            name,
+            driver::for_agent(Some(name)).sandbox_support(),
+        ));
     }
     if installed.iter().any(|name| name == "agy") {
         out.push(agy_permission_check(settings_path().as_deref()));
     }
+    out.push(selection_check(selection, &installed));
+    if installed.iter().any(|name| name == driver::CLAUDE) {
+        out.extend(claude_checks(cwd, uses_claude));
+    }
+    out
+}
+
+/// Whether one installed agent resolves to a program that can run here.
+fn found_check(
+    name: &str,
+    environment: &crate::platform::Environment,
+    cwd: &Path,
+) -> (Level, String) {
+    use crate::driver;
+    let program = driver::program(name).unwrap_or_else(|| name.to_owned());
+    if let Some(path) = resolve(OsStr::new(&program), cwd) {
+        if crate::platform::is_windows_program_in_wsl(environment, &path) {
+            return (
+                Level::Warn,
+                crate::platform::windows_program_warning(name, &path),
+            );
+        }
+    }
+    match program_version(&program, cwd) {
+        Some(version) if name != driver::CLAUDE => {
+            (Level::Ok, format!("{name}: found on PATH ({version})"))
+        }
+        _ => (Level::Ok, format!("{name}: found on PATH")),
+    }
+}
+
+/// Whether `--sandbox strict` can use a sandbox for an agent other than Claude Code.
+fn sandbox_check(name: &str, support: crate::sandbox::Support) -> (Level, String) {
+    use crate::sandbox::Support;
+    match support {
+        Support::Enforced => (
+            Level::Ok,
+            format!("{name}: sandbox available (`--sandbox strict` can use it)"),
+        ),
+        Support::Boundary(reason) => (
+            Level::Ok,
+            format!(
+                "{name}: no sandbox of its own is needed; {reason} (`--sandbox strict` accepts it)"
+            ),
+        ),
+        Support::Unchecked(reason) | Support::Unavailable(reason) => (
+            Level::Warn,
+            format!("{name}: sandbox not checkable ({reason}); `--sandbox strict` would refuse it"),
+        ),
+    }
+}
+
+/// Whether a command without `--agent` would find exactly one agent to use.
+fn selection_check(
+    selection: Result<crate::driver::Selection>,
+    installed: &[String],
+) -> (Level, String) {
+    use crate::driver::{self, Selection};
     match selection {
-        Err(error) => out.push((Level::Fail, format!("agent: {error:#}"))),
-        Ok(Selection::Nothing) => out.push((Level::Warn, "agent: none found on PATH; install Claude Code, Codex or Antigravity, or pass `--agent <executable>` to use a custom adapter".into())),
-        Ok(Selection::Several(names)) => out.push((Level::Fail, format!("agent: {} are installed and none is chosen, so a run would stop; run `agengo agent use NAME`", names.join(", ")))),
+        Err(error) => (Level::Fail, format!("agent: {error:#}")),
+        Ok(Selection::Nothing) => (Level::Warn, "agent: none found on PATH; install Claude Code, Codex or Antigravity, or pass `--agent <executable>` to use a custom adapter".into()),
+        Ok(Selection::Several(names)) => (Level::Fail, format!("agent: {} are installed and none is chosen, so a run would stop; run `agengo agent use NAME`", names.join(", "))),
         Ok(Selection::Chosen { name, source }) => {
             let known = driver::program(&name).is_some();
             if known && !installed.contains(&name) {
-                out.push((Level::Fail, format!("agent: {name} ({}) is not on PATH; install it or choose another with `agengo agent use NAME`", source.describe())));
+                (Level::Fail, format!("agent: {name} ({}) is not on PATH; install it or choose another with `agengo agent use NAME`", source.describe()))
             } else {
-                out.push((Level::Ok, format!("agent: {name} ({})", source.describe())));
+                (Level::Ok, format!("agent: {name} ({})", source.describe()))
             }
         }
     }
-    if installed.iter().any(|name| name == driver::CLAUDE) {
-        let status = run(
-            std::process::Command::new("claude")
-                .current_dir(cwd)
-                .args(["auth", "status"]),
-            None,
-            None,
-        )
-        .ok();
-        match crate::sandbox::claude_support(cwd) {
-            crate::sandbox::Support::Enforced => out.push((
-                Level::Ok,
-                "claude: sandbox available (`--sandbox auto` or `strict` can use it)".into(),
-            )),
-            crate::sandbox::Support::Boundary(reason) => out.push((
-                Level::Ok,
-                format!("claude: no sandbox of its own is needed; {reason} (`--sandbox strict` accepts it)"),
-            )),
-            crate::sandbox::Support::Unchecked(reason)
-            | crate::sandbox::Support::Unavailable(reason) => out.push((
-                Level::Warn,
-                format!("claude: no sandbox ({reason}); `--sandbox strict` would refuse it"),
-            )),
+}
+
+/// Claude Code's sandbox and login, when it is installed.
+fn claude_checks(cwd: &Path, uses_claude: bool) -> Vec<(Level, String)> {
+    use crate::sandbox::Support;
+    let status = run(
+        std::process::Command::new("claude")
+            .current_dir(cwd)
+            .args(["auth", "status"]),
+        None,
+        None,
+    )
+    .ok();
+    let sandbox = match crate::sandbox::claude_support(cwd) {
+        Support::Enforced => (
+            Level::Ok,
+            "claude: sandbox available (`--sandbox auto` or `strict` can use it)".into(),
+        ),
+        Support::Boundary(reason) => (
+            Level::Ok,
+            format!(
+                "claude: no sandbox of its own is needed; {reason} (`--sandbox strict` accepts it)"
+            ),
+        ),
+        Support::Unchecked(reason) | Support::Unavailable(reason) => (
+            Level::Warn,
+            format!("claude: no sandbox ({reason}); `--sandbox strict` would refuse it"),
+        ),
+    };
+    // Not being logged in only stops a run that uses Claude Code.
+    let unusable = if uses_claude {
+        Level::Fail
+    } else {
+        Level::Warn
+    };
+    let login = match status {
+        Some(o)
+            if o.status.success()
+                && String::from_utf8_lossy(&o.stdout).contains("\"loggedIn\": false") =>
+        {
+            (
+                unusable,
+                "claude: not logged in; run `claude`, then `/login`".into(),
+            )
         }
-        // Not being logged in only stops a run that uses Claude Code.
-        let unusable = if uses_claude {
-            Level::Fail
-        } else {
-            Level::Warn
-        };
-        match status {
-            Some(o) if o.status.success() && String::from_utf8_lossy(&o.stdout).contains("\"loggedIn\": false") => {
-                out.push((unusable, "claude: not logged in; run `claude`, then `/login`".into()))
-            }
-            Some(o) if o.status.success() => out.push((Level::Ok, "claude: logged in".into())),
-            _ => out.push((Level::Warn, "claude: could not confirm login; if a run fails at once, run `claude` and `/login`".into())),
-        }
-    }
-    out
+        Some(o) if o.status.success() => (Level::Ok, "claude: logged in".into()),
+        _ => (
+            Level::Warn,
+            "claude: could not confirm login; if a run fails at once, run `claude` and `/login`"
+                .into(),
+        ),
+    };
+    vec![sandbox, login]
 }
 
 /// agy's own settings file, where its permission rules live.
