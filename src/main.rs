@@ -388,147 +388,154 @@ fn positive(value: &str) -> std::result::Result<u64, String> {
 }
 
 fn execution(cli: Cli) -> Result<i32> {
-    if let Command::Spec(args) = cli.command {
-        return spec::execute(
-            &cli.repo,
-            spec::Command {
-                idea: args.idea,
-                path: args.file,
-                output: args.output,
-                force: args.force,
-                answers: args.answers,
-                decisions: args.decisions,
-                proceed: args.proceed,
-                approve: args.approve,
-                depth: args.depth.map(|depth| {
-                    match depth {
-                        Depth::Quick => "quick",
-                        Depth::Standard => "standard",
-                        Depth::Deep => "deep",
-                    }
-                    .to_owned()
-                }),
-                json: args.json,
-                agent: args.agent,
-                auth: args.auth.into(),
-                timeout: args.timeout,
-                roles: args.roles,
-            },
-        );
-    }
-    if let Command::Plan(args) = cli.command {
-        return commands::plan::plan(args, &cli.repo);
-    }
-    if let Command::Doctor { json, verbose } = cli.command {
-        return Ok(if doctor::report(&cli.repo, json, verbose)? {
+    let cwd = &cli.repo;
+    match cli.command {
+        Command::Spec(args) => spec_command(cwd, args),
+        Command::Plan(args) => commands::plan::plan(args, cwd),
+        Command::Doctor { json, verbose } => Ok(if doctor::report(cwd, json, verbose)? {
             0
         } else {
             1
-        });
-    }
-    if let Command::Setup { apply } = cli.command {
-        setup::run_setup(&cli.repo, apply)?;
-        return Ok(0);
-    }
-    if let Command::Agent { action } = cli.command {
-        let repo = Repo::open(&cli.repo)?;
-        match action {
-            None => driver::show(&repo.root)?,
-            Some(AgentAction::Check { name }) => {
-                let passed = agent_check::run_check(&repo.root, &repo.data, name.as_deref())?;
-                return Ok(i32::from(!passed));
-            }
-            Some(AgentAction::Use { name }) => {
-                driver::use_agent(&repo.root, &name)?;
-                if name != "auto" && repo.data.join("state.sqlite3").exists() {
-                    let store = store::Store::open(&repo.data)?;
-                    let runs: Vec<(String, Option<String>)> = store
-                        .rows("SELECT id, agent FROM runs WHERE state <> 'done'", &[])?
-                        .iter()
-                        .filter_map(|run| {
-                            Some((
-                                run["id"].as_str()?.to_owned(),
-                                run["agent"].as_str().map(str::to_owned),
-                            ))
-                        })
-                        .collect();
-                    if let Some(note) = driver::pinned_runs_note(&runs, &name) {
-                        eprintln!("{note}");
-                    }
-                }
-            }
+        }),
+        Command::Setup { apply } => {
+            setup::run_setup(cwd, apply)?;
+            Ok(0)
         }
-        return Ok(0);
-    }
-    if let Command::Config { action } = cli.command {
-        let repo = Repo::open(&cli.repo)?;
-        match action {
-            None => {
-                for line in config::describe(&repo.root)? {
-                    println!("{line}");
-                }
-            }
-            Some(ConfigAction::Set { key, value }) => {
-                config::set(&repo.root, &key, Some(&value))?;
-                println!("agengo: {key} = {value} ({})", config::PATH);
-            }
-            Some(ConfigAction::Unset { key }) => {
-                config::set(&repo.root, &key, None)?;
-                println!("agengo: {key} removed from {}", config::PATH);
-            }
-        }
-        return Ok(0);
-    }
-    if let Command::Init {
-        no_agents_md,
-        git_init,
-        skip_checks,
-        json,
-        verbose,
-    } = cli.command
-    {
-        return commands::init::init_command(
-            &cli.repo,
-            !no_agents_md,
+        Command::Agent { action } => agent_command(cwd, action),
+        Command::Config { action } => config_command(cwd, action),
+        Command::Init {
+            no_agents_md,
             git_init,
             skip_checks,
             json,
             verbose,
-        );
+        } => commands::init::init_command(cwd, !no_agents_md, git_init, skip_checks, json, verbose),
+        Command::Roles { file } => roles_command(file.as_deref()),
+        command => repository_command(cwd, command),
     }
-    if let Command::Roles { file } = cli.command {
-        let roles = contract::profile(file.as_deref())?;
-        let mut summary = json!({"schema_version":roles["schema_version"],"roles":{}});
-        for (name, role) in roles["roles"]
-            .as_object()
-            .context("the roles profile has no roles table")?
-        {
-            summary["roles"][name] =
-                json!({"purpose":role["purpose"],"file_access":role["file_access"]});
+}
+
+fn spec_command(cwd: &std::path::Path, args: Spec) -> Result<i32> {
+    spec::execute(
+        cwd,
+        spec::Command {
+            idea: args.idea,
+            path: args.file,
+            output: args.output,
+            force: args.force,
+            answers: args.answers,
+            decisions: args.decisions,
+            proceed: args.proceed,
+            approve: args.approve,
+            depth: args.depth.map(|depth| {
+                match depth {
+                    Depth::Quick => "quick",
+                    Depth::Standard => "standard",
+                    Depth::Deep => "deep",
+                }
+                .to_owned()
+            }),
+            json: args.json,
+            agent: args.agent,
+            auth: args.auth.into(),
+            timeout: args.timeout,
+            roles: args.roles,
+        },
+    )
+}
+
+fn agent_command(cwd: &std::path::Path, action: Option<AgentAction>) -> Result<i32> {
+    let repo = Repo::open(cwd)?;
+    match action {
+        None => driver::show(&repo.root)?,
+        Some(AgentAction::Check { name }) => {
+            let passed = agent_check::run_check(&repo.root, &repo.data, name.as_deref())?;
+            return Ok(i32::from(!passed));
         }
-        print!("{}", serde_yaml_ng::to_string(&summary)?);
-        return Ok(0);
+        Some(AgentAction::Use { name }) => {
+            driver::use_agent(&repo.root, &name)?;
+            if name != "auto" && repo.data.join("state.sqlite3").exists() {
+                let store = store::Store::open(&repo.data)?;
+                let runs: Vec<(String, Option<String>)> = store
+                    .rows("SELECT id, agent FROM runs WHERE state <> 'done'", &[])?
+                    .iter()
+                    .filter_map(|run| {
+                        Some((
+                            run["id"].as_str()?.to_owned(),
+                            run["agent"].as_str().map(str::to_owned),
+                        ))
+                    })
+                    .collect();
+                if let Some(note) = driver::pinned_runs_note(&runs, &name) {
+                    eprintln!("{note}");
+                }
+            }
+        }
     }
-    let repo = Repo::open(&cli.repo)?;
+    Ok(0)
+}
+
+fn config_command(cwd: &std::path::Path, action: Option<ConfigAction>) -> Result<i32> {
+    let repo = Repo::open(cwd)?;
+    match action {
+        None => {
+            for line in config::describe(&repo.root)? {
+                println!("{line}");
+            }
+        }
+        Some(ConfigAction::Set { key, value }) => {
+            config::set(&repo.root, &key, Some(&value))?;
+            println!("agengo: {key} = {value} ({})", config::PATH);
+        }
+        Some(ConfigAction::Unset { key }) => {
+            config::set(&repo.root, &key, None)?;
+            println!("agengo: {key} removed from {}", config::PATH);
+        }
+    }
+    Ok(0)
+}
+
+fn roles_command(file: Option<&std::path::Path>) -> Result<i32> {
+    let roles = contract::profile(file)?;
+    let mut summary = json!({"schema_version":roles["schema_version"],"roles":{}});
+    for (name, role) in roles["roles"]
+        .as_object()
+        .context("the roles profile has no roles table")?
+    {
+        summary["roles"][name] =
+            json!({"purpose":role["purpose"],"file_access":role["file_access"]});
+    }
+    print!("{}", serde_yaml_ng::to_string(&summary)?);
+    Ok(0)
+}
+
+/// The commands that need a repository: `run`, `metrics --all`, and every
+/// command that names a run.
+fn repository_command(cwd: &std::path::Path, command: Command) -> Result<i32> {
+    let repo = Repo::open(cwd)?;
     handoff::migrate_legacy_refs(&repo)?;
-    if let Command::Run(args) = cli.command {
-        return Ok(if commands::run::start(&repo, args)? {
+    match command {
+        Command::Run(args) => Ok(if commands::run::start(&repo, args)? {
             0
         } else {
             2
-        });
+        }),
+        Command::Metrics {
+            run_id: None, json, ..
+        } => {
+            let store = Store::open(&repo.data)?;
+            let transaction = store.0.unchecked_transaction()?;
+            metrics::show_all(&store, json)?;
+            transaction.commit()?;
+            Ok(0)
+        }
+        command => run_command(&repo, command),
     }
-    if let Command::Metrics {
-        run_id: None, json, ..
-    } = cli.command
-    {
-        let store = Store::open(&repo.data)?;
-        let transaction = store.0.unchecked_transaction()?;
-        metrics::show_all(&store, json)?;
-        transaction.commit()?;
-        return Ok(0);
-    }
-    let id = match &cli.command {
+}
+
+/// A command that names a run: look at it, or change it.
+fn run_command(repo: &Repo, command: Command) -> Result<i32> {
+    let id = match &command {
         Command::Status { run_id, .. }
         | Command::Inbox { run_id, .. }
         | Command::Metrics {
@@ -540,149 +547,170 @@ fn execution(cli: Cli) -> Result<i32> {
         | Command::Resolve { run_id, .. }
         | Command::Respond { run_id, .. }
         | Command::Amend { run_id, .. }
-        | Command::Clean { run_id } => run_id,
+        | Command::Clean { run_id } => run_id.clone(),
         _ => unreachable!(),
     };
+    let id = id.as_str();
     identifier(id, "run id")?;
     let store = Store::open(&repo.data)?;
-    match cli.command {
+    match command {
         Command::Status {
             watch: true,
             interval,
             ..
         } => {
             drop(store);
-            control::watch(&repo, id, interval)?;
+            control::watch(repo, id, interval)?;
         }
         Command::Status { json, .. } => {
             let transaction = store.0.unchecked_transaction()?;
-            control::status(&repo, &store, id, json)?;
+            control::status(repo, &store, id, json)?;
             transaction.commit()?;
         }
-        Command::Inbox { json, .. } | Command::Metrics { json, .. } => {
+        Command::Inbox { json, .. } => {
             let transaction = store.0.unchecked_transaction()?;
-            if matches!(cli.command, Command::Inbox { .. }) {
-                inbox::view(&store, &repo.data, id, json)?;
-            } else {
-                metrics::show(&store, id, json)?;
-            }
+            inbox::view(&store, &repo.data, id, json)?;
+            transaction.commit()?;
+        }
+        Command::Metrics { json, .. } => {
+            let transaction = store.0.unchecked_transaction()?;
+            metrics::show(&store, id, json)?;
             transaction.commit()?;
         }
         Command::Resume {
-            task: None,
-            ref agent,
-            ..
-        } => {
-            let _lock = store::lock(&repo.data, id)?;
-            let stored = store.run(id)?["agent"].as_str().map(str::to_owned);
-            if let Some(flag) = agent {
-                let chosen = adapter::select(Some(flag), &repo.root)?;
-                store.0.execute(
-                    "UPDATE runs SET agent=? WHERE id=?",
-                    rusqlite::params![chosen, id],
-                )?;
-                eprintln!(
-                    "agengo: run {id} continues with {}",
-                    adapter::label(chosen.as_deref(), adapter::Auth::Subscription)
-                        .trim_start_matches("agent ")
-                );
-            } else if let Err(error) = adapter::executable(stored.as_deref()) {
-                bail!("{error:#}\nThis run started with an agent that is not available now; continue with another one: agengo resume {id} --agent NAME (see `agengo agent`)");
-            } else if let Ok(driver::Selection::Chosen { name, .. }) =
-                driver::selection(None, &repo.root)
-            {
-                if let Some(note) = driver::resume_note(id, stored.as_deref(), &name) {
-                    eprintln!("{note}");
-                }
-            }
-            return Ok(if engine::Engine::new(&repo, &store, id)?.execute()? {
-                0
-            } else {
-                2
-            });
-        }
+            task: None, agent, ..
+        } => return resume_command(repo, &store, id, agent.as_deref()),
         Command::Resume {
-            task: Some(ref task),
-            ..
-        }
-        | Command::Pause { ref task, .. } => {
-            identifier(task, "task id")?;
-            let paused = matches!(cli.command, Command::Pause { .. });
-            let notice = store.atomic(|| control::pause(&store, id, task, paused))?;
-            show(&notice)?;
-        }
-        Command::Resolve {
-            ref task_id,
-            ref note,
-            ..
-        } => {
-            identifier(task_id, "task id")?;
+            task: Some(task), ..
+        } => pause_command(&store, id, &task, false)?,
+        Command::Pause { task, .. } => pause_command(&store, id, &task, true)?,
+        Command::Resolve { task_id, note, .. } => {
+            identifier(&task_id, "task id")?;
             let _lock = store::lock(&repo.data, id)?;
             let notice = store
-                .atomic(|| control::resolve_command(&store, &store.run(id)?, task_id, note))?;
+                .atomic(|| control::resolve_command(&store, &store.run(id)?, &task_id, &note))?;
             show(&notice)?;
         }
         Command::Respond {
-            ref code,
+            code,
             choice,
-            ref note,
-            ref plan,
+            note,
+            plan,
             ..
-        } => {
-            let _lock = if choice == Some(Choice::B) {
-                Some(store::lock(&repo.data, id)?)
-            } else {
-                None
-            };
-            let replacement = plan.as_deref().map(contract::load_plan).transpose()?;
-            let spec_body = match &replacement {
-                Some(plan) => commands::run::checked_spec(plan, &repo)?,
-                None => None,
-            };
-            let notice = store.atomic(|| {
-                let notice = control::respond(
-                    &store,
-                    id,
-                    code,
-                    choice.map(Choice::name),
-                    note.as_deref(),
-                    replacement.as_ref(),
-                )?;
-                if let Some(plan) = &replacement {
-                    spec::keep_with_run(&store, id, plan, spec_body.as_ref())?;
-                }
-                Ok(notice)
-            })?;
-            show(&notice)?;
-        }
+        } => respond_command(
+            repo,
+            &store,
+            id,
+            &code,
+            choice,
+            note.as_deref(),
+            plan.as_deref(),
+        )?,
         Command::Clean { .. } => {
             let _lock = store::lock(&repo.data, id)?;
             let delivered = store.run(id)?["state"] == "done";
             println!("[CLEANUP] {id}");
-            println!("- {}", engine::cleanup(&repo, id, delivered)?);
+            println!("- {}", engine::cleanup(repo, id, delivered)?);
             if !delivered {
                 println!("- The run is not delivered, so its agengo-work/{id}/* branches and candidate refs are kept; resume creates new worktrees as needed.");
             }
         }
         Command::Amend {
-            ref plan_file,
-            ref note,
-            ..
-        } => {
-            let _lock = store::lock(&repo.data, id)?;
-            text(&Value::String(note.clone()), "decision note")?;
-            let replacement = contract::load_plan(plan_file)?;
-            let spec_body = commands::run::checked_spec(&replacement, &repo)?;
-            let notice = store.atomic(|| {
-                let notice = control::amend(&store, &store.run(id)?, &replacement, note, None)?;
-                spec::keep_with_run(&store, id, &replacement, spec_body.as_ref())?;
-                Ok(notice)
-            })?;
-            show(&notice)?;
-        }
+            plan_file, note, ..
+        } => amend_command(repo, &store, id, &plan_file, &note)?,
         _ => unreachable!(),
     }
     Ok(0)
+}
+
+fn pause_command(store: &Store, id: &str, task: &str, paused: bool) -> Result<()> {
+    identifier(task, "task id")?;
+    let notice = store.atomic(|| control::pause(store, id, task, paused))?;
+    show(&notice)
+}
+
+/// Continue a run, with `--agent` switching the agent it uses from here on.
+fn resume_command(repo: &Repo, store: &Store, id: &str, agent: Option<&str>) -> Result<i32> {
+    let _lock = store::lock(&repo.data, id)?;
+    let stored = store.run(id)?["agent"].as_str().map(str::to_owned);
+    if let Some(flag) = agent {
+        let chosen = adapter::select(Some(flag), &repo.root)?;
+        store.0.execute(
+            "UPDATE runs SET agent=? WHERE id=?",
+            rusqlite::params![chosen, id],
+        )?;
+        eprintln!(
+            "agengo: run {id} continues with {}",
+            adapter::label(chosen.as_deref(), adapter::Auth::Subscription)
+                .trim_start_matches("agent ")
+        );
+    } else if let Err(error) = adapter::executable(stored.as_deref()) {
+        bail!("{error:#}\nThis run started with an agent that is not available now; continue with another one: agengo resume {id} --agent NAME (see `agengo agent`)");
+    } else if let Ok(driver::Selection::Chosen { name, .. }) = driver::selection(None, &repo.root) {
+        if let Some(note) = driver::resume_note(id, stored.as_deref(), &name) {
+            eprintln!("{note}");
+        }
+    }
+    Ok(if engine::Engine::new(repo, store, id)?.execute()? {
+        0
+    } else {
+        2
+    })
+}
+
+fn respond_command(
+    repo: &Repo,
+    store: &Store,
+    id: &str,
+    code: &str,
+    choice: Option<Choice>,
+    note: Option<&str>,
+    plan: Option<&std::path::Path>,
+) -> Result<()> {
+    let _lock = if choice == Some(Choice::B) {
+        Some(store::lock(&repo.data, id)?)
+    } else {
+        None
+    };
+    let replacement = plan.map(contract::load_plan).transpose()?;
+    let spec_body = match &replacement {
+        Some(plan) => commands::run::checked_spec(plan, repo)?,
+        None => None,
+    };
+    let notice = store.atomic(|| {
+        let notice = control::respond(
+            store,
+            id,
+            code,
+            choice.map(Choice::name),
+            note,
+            replacement.as_ref(),
+        )?;
+        if let Some(plan) = &replacement {
+            spec::keep_with_run(store, id, plan, spec_body.as_ref())?;
+        }
+        Ok(notice)
+    })?;
+    show(&notice)
+}
+
+fn amend_command(
+    repo: &Repo,
+    store: &Store,
+    id: &str,
+    plan_file: &std::path::Path,
+    note: &str,
+) -> Result<()> {
+    let _lock = store::lock(&repo.data, id)?;
+    text(&Value::String(note.to_owned()), "decision note")?;
+    let replacement = contract::load_plan(plan_file)?;
+    let spec_body = commands::run::checked_spec(&replacement, repo)?;
+    let notice = store.atomic(|| {
+        let notice = control::amend(store, &store.run(id)?, &replacement, note, None)?;
+        spec::keep_with_run(store, id, &replacement, spec_body.as_ref())?;
+        Ok(notice)
+    })?;
+    show(&notice)
 }
 
 /// Whether a panic came from printing to a closed stdout or stderr, as when
