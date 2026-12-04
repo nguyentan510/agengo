@@ -29,7 +29,6 @@ agents:
     effort_map: {max: xhigh}
     # `text`: the whole output is the final message, as `codex exec` prints it.
     reply: text
-    login: codex login
   agy:
     command: [agy]
     prompt: arg
@@ -45,7 +44,6 @@ agents:
     # `json:response`: the output is a JSON envelope whose `response` field is
     # the final message.
     reply: "json:response"
-    login: agy
     # Flags below are from the published documentation and have not been
     # tried against a signed-in agy: agengo says so when it starts one.
     experimental: true
