@@ -99,7 +99,7 @@ Sample `<head>` (for the Vietnamese page, change `lang`, `title`, `description` 
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "agengo",
-    "softwareVersion": "0.5.2",
+    "softwareVersion": "0.6.0",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Linux, macOS, Windows",
     "description": "Open-source Rust CLI that orchestrates AI coding agents like Claude Code: build, verify, independently review and integrate tasks in isolated Git worktrees.",
