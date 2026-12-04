@@ -409,6 +409,18 @@ fn duplicates(
         .filter(|(path, sha)| before.get(*path) != Some(*sha))
         .map(|(_, sha)| sha.as_str())
         .collect();
+    let parsed = parse_blobs(repo, names, &changed, timeout)?;
+    Ok(repeated(&before, &after, &parsed))
+}
+
+/// Parse every blob in `names` (sha to path) and list its functions. Blobs that
+/// do not parse are skipped, unless they changed: then the review cannot go on.
+fn parse_blobs<'a>(
+    repo: &Repo,
+    names: BTreeMap<&'a str, &str>,
+    changed: &BTreeSet<&str>,
+    timeout: u64,
+) -> Result<BTreeMap<&'a str, Vec<Function>>> {
     let mut parser = Parser::new();
     parser.set_language(&tree_sitter_python::LANGUAGE.into())?;
     let mut parsed = BTreeMap::new();
@@ -460,6 +472,16 @@ fn duplicates(
         }
         data = &data[len + 1..];
     }
+    Ok(parsed)
+}
+
+/// Function bodies that appear more than once in `after`, beyond how often
+/// they already appeared in `before`.
+fn repeated(
+    before: &BTreeMap<String, String>,
+    after: &BTreeMap<String, String>,
+    parsed: &BTreeMap<&str, Vec<Function>>,
+) -> Vec<Value> {
     let mut baseline = BTreeMap::<&str, usize>::new();
     for sha in before.values() {
         if let Some(functions) = parsed.get(sha.as_str()) {
@@ -469,7 +491,7 @@ fn duplicates(
         }
     }
     let mut groups = BTreeMap::<&str, Vec<Value>>::new();
-    for (path, sha) in &after {
+    for (path, sha) in after {
         if let Some(functions) = parsed.get(sha.as_str()) {
             for function in functions {
                 groups
@@ -479,14 +501,14 @@ fn duplicates(
             }
         }
     }
-    Ok(groups
+    groups
         .into_iter()
         .filter_map(|(key, locations)| {
             let count = baseline.get(key).copied().unwrap_or(0);
             (locations.len() > count.max(1))
                 .then(|| json!({"baseline_count":count,"locations":locations}))
         })
-        .collect())
+        .collect()
 }
 
 fn collect(node: Node<'_>, source: &[u8], found: &mut Vec<Function>) {
