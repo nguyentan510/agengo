@@ -6,7 +6,7 @@ agengo uses English as its single source language: code, CLI output, specs and d
 
 | Term | Meaning | Tiếng Việt |
 |---|---|---|
-| **run** | One execution of a plan, identified by a run ID; produces branch `af/<run-id>` | lượt chạy (run) |
+| **run** | One execution of a plan, identified by a run ID; produces branch `agengo/<run-id>` | lượt chạy (run) |
 | **plan** | YAML/JSON document with the goal, tasks and checks; versioned as revisions (`v1`, `v2`, …) | kế hoạch |
 | **plan revision** | A numbered version of the plan approved during a run (`amend`, choice B) | phiên bản kế hoạch |
 | **task** | One unit of work in a plan, with `owns`, `acceptance` and `verify` | đầu việc (task) |
@@ -31,7 +31,7 @@ agengo uses English as its single source language: code, CLI output, specs and d
 | **candidate** | The commit produced by a build attempt, before review | commit ứng viên |
 | **handoff** | How a Builder returns work: `worktree` (agengo commits) or `commit` (Builder commits) | bàn giao của Builder |
 | **finding** | A review problem tied to an acceptance criterion, with ID `F-01`, … | finding (vấn đề review) |
-| **integration** | Merging a passed task into `af/<run-id>` and running checks | tích hợp |
+| **integration** | Merging a passed task into `agengo/<run-id>` and running checks | tích hợp |
 | **final checks** | `final_verify`, quality checks and gates on the final branch | kiểm tra cuối |
 | **quality gate** | A check that can warn or block delivery, such as the Python duplicate gate | cổng chất lượng |
 | **delivery** | The run's end state: all tasks integrated and final checks passed | bàn giao (delivery) |

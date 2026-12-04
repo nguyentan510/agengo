@@ -23,7 +23,7 @@ Install agengo, your coding agents and your repositories **inside WSL2**, not on
 5. Set up Git (`git config --global user.name`, `user.email`) and clone repositories into your Linux home folder, for example `~/code/my-repo`.
 6. Run `agengo setup` (it prints what is still missing, with the commands; `agengo setup --apply` installs the packages), then `agengo doctor` and `agengo agent check` in the repository and fix what they report.
 
-**Keep repositories in `~/`, not `/mnt/c/...`.** Git and builds on a Windows drive mounted in WSL are many times slower, and `agengo doctor` warns when the repository is there. Also avoid `/tmp`: WSL shuts down when idle and may clear it, taking the run state in `.git/agent-flow/` with it.
+**Keep repositories in `~/`, not `/mnt/c/...`.** Git and builds on a Windows drive mounted in WSL are many times slower, and `agengo doctor` warns when the repository is there. Also avoid `/tmp`: WSL shuts down when idle and may clear it, taking the run state in `.git/agengo/` with it.
 
 Steps 2 to 6 have not yet been checked end to end on a clean Windows machine; this page will say when they have.
 

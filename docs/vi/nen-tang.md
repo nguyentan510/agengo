@@ -21,7 +21,7 @@ Cài agengo, các agent lập trình và repo của bạn **bên trong WSL2**, k
 5. Cấu hình Git (`git config --global user.name`, `user.email`) và clone repo vào thư mục home Linux, ví dụ `~/code/my-repo`.
 6. Chạy `agengo setup` (in ra những gì còn thiếu cùng lệnh; `agengo setup --apply` cài các gói), rồi `agengo doctor` và `agengo agent check` trong repo và sửa những gì chúng báo.
 
-**Giữ repo trong `~/`, không để ở `/mnt/c/...`.** Git và build trên ổ Windows gắn vào WSL chậm hơn nhiều lần, và `agengo doctor` cảnh báo khi repo nằm ở đó. Cũng tránh `/tmp`: WSL tự tắt khi rảnh và có thể xóa nó, kéo theo trạng thái run trong `.git/agent-flow/`.
+**Giữ repo trong `~/`, không để ở `/mnt/c/...`.** Git và build trên ổ Windows gắn vào WSL chậm hơn nhiều lần, và `agengo doctor` cảnh báo khi repo nằm ở đó. Cũng tránh `/tmp`: WSL tự tắt khi rảnh và có thể xóa nó, kéo theo trạng thái run trong `.git/agengo/`.
 
 Các bước 2 đến 6 chưa được kiểm từ đầu đến cuối trên một máy Windows sạch; trang này sẽ ghi khi đã kiểm.
 

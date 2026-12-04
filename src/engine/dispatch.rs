@@ -69,7 +69,7 @@ impl<'a> Engine<'a> {
         if role == Role::Build {
             request.builder_handoff = Some(self.mode);
             if self.mode == Handoff::Worktree {
-                request.branch = Some(format!("af-work/{}/{task_id}/{attempt}", self.id));
+                request.branch = Some(format!("agengo-work/{}/{task_id}/{attempt}", self.id));
                 if !self.repo.ancestor(&tip, start)? {
                     request.merge_parent = Some(tip.clone());
                 }
@@ -242,7 +242,7 @@ fn prepare_and_invoke(
     let worktree = request.is_worktree_build();
     let branch = (request.role == Role::Build).then(|| {
         format!(
-            "af-work/{}/{}/{}",
+            "agengo-work/{}/{}/{}",
             request.run_id, task.id, request.attempt_id
         )
     });

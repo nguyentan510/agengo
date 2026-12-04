@@ -35,7 +35,7 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 |---|---|
 | `spec --idea I` / `spec FILE` | Biến ý tưởng thành spec bằng cách trả lời câu hỏi (`--answer Q-n=…`, `--decision`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`, `--force` để ghi đè file spec có sẵn). Exit `2` khi còn câu hỏi |
 | `plan --file F` / `--goal G` / `--from F` / `--spec S` | Xác thực kế hoạch, hoặc nhờ agent soạn (`--brief`, `--format yaml`, `--context`; `--stories` và `--approve-spec MÃ` đi với `--spec`). Exit `2` khi bản nháp từ `--spec` còn câu hỏi |
-| `run PLAN [--id ID] [--jobs N] [--base REV]` | Bắt đầu run. Không có `--id` thì kế hoạch nằm trong `.agengo/plans/` có tên file là run ID hợp lệ sẽ đặt tên cho run (`.agengo/plans/p1-admin.yaml` → `p1-admin`); nếu không agengo tự sinh, nên chạy lại một `plan.yaml` dùng lại vẫn được. Nếu run đó hoặc nhánh `af/<id>` đã có, hãy truyền `--id` (hoặc `agengo resume <id>`). Trước khi agent nào chạy, lệnh in ra agent, cách đăng nhập, chế độ bàn giao, số job, các giới hạn và timeout. Các tuỳ chọn khác: `--review-limit` (mặc định 3), `--gate-limit` (mặc định 2), `--timeout` giây cho mỗi lượt agent (mặc định 900), `--builder-handoff worktree\|commit`, `--agent`, `--roles`, `--await-approval` |
+| `run PLAN [--id ID] [--jobs N] [--base REV]` | Bắt đầu run. Không có `--id` thì kế hoạch nằm trong `.agengo/plans/` có tên file là run ID hợp lệ sẽ đặt tên cho run (`.agengo/plans/p1-admin.yaml` → `p1-admin`); nếu không agengo tự sinh, nên chạy lại một `plan.yaml` dùng lại vẫn được. Nếu run đó hoặc nhánh `agengo/<id>` đã có, hãy truyền `--id` (hoặc `agengo resume <id>`). Trước khi agent nào chạy, lệnh in ra agent, cách đăng nhập, chế độ bàn giao, số job, các giới hạn và timeout. Các tuỳ chọn khác: `--review-limit` (mặc định 3), `--gate-limit` (mặc định 2), `--timeout` giây cho mỗi lượt agent (mặc định 900), `--builder-handoff worktree\|commit`, `--agent`, `--roles`, `--await-approval` |
 | `resume ID [--agent A]` | Tiếp tục hoặc phục hồi run. `--agent` tiếp tục run bằng agent khác (`claude`, `codex`, `agy` hoặc đường dẫn adapter tuỳ biến) và lưu lựa chọn đó, dùng khi agent ban đầu không còn dùng được. Không có cờ thì run giữ agent của nó, và lệnh báo nếu agent đó chưa được cài |
 | `resume ID --task T` / `pause ID --task T` | Bỏ tạm dừng / tạm dừng một việc |
 | `status ID [--json]` | Kế hoạch, trạng thái việc, yêu cầu, bằng chứng (`--json` có đủ request/result của từng lượt). Khi run đang ở trạng thái `running` mà không còn tiến trình agengo nào điều khiển (coordinator bị tắt hoặc máy khởi động lại), lệnh báo rõ điều đó, liệt kê các lượt còn đánh dấu active là bị treo, và in `agengo resume ID`; `--json` thêm `driven` và `resume_command`. Chỉ đọc: không bao giờ tự resume run |
@@ -63,12 +63,12 @@ pending → building → [verifying] → ready_review → reviewing → passed �
               ↘──────────────── blocked (chờ người) ───────────────↙
 ```
 
-1. **Build.** Builder làm việc trong worktree mới, trên nhánh `af-work/<run>/<task>/<attempt>`. Có hai chế độ bàn giao:
+1. **Build.** Builder làm việc trong worktree mới, trên nhánh `agengo-work/<run>/<task>/<attempt>`. Có hai chế độ bàn giao:
    - `worktree` (mặc định với Claude Code và Codex): Builder chỉ sửa file. agengo tự ghi lại thay đổi thành commit và ghim nó tại `refs/agengo/builds/...`.
    - `commit` (mặc định với adapter tuỳ biến hoặc `--agent agy`): Builder tự commit lên nhánh được giao.
 2. **Kiểm tra bản build.** `setup` và `verify` của việc chạy trên commit ứng viên, trong worktree sạch. Reviewer chỉ nhận commit đã đạt bước này.
 3. **Review.** Reviewer phải trả lời đúng SHA được giao. Nếu yêu cầu sửa, các finding (`F-01`…) được chuyển cho Builder ở lượt sau. Mỗi finding có mức độ nghiêm trọng: `critical` và `high` chặn task, còn `medium` và `low` được ghi với trạng thái `advisory` trong `status --json` và không gửi lại cho Builder. Review vẫn có thể pass khi có finding advisory. Quá `--review-limit` lượt thì run hỏi ý bạn.
-4. **Tích hợp.** agengo chạy `merge --no-ff` vào `af/<run>`, rồi chạy `verify` của việc và `integration_verify`. Lỗi tích hợp được giao lại cho Builder; quá `--gate-limit` lần thì hỏi ý bạn.
+4. **Tích hợp.** agengo chạy `merge --no-ff` vào `agengo/<run>`, rồi chạy `verify` của việc và `integration_verify`. Lỗi tích hợp được giao lại cho Builder; quá `--gate-limit` lần thì hỏi ý bạn.
 5. **Kiểm tra cuối.** Chạy `setup`, `final_verify`, các lệnh `quality.checks`, cổng trùng lặp và review toàn nhánh (nếu bật). Đạt thì bàn giao và dọn worktree.
 
 Mọi trạng thái nằm trong SQLite. Bị ngắt ở bất kỳ bước nào, kể cả giữa lúc tích hợp, thì `resume` chạy tiếp từ đúng chỗ đó. Mỗi run chỉ có một coordinator chạy tại một thời điểm, nhờ khoá file.
@@ -108,7 +108,7 @@ quality:
 | `first_review_pass_rate` | `first_review_pass / tasks_reviewed`, từ 0 đến 1. **Bị lược** khi `tasks_reviewed` bằng 0 |
 | `review_rounds` | `{"mean", "max"}`: số lượt review có kết luận của mỗi đầu việc đã review, lấy trung bình trên `tasks_reviewed`, và số lớn nhất. **Bị lược** khi `tasks_reviewed` bằng 0 |
 | `build_attempts` | Số lượt build của mọi đầu việc, ở bất kỳ trạng thái nào, kể cả lượt đang chạy |
-| `integrated_tasks` | Số đầu việc đã gộp vào `af/<run-id>` |
+| `integrated_tasks` | Số đầu việc đã gộp vào `agengo/<run-id>` |
 | `build_attempts_per_integrated_task` | `build_attempts / integrated_tasks`. **Bị lược** khi `integrated_tasks` bằng 0 |
 | `gate_failures` | Tổng, trên các đầu việc, số lần tích hợp thất bại được tính vào `--gate-limit`. Lần thất bại cần một `action` (thiếu điều kiện tiên quyết) không được tính |
 | `review_failures` | Tổng, trên các đầu việc, số lượt review `changes_requested` được tính vào `--review-limit` |
@@ -156,10 +156,10 @@ Các số liệu này chỉ so sánh được agent và model trong chừng mự
 | Dữ liệu | Vị trí |
 |---|---|
 | Nguyên tắc dự án, spec và kế hoạch | `.agengo/principles.md`, `.agengo/spec.yaml`, `.agengo/plans/<run-id>.yaml`. Hãy commit; chúng ghi lại những gì đã quyết và đã lên kế hoạch |
-| Trạng thái, bằng chứng | `.git/agent-flow/state.sqlite3` (dùng chung giữa các worktree của repo) |
-| Worktree của agent | `~/.cache/agengo/worktrees/<repo>-<id>/<run>/<bước>/<lượt>`. Thứ tự ưu tiên: `$AGENGO_WORKTREES`, rồi `$XDG_CACHE_HOME/agengo/worktrees`, rồi trên Windows là `%LOCALAPPDATA%\agengo\worktrees`. Vị trí được chọn lần đầu sẽ ghi vào `.git/agent-flow/worktree-root` |
-| Nhánh kết quả | `refs/heads/af/<run>` |
-| Ref tạm | `refs/heads/af-work/<run>/…`, `refs/agengo/builds/<run>/…` |
+| Trạng thái, bằng chứng | `.git/agengo/state.sqlite3` (dùng chung giữa các worktree của repo) |
+| Worktree của agent | `~/.cache/agengo/worktrees/<repo>-<id>/<run>/<bước>/<lượt>`. Thứ tự ưu tiên: `$AGENGO_WORKTREES`, rồi `$XDG_CACHE_HOME/agengo/worktrees`, rồi trên Windows là `%LOCALAPPDATA%\agengo\worktrees`. Vị trí được chọn lần đầu sẽ ghi vào `.git/agengo/worktree-root` |
+| Nhánh kết quả | `refs/heads/agengo/<run>` |
+| Ref tạm | `refs/heads/agengo-work/<run>/…`, `refs/agengo/builds/<run>/…` |
 
 Worktree nằm **ngoài `.git`**, vì Claude Code từ chối ghi file dưới thư mục `.git/`. Worktree của từng bước được xoá ngay khi bước đó xong. Riêng worktree của Builder bị chặn được giữ lại để bạn xem. Khi bàn giao, agengo xoá mọi worktree và ref tạm của run. `agengo clean ID` dọn thủ công. Với run chưa bàn giao, lệnh này giữ lại các ref tạm vì commit của các việc dở dang vẫn cần chúng.
 

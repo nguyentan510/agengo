@@ -1,6 +1,6 @@
 ---
 name: agengo
-description: Hand multi-step coding work to agengo, which builds each task with a separate coding agent in its own Git worktree, runs the project's checks, has an independent reviewer approve it, and merges the result into a branch named af/[run-id]. Use when the user mentions agengo, a plan file, or "run the plan"; when they ask to build a feature or change that splits into several tasks, to run work in parallel or in the background, or to have it reviewed before it lands; or when the work should be checked by tests before anyone sees it; or when they describe a rough idea for an app or feature that needs clarifying before it can be built. Not for a one-line fix, a question, or reading code.
+description: Hand multi-step coding work to agengo, which builds each task with a separate coding agent in its own Git worktree, runs the project's checks, has an independent reviewer approve it, and merges the result into a branch named agengo/[run-id]. Use when the user mentions agengo, a plan file, or "run the plan"; when they ask to build a feature or change that splits into several tasks, to run work in parallel or in the background, or to have it reviewed before it lands; or when the work should be checked by tests before anyone sees it; or when they describe a rough idea for an app or feature that needs clarifying before it can be built. Not for a one-line fix, a question, or reading code.
 license: MIT
 compatibility: Needs the agengo command-line tool on PATH, Git 2.31 or newer, and a coding agent such as Claude Code.
 metadata:
@@ -12,7 +12,7 @@ metadata:
 agengo is a command-line tool installed on this machine. It does not write
 code itself: for every task in a plan it starts a coding agent (the one this
 repository chose with `agengo agent use`, or the only one installed), runs the plan's `verify` commands, starts a second agent to review
-the exact commit, and merges passing work into the local branch `af/<run-id>`.
+the exact commit, and merges passing work into the local branch `agengo/<run-id>`.
 It never touches `main` and never pushes.
 
 ## Rules that never bend
@@ -23,7 +23,7 @@ it that way (the full list is in the Principles section of the agengo README):
 - Never answer a spec question, approve a spec or plan, or answer a `Y-xx`
   request on the user's behalf. Put each one to the user.
 - Never build the plan's tasks yourself, skip the review, or merge
-  `af/<run-id>` into `main` without the user's say-so.
+  `agengo/<run-id>` into `main` without the user's say-so.
 - Product decisions go into the spec (`--decision`), technical ones into
   `--context`.
 
@@ -34,7 +34,7 @@ it that way (the full list is in the Principles section of the agengo README):
 - `.agengo/plans/<run-id>.yaml`: one plan per run. Name the run
   `<phase>-<scope>` in lowercase, such as `p1-admin` or `fix-login`, and pass
   the plan file after it; `agengo run` takes the run ID from the file name,
-  so the plan, the branch `af/<run-id>` and the reports share it.
+  so the plan, the branch `agengo/<run-id>` and the reports share it.
 
 ## Before the first spec or plan in a repository
 
@@ -162,7 +162,7 @@ Never answer the spec's questions or approve the spec on the user's behalf.
    ```
 
 4. **Read the exit code.**
-   - `0`: delivered. Show the user `git log --oneline main..af/<run-id>` and
+   - `0`: delivered. Show the user `git log --oneline main..agengo/<run-id>` and
      let them decide whether to merge.
    - `2`: agengo is waiting for a person. Run `agengo inbox <run-id>`, put
      each `Y-xx` request to the user with its recommendation, record their

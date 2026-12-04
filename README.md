@@ -27,7 +27,7 @@
 3. has an independent **Reviewer** check the exact commit against the acceptance criteria,
 4. merges the result into a dedicated Git branch.
 
-You end up with a verified `af/<run-id>` branch that is ready to inspect and merge. Your `main` branch is never touched.
+You end up with a verified `agengo/<run-id>` branch that is ready to inspect and merge. Your `main` branch is never touched.
 
 > Use it when you want Claude Code, or any other coding agent, to work on **several tasks at once** while keeping **clear file scopes, mandatory tests, independent review, and a human in the loop** for the decisions that matter.
 
@@ -40,7 +40,7 @@ Running an agent directly on your repository is fast but hard to control. It may
 | The agent may edit any file | Each task may only change the paths listed in its `owns` scope; anything else is rejected |
 | "Done" means the agent says so | "Done" means your `verify` commands pass in a clean worktree |
 | The agent reviews its own work | A separate Reviewer must attest the exact commit SHA it was given |
-| Work happens on your current branch | Every attempt gets its own worktree; results merge into `af/<run-id>` |
+| Work happens on your current branch | Every attempt gets its own worktree; results merge into `agengo/<run-id>` |
 | An interruption loses track of progress | State lives in SQLite; `resume` continues where it stopped, even after Ctrl‑C |
 | Questions get lost in chat | A decision inbox lists each `Y-xx` request together with the command that answers it |
 
@@ -48,7 +48,7 @@ Running an agent directly on your repository is fast but hard to control. It may
 
 agengo does not write code; it decides when an agent's work is accepted. Eight rules define it, and no option or preset bends them:
 
-1. **Your branches are never touched.** Work lands only on `af/<run-id>`; agengo never merges into `main` and never pushes.
+1. **Your branches are never touched.** Work lands only on `agengo/<run-id>`; agengo never merges into `main` and never pushes.
 2. **Done means checked.** Your `verify` commands must pass in a clean worktree, and `final_verify` on the final branch.
 3. **Nobody reviews their own work.** A separate Reviewer checks the exact commit. Review can be lighter; it cannot be off.
 4. **Scope is enforced.** A task changes only the paths it `owns`; overlapping tasks never run at the same time.
@@ -64,7 +64,7 @@ agengo keeps its own files in one folder, so your repository root stays yours:
 ├── principles.md        # your stack, commands and conventions, read by the spec and plan agents
 ├── spec.yaml            # the approved spec, from `agengo spec --idea`
 └── plans/
-    └── p1-admin.yaml    # one plan per run, named after its run ID → branch af/p1-admin
+    └── p1-admin.yaml    # one plan per run, named after its run ID → branch agengo/p1-admin
 ```
 
 agengo is **not** a sandbox, a code generator, CI or a model router, and there is no mode that delivers unreviewed work. The invariants in full, and how to judge a proposed change, are in [CONTRIBUTING](CONTRIBUTING.md#the-invariants); the repository layout and naming conventions are in the [user guide](docs/guide.md#conventions).
@@ -142,14 +142,14 @@ agengo plan --file .agengo/plans/demo.yaml --brief   # validate the plan without
 agengo run .agengo/plans/demo.yaml --id demo         # build → review → integrate → deliver
 agengo status demo                                   # progress
 agengo inbox demo                                    # pending requests, each with the command that answers it
-git log --oneline main..af/demo                      # inspect the result before merging
+git log --oneline main..agengo/demo                      # inspect the result before merging
 ```
 
 <img src="assets/demo-terminal.png" alt="Real agengo output after a Claude Code run: delivered branch, per-role tokens and cost, and the merge graph" width="100%">
 
 No plan yet? Let the agent draft one: `agengo plan --goal "Add a login API" --format yaml > .agengo/plans/p1-login.yaml`. Only a rough idea? Settle it first with `agengo spec --idea "a booking app for my barbershop"`, which writes `.agengo/spec.yaml`, then draft a plan that must cover it with `agengo plan --spec .agengo/spec.yaml` (see [Clarifying an idea](docs/guide.md#clarifying-an-idea)).
 
-Name each run `<phase>-<scope>` (`p1-login`, `p2-voucher`) and its plan file after it, so the plan, the branch `af/<run-id>` and the reports share one name.
+Name each run `<phase>-<scope>` (`p1-login`, `p2-voucher`) and its plan file after it, so the plan, the branch `agengo/<run-id>` and the reports share one name.
 
 Exit codes: `0` delivered · `2` waiting for your answer (then run `resume`) · `1` error · `130` interrupted (run `resume`).
 
@@ -160,7 +160,7 @@ The [reference](docs/reference.md) has the exact [plan format](docs/reference.md
 ## FAQ
 
 **Does agengo merge into `main` or push to a remote?**
-No. It only creates and updates the local branch `af/<run-id>` and never pushes. Merging is your decision.
+No. It only creates and updates the local branch `agengo/<run-id>` and never pushes. Merging is your decision.
 
 **Can I use an agent other than Claude Code?**
 Yes. `--agent codex` and `--agent agy` start Codex and Antigravity with their own login, `agengo agent use NAME` keeps the choice for a repository, and any executable that speaks the [JSON adapter protocol](docs/reference.md#adapter-protocol) works. If one platform is down, switch with `--agent` or `agengo resume ID --agent NAME`.
@@ -175,7 +175,7 @@ Run `agengo init` in the repository. It installs an agengo skill that both agent
 Each attempt has a timeout (`--timeout`, 900 s by default). Failures turn into `Y-xx` requests. Answer with `agengo respond`, then run `agengo resume`.
 
 **Where is data stored?**
-Your principles, spec and plans live in `.agengo/`; commit them. Run state is kept in `.git/agent-flow/state.sqlite3`, including a copy of each approved plan, so overwriting a plan file never changes a run. Temporary worktrees live under `~/.cache/agengo/worktrees` (`%LOCALAPPDATA%\agengo\worktrees` on Windows; override with `AGENGO_WORKTREES`) and are removed after delivery or by `agengo clean <run>`.
+Your principles, spec and plans live in `.agengo/`; commit them. Run state is kept in `.git/agengo/state.sqlite3`, including a copy of each approved plan, so overwriting a plan file never changes a run. Temporary worktrees live under `~/.cache/agengo/worktrees` (`%LOCALAPPDATA%\agengo\worktrees` on Windows; override with `AGENGO_WORKTREES`) and are removed after delivery or by `agengo clean <run>`.
 
 **Is it a sandbox?**
 No. agengo checks file scope, commit SHAs, the index and branches after every attempt, ignores Git hooks in its own commands, and stops the run if an agent changes the repository's hooks or Git configuration. Agents can still run Bash, though. For untrusted code or agents, run agengo inside a container or VM. See [security limits](docs/guide.md#security-limits).

@@ -9,7 +9,7 @@ How to use agengo: install it, run it the first time, turn an idea into a spec, 
 - Linux (including WSL2 and dev containers), macOS, or, experimentally, Windows 10/11; see [Platforms](platforms.md). On native Windows, Claude Code needs [Git for Windows](https://git-scm.com/downloads/win), and deep checkouts such as `node_modules` work best with `git config --global core.longpaths true` (agengo sets it for its own Git commands, not for the agents').
 - To build from source only: Rust/Cargo 1.90+ and a C compiler (for the bundled SQLite).
 - Git 2.31+ with `user.name` and `user.email` configured.
-- Under WSL, keep repositories in your Linux home directory rather than `/tmp`: WSL shuts down when it has been idle for a while and may clear `/tmp`, taking the run state in `.git/agent-flow/` with it. Do not use `/mnt/c` either: in a trial of this repository `git status` took about 0.5 s there against 0.01 s in the Linux home, and `cargo test` two to six times longer. Put the Linux agent binaries first on `PATH`: WSL appends the Windows `PATH`, so `claude`, `codex` or `agy` can resolve to a Windows build (`agy` has no Linux build).
+- Under WSL, keep repositories in your Linux home directory rather than `/tmp`: WSL shuts down when it has been idle for a while and may clear `/tmp`, taking the run state in `.git/agengo/` with it. Do not use `/mnt/c` either: in a trial of this repository `git status` took about 0.5 s there against 0.01 s in the Linux home, and `cargo test` two to six times longer. Put the Linux agent binaries first on `PATH`: WSL appends the Windows `PATH`, so `claude`, `codex` or `agy` can resolve to a Windows build (`agy` has no Linux build).
 - One of:
   - [Claude Code](https://claude.com/claude-code), Codex or Antigravity on `PATH` and logged in (see [Choosing the agent](reference.md#choosing-the-agent)); or
   - your own adapter passed with `--agent <executable>` (see [Adapter protocol](reference.md#adapter-protocol)).
@@ -54,7 +54,7 @@ final_verify: [["python3", "-m", "pytest", "-q"]]
 2. Validate the plan without calling an agent: `agengo plan --file .agengo/plans/demo.yaml --brief`.
 3. Run it: `agengo run .agengo/plans/demo.yaml --id demo --jobs 2`. Add `--await-approval` if you want to approve the plan before any agent starts.
 4. Follow progress with `agengo status demo` and `agengo inbox demo`. Each request that needs you comes with the exact `agengo respond ...` command.
-5. When the run prints `[DELIVERED]`, inspect the result with `git log af/demo`, then merge it yourself.
+5. When the run prints `[DELIVERED]`, inspect the result with `git log agengo/demo`, then merge it yourself.
 
 Exit codes: `0` delivered · `2` waiting for your answer (run `resume` after answering) · `1` error · `130` interrupted with Ctrl‑C (run `resume` to continue).
 
@@ -114,7 +114,7 @@ agengo plan --spec .agengo/spec.yaml --approve-spec 3f9a2c71 --format yaml > .ag
 
 The approval code is the start of the revised spec's digest. `plan --spec S --approve-spec CODE` approves the spec and drafts the plan in one step, but only if the spec is still exactly the version that code was printed for; an edit or another round in between makes agengo refuse and ask you to review it again. `agengo spec S --approve` followed by `plan --spec S` still works. With `--json`, `agengo spec` reports `changes` and `approval_code`.
 
-When a draft from a spec has questions, agengo keeps it in `.git/agent-flow/drafts/`. The next `plan --spec` for the same spec and stories sends the planner that draft as `previous_draft`, with the decisions recorded since, and asks it to revise the draft instead of starting over: tasks the decisions do not affect keep their IDs, scopes and checks. A complete plan removes the kept draft; one older than a week, or one that cannot be read, is ignored.
+When a draft from a spec has questions, agengo keeps it in `.git/agengo/drafts/`. The next `plan --spec` for the same spec and stories sends the planner that draft as `previous_draft`, with the decisions recorded since, and asks it to revise the draft instead of starting over: tasks the decisions do not affect keep their IDs, scopes and checks. A complete plan removes the kept draft; one older than a week, or one that cannot be read, is ignored.
 
 An answer that changes nothing you get can instead go to the planner directly with `--context "..."`.
 
@@ -169,9 +169,9 @@ For untrusted code or agents, or on Windows where Claude Code has no sandbox of 
 
 - Plan commands (`setup`, `verify`, …) run with your permissions. Only run plans you have read; `--await-approval` enforces an approval step and lists every command that will run, with a `!` on the ones that look risky.
 - For Claude Code, the Builder and Reviewer run with deny rules for network tools (`curl`, `wget`, `ssh`), `sudo`, `git push`/`config`/`remote`/`worktree`, and reads of `~/.ssh`, `~/.aws` and `.env` files. These are prefix rules and can be bypassed (for example `bash -c`, or a script the agent writes), so they reduce accidents but do not replace a sandbox.
-- The Builder and Reviewer can use Bash and, with `--sandbox off`, on native Windows and for `agy`, are **not sandboxed**. Worktrees separate the working directory but share `.git` with the repository, so an agent could in principle read or change refs and the state file. The checks after every attempt (HEAD, index, `owns` scope, SHA, the `af/<run>` ref) catch most deviations but do not replace a sandbox. For untrusted code or agents, run agengo inside a container or VM ([sample](devcontainer/README.md)).
+- The Builder and Reviewer can use Bash and, with `--sandbox off`, on native Windows and for `agy`, are **not sandboxed**. Worktrees separate the working directory but share `.git` with the repository, so an agent could in principle read or change refs and the state file. The checks after every attempt (HEAD, index, `owns` scope, SHA, the `agengo/<run>` ref) catch most deviations but do not replace a sandbox. For untrusted code or agents, run agengo inside a container or VM ([sample](devcontainer/README.md)).
 - agengo's own Git commands run with hooks and `core.fsmonitor` disabled, so a hook planted by an agent never runs inside agengo. While a run executes, agengo also watches the repository's `config`, `config.worktree`, `hooks/` and `info/attributes`: if they change during an agent attempt or a check, the result is rejected and the task waits for an `action` request. Inspect the files, remove anything you did not add, then `respond` and `resume`; the files as they are then become the new baseline. Setup commands that install hooks on their own (for example husky or pre-commit) trigger this once.
-- If one of your branches or tags (anything outside `af/` and `af-work/`) moves while agents are running, agengo prints a warning with the `git reflog` command to check. It does not stop the run, because you may be committing in the same repository at the same time.
+- If one of your branches or tags (anything outside `agengo/` and `agengo-work/`) moves while agents are running, agengo prints a warning with the `git reflog` command to check. It does not stop the run, because you may be committing in the same repository at the same time.
 - `--sandbox auto` (or `strict`) switches on Claude Code's OS sandbox for the Builder and Reviewer where it can run (bubblewrap and socat on Linux, Seatbelt on macOS, nothing on native Windows) and passes agents only a short list of environment variables instead of your whole environment. It is the default; `--sandbox off` turns it off. It also gives plan commands the same short environment, without API keys, and on Linux with `bubblewrap` runs them with a read-only file system apart from the worktree and package caches, hidden credential folders, and no network for the checks. It does not cover the Read/Edit tools or, on macOS and Windows, plan commands (`strict` then refuses to run them). See [Sandbox](reference.md#sandbox).
 - Child processes inherit your full environment, including tokens, unless you use `--sandbox auto` or `strict`.
 - agengo never pushes and never changes your current branch.
@@ -197,7 +197,7 @@ For untrusted code or agents, or on Windows where Claude Code has no sandbox of 
 
 Outside the working tree:
 
-- `.git/agent-flow/state.sqlite3`: run state, including a copy of every approved plan revision and spec. Not committed.
+- `.git/agengo/state.sqlite3`: run state, including a copy of every approved plan revision and spec. Not committed.
 - `~/.cache/agengo/worktrees` (`%LOCALAPPDATA%\agengo\worktrees` on Windows, or `AGENGO_WORKTREES`): temporary worktrees, removed after delivery or by `agengo clean`.
 
 A plan file is only the input to a run. Once a run starts, the state database keeps its own copy, so editing or overwriting the file never changes a run in progress; use `agengo amend` for that.
@@ -210,7 +210,7 @@ One spec per repository is the default. For a second, independent product line, 
 |---|---|---|
 | Run ID | `<phase>-<scope>`, lowercase, short | `p1-admin`, `p2-voucher`, `fix-login` |
 | Plan file | `.agengo/plans/<run-id>.yaml` | `.agengo/plans/p1-admin.yaml` |
-| Branch | `af/<run-id>`, created by agengo | `af/p1-admin` |
+| Branch | `agengo/<run-id>`, created by agengo | `agengo/p1-admin` |
 | Task ID | short kebab-case noun or verb phrase, unique in the plan | `admin-login`, `voucher-api` |
 
 Without `--id`, `agengo run` names the run after a plan file kept in `.agengo/plans/`, so the plan, the branch and `status`/`inbox`/`metrics` all use the same name. A plan elsewhere (such as a reused `plan.yaml`), or a file name that is not a valid run ID, gets a generated one. If a run with that name exists, agengo stops and suggests `resume` or `--id`.

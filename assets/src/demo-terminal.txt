@@ -1,6 +1,6 @@
 $ agengo status demo
 [DELIVERED] demo · Add a greeting file
-- Situation — Integrated 1/1 tasks (hello). Branch af/demo, commit 7a790fbc325dd836fea38a24b482cb1e6eaa9d42. Final checks passed (1 command).
+- Situation — Integrated 1/1 tasks (hello). Branch agengo/demo, commit 7a790fbc325dd836fea38a24b482cb1e6eaa9d42. Final checks passed (1 command).
 - Response — Review the result and decide whether to merge.
 
 $ agengo metrics demo
@@ -14,7 +14,7 @@ $ agengo metrics demo
 - Total · tokens in 10, out 1462, cache read 41820, cache write 6837 · $0.0923
 - Extra build/review attempts across tasks · 0
 
-$ git log --oneline --graph af/demo
+$ git log --oneline --graph agengo/demo
 *   7a790fb Integrate demo/hello
 |\  
 | * 499bbdf Build demo/hello

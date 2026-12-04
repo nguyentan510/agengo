@@ -358,7 +358,7 @@ mod tests {
         let stored = json!({"schema_version":1,"message_id":"m","attempt_id":"m","plan_revision":1,
             "role":"build","run_id":"demo","project_goal":"Ship","feedback":null,
             "integration_sha":"t","head":"h","base":"t","worktree":"/w/build/m",
-            "builder_handoff":"worktree","branch":"af-work/demo/a/m","merge_parent":"t",
+            "builder_handoff":"worktree","branch":"agengo-work/demo/a/m","merge_parent":"t",
             "task":{"id":"a","goal":"A","depends":[],"owns":["a"],"acceptance":["Done"],"setup":[],"verify":[["true"]]},
             "relationships":{"depends_on":[]},"decisions":[{"id":1,"note":"n"}],
             "context":{"acceptance":[{"id":"AC-1","text":"Done"}],"open_findings":[]},"human_request_id":3});

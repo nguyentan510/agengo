@@ -97,9 +97,9 @@ lockup(PAPER, "logo-dark.svg")
 # ---------- Workflow diagram ----------
 STAGES = {
     "en": [("Plan", "YAML / JSON"), ("Build", "own worktree"), ("Verify", "your tests"),
-           ("Review", "attests SHA"), ("Integrate", "merge + checks"), ("Deliver", "af/<run-id>")],
+           ("Review", "attests SHA"), ("Integrate", "merge + checks"), ("Deliver", "agengo/<run-id>")],
     "vi": [("Plan", "YAML / JSON"), ("Build", "worktree riêng"), ("Verify", "test của bạn"),
-           ("Review", "xác nhận SHA"), ("Integrate", "gộp + kiểm tra"), ("Deliver", "nhánh af/<run-id>")],
+           ("Review", "xác nhận SHA"), ("Integrate", "gộp + kiểm tra"), ("Deliver", "nhánh agengo/<run-id>")],
 }
 LOOP = {"en": ("changes requested · failed checks", "Decision inbox · Y-xx", "you answer: A / B / note"),
         "vi": ("yêu cầu sửa · kiểm tra lỗi", "Hộp quyết định · Y-xx", "bạn trả lời: A / B / ghi chú")}

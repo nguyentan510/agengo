@@ -34,6 +34,10 @@ fn main() -> Result<()> {
             legacy_build_refs_are_migrated,
         ),
         (
+            "legacy_state_directory_is_moved",
+            legacy_state_directory_is_moved,
+        ),
+        (
             "review_must_attest_candidate_sha",
             review_must_attest_candidate_sha,
         ),
@@ -215,7 +219,7 @@ fn plan_rejects_unknown_fields() -> Result<()> {
         error.contains("unknown field") && error.contains("integration_verfy"),
         "{error}"
     );
-    assert!(!repo.path("repo/.git/agent-flow/state.sqlite3").exists());
+    assert!(!repo.path("repo/.git/agengo/state.sqlite3").exists());
     Ok(())
 }
 
@@ -321,10 +325,13 @@ fn delivery_records_dependency_and_review_sha() -> Result<()> {
 
     let status = repo.status()?;
     assert_eq!(status["run"]["state"], "done");
-    assert_eq!(status["branch_tip"], repo.git(&["rev-parse", "af/demo"])?);
+    assert_eq!(
+        status["branch_tip"],
+        repo.git(&["rev-parse", "agengo/demo"])?
+    );
     assert_eq!(repo.git(&["rev-parse", "main"])?, base);
     assert_eq!(
-        repo.git(&["ls-tree", "-r", "--name-only", "af/demo"])?,
+        repo.git(&["ls-tree", "-r", "--name-only", "agengo/demo"])?,
         "out/a.txt\nout/b.txt"
     );
 
@@ -389,7 +396,7 @@ fn build_artifacts_do_not_block_delivery() -> Result<()> {
     let status = repo.status()?;
     assert_eq!(status["run"]["state"], "done", "{status:#}");
     assert_eq!(
-        repo.git(&["ls-tree", "-r", "--name-only", "af/demo"])?,
+        repo.git(&["ls-tree", "-r", "--name-only", "agengo/demo"])?,
         "keep/__pycache__/kept.pyc\nout/a.txt"
     );
     Ok(())
@@ -464,6 +471,22 @@ fn legacy_build_refs_are_migrated() -> Result<()> {
     assert_eq!(after["build_handoffs"][0]["candidate"], candidate.as_str());
     // Delivery removes the run's temporary refs from the new namespace.
     assert_eq!(repo.refs("refs/agengo/")?, 0);
+    Ok(())
+}
+
+/// State kept by an older version in `.git/agent-flow` is moved to
+/// `.git/agengo` the next time agengo opens the repository.
+fn legacy_state_directory_is_moved() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 0, &[])?;
+    let current = repo.path("repo/.git/agengo");
+    let legacy = repo.path("repo/.git/agent-flow");
+    assert!(current.join("state.sqlite3").exists());
+    std::fs::rename(&current, &legacy)?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["id"], "demo");
+    assert!(current.join("state.sqlite3").exists());
+    assert!(!legacy.exists());
     Ok(())
 }
 
@@ -620,8 +643,8 @@ fn commit_mode_delivers_and_cleans_up() -> Result<()> {
     assert!(verify.is_some() && verify < review, "{roles:?}");
 
     assert_eq!(repo.extra_worktrees()?, 0);
-    assert_eq!(repo.refs("refs/heads/af-work/")?, 0);
-    assert_eq!(repo.refs("refs/heads/af/demo")?, 1);
+    assert_eq!(repo.refs("refs/heads/agengo-work/")?, 0);
+    assert_eq!(repo.refs("refs/heads/agengo/demo")?, 1);
     let leftovers = fs::read_dir(repo.worktrees())?
         .flatten()
         .flat_map(|entry| fs::read_dir(entry.path()).into_iter().flatten())
@@ -1063,12 +1086,12 @@ fn clean_keeps_unfinished_refs() -> Result<()> {
         1,
         "a blocked build keeps its worktree"
     );
-    assert_eq!(repo.refs("refs/heads/af-work/")?, 1);
+    assert_eq!(repo.refs("refs/heads/agengo-work/")?, 1);
     let output = repo.cli(0, &["clean", "demo"])?;
     assert!(output.contains("Removed 1 worktree(s)"), "{output}");
     assert_eq!(repo.extra_worktrees()?, 0);
     assert_eq!(
-        repo.refs("refs/heads/af-work/")?,
+        repo.refs("refs/heads/agengo-work/")?,
         1,
         "unfinished runs keep their commits"
     );
@@ -1743,7 +1766,7 @@ fn plan_questions_go_back_to_the_spec() -> Result<()> {
         .as_str()
         .is_some_and(|digest| digest.starts_with(&format!("sha256:{code}"))));
     // The complete plan ends the exchange, so no draft is kept.
-    let drafts = repo.path("repo/.git/agent-flow/drafts");
+    let drafts = repo.path("repo/.git/agengo/drafts");
     assert_eq!(fs::read_dir(drafts)?.count(), 0);
     Ok(())
 }
@@ -1981,7 +2004,7 @@ fn claude_code_end_to_end() -> Result<()> {
     )?;
     let status = repo.status()?;
     assert_eq!(status["run"]["state"], "done");
-    assert_eq!(repo.git(&["show", "af/demo:hello.txt"])?, "hello world");
+    assert_eq!(repo.git(&["show", "agengo/demo:hello.txt"])?, "hello world");
     let metered = status["attempts"]
         .as_array()
         .context("missing attempts")?

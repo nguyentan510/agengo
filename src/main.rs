@@ -668,7 +668,7 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
         None => agent.as_deref().map_or("worktree", driver::default_handoff),
     };
     // Without --id the run is named after the plan file, so the plan, the
-    // branch af/<run-id> and the reports share one name.
+    // branch agengo/<run-id> and the reports share one name.
     let named = args.id.is_none();
     let id = args
         .id
@@ -691,10 +691,10 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
     if repo.current(&engine::reference(&id))?.is_some() {
         if named {
             bail!(
-                "integration branch already exists: af/{id} (the run is named after the plan file); pass --id for another name"
+                "integration branch already exists: agengo/{id} (the run is named after the plan file); pass --id for another name"
             );
         }
-        bail!("integration branch already exists: af/{id}");
+        bail!("integration branch already exists: agengo/{id}");
     }
     if repo.current("HEAD")?.is_none() {
         bail!("this repository has no commits yet; run `git add -A && git commit -m \"Initial commit\"` so agengo has a base to build on");
@@ -1039,7 +1039,7 @@ fn execution(cli: Cli) -> Result<i32> {
             println!("[CLEANUP] {id}");
             println!("- {}", engine::cleanup(&repo, id, delivered)?);
             if !delivered {
-                println!("- The run is not delivered, so its af-work/{id}/* branches and candidate refs are kept; resume creates new worktrees as needed.");
+                println!("- The run is not delivered, so its agengo-work/{id}/* branches and candidate refs are kept; resume creates new worktrees as needed.");
             }
         }
         Command::Amend {

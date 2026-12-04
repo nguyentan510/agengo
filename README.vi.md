@@ -22,7 +22,7 @@
 
 ---
 
-**agengo** là công cụ dòng lệnh (CLI) mã nguồn mở viết bằng Rust, giúp bạn giao việc cho **agent lập trình AI** một cách có kiểm soát. Bạn viết kế hoạch gồm các đầu việc nhỏ. Với mỗi việc, agengo giao cho một **Builder** viết code, chạy lệnh kiểm tra của bạn, nhờ một **Reviewer** độc lập soát lại theo tiêu chí nghiệm thu, rồi gộp vào một nhánh Git riêng. Kết quả là nhánh `af/<run-id>` đã qua kiểm tra, sẵn sàng để bạn xem và merge. Nhánh `main` của bạn không bị động tới.
+**agengo** là công cụ dòng lệnh (CLI) mã nguồn mở viết bằng Rust, giúp bạn giao việc cho **agent lập trình AI** một cách có kiểm soát. Bạn viết kế hoạch gồm các đầu việc nhỏ. Với mỗi việc, agengo giao cho một **Builder** viết code, chạy lệnh kiểm tra của bạn, nhờ một **Reviewer** độc lập soát lại theo tiêu chí nghiệm thu, rồi gộp vào một nhánh Git riêng. Kết quả là nhánh `agengo/<run-id>` đã qua kiểm tra, sẵn sàng để bạn xem và merge. Nhánh `main` của bạn không bị động tới.
 
 > Phù hợp khi bạn muốn dùng Claude Code hoặc một agent AI khác cho **nhiều việc cùng lúc**, nhưng vẫn cần **phạm vi rõ ràng, kiểm thử bắt buộc, review độc lập và con người quyết định ở các điểm quan trọng**.
 
@@ -35,7 +35,7 @@ Chạy một agent AI trực tiếp trên repo thì nhanh, nhưng khó kiểm so
 | Agent sửa bất kỳ file nào | Mỗi việc chỉ được sửa các đường dẫn khai báo trong `owns`. Sửa ra ngoài là bị chặn |
 | "Xong" theo lời agent | "Xong" khi lệnh `verify` của bạn đạt trên một worktree sạch |
 | Agent tự review code của mình | Reviewer riêng phải xác nhận đúng commit SHA được giao |
-| Làm thẳng trên nhánh hiện tại | Mỗi lượt có worktree riêng; kết quả gộp vào nhánh `af/<run-id>` |
+| Làm thẳng trên nhánh hiện tại | Mỗi lượt có worktree riêng; kết quả gộp vào nhánh `agengo/<run-id>` |
 | Gián đoạn là mất dấu | Trạng thái lưu trong SQLite; `resume` chạy tiếp đúng chỗ dừng, kể cả sau Ctrl‑C |
 | Hỏi đáp rải rác trong chat | Hộp quyết định (`agengo inbox`) với mã `Y-xx`, kèm sẵn câu lệnh để trả lời |
 
@@ -43,7 +43,7 @@ Chạy một agent AI trực tiếp trên repo thì nhanh, nhưng khó kiểm so
 
 agengo không viết code; nó quyết định khi nào kết quả của agent được chấp nhận. Tám quy tắc định nghĩa agengo, và không tuỳ chọn hay preset nào được nới chúng:
 
-1. **Nhánh của bạn không bao giờ bị động tới.** Kết quả chỉ nằm trên `af/<run-id>`; agengo không merge vào `main` và không push.
+1. **Nhánh của bạn không bao giờ bị động tới.** Kết quả chỉ nằm trên `agengo/<run-id>`; agengo không merge vào `main` và không push.
 2. **Xong nghĩa là đã kiểm tra.** Lệnh `verify` của bạn phải đạt trên worktree sạch, và `final_verify` phải đạt trên nhánh cuối.
 3. **Không ai tự review việc của mình.** Một Reviewer riêng kiểm tra đúng commit. Review có thể nhẹ hơn, nhưng không thể tắt.
 4. **Phạm vi được cưỡng chế.** Mỗi việc chỉ sửa các đường dẫn trong `owns`; các việc chồng phạm vi không bao giờ chạy cùng lúc.
@@ -59,7 +59,7 @@ agengo giữ file của nó trong một thư mục, để gốc repo vẫn là c
 ├── principles.md        # stack, lệnh và quy ước của dự án, agent viết spec và kế hoạch sẽ đọc
 ├── spec.yaml            # spec đã duyệt, từ `agengo spec --idea`
 └── plans/
-    └── p1-admin.yaml    # mỗi run một kế hoạch, đặt tên theo run ID → nhánh af/p1-admin
+    └── p1-admin.yaml    # mỗi run một kế hoạch, đặt tên theo run ID → nhánh agengo/p1-admin
 ```
 
 agengo **không phải** là sandbox, bộ sinh code, CI hay bộ định tuyến model, và không có chế độ nào giao việc chưa qua review. Các bất biến đầy đủ và cách đánh giá một đề xuất thay đổi nằm trong [CONTRIBUTING](CONTRIBUTING.md#the-invariants) (tiếng Anh); bố cục repo và quy ước đặt tên nằm trong [hướng dẫn](docs/vi/huong-dan.md#quy-ước).
@@ -129,14 +129,14 @@ agengo plan --file .agengo/plans/demo.yaml --brief   # kiểm tra kế hoạch, 
 agengo run .agengo/plans/demo.yaml --id demo         # build → review → tích hợp → bàn giao
 agengo status demo                                   # tiến độ
 agengo inbox demo                                    # các yêu cầu đang chờ bạn, kèm lệnh trả lời
-git log --oneline main..af/demo                      # xem kết quả trước khi merge
+git log --oneline main..agengo/demo                      # xem kết quả trước khi merge
 ```
 
 <img src="assets/demo-terminal.png" alt="Output thật của agengo sau một lần chạy với Claude Code" width="100%">
 
 Chưa có kế hoạch? Nhờ agent soạn nháp: `agengo plan --goal "Thêm API đăng nhập" --format yaml > .agengo/plans/p1-login.yaml`. Mới chỉ có ý tưởng? Chốt nó trước bằng `agengo spec --idea "app đặt lịch cho tiệm cắt tóc"` (ghi ra `.agengo/spec.yaml`), rồi soạn kế hoạch buộc phải phủ spec đó bằng `agengo plan --spec .agengo/spec.yaml` (xem [Làm rõ ý tưởng](docs/vi/huong-dan.md#làm-rõ-ý-tưởng)).
 
-Đặt tên mỗi run theo dạng `<giai-đoạn>-<phạm-vi>` (`p1-login`, `p2-voucher`) và đặt tên file kế hoạch theo run đó, để kế hoạch, nhánh `af/<run-id>` và các báo cáo dùng chung một tên.
+Đặt tên mỗi run theo dạng `<giai-đoạn>-<phạm-vi>` (`p1-login`, `p2-voucher`) và đặt tên file kế hoạch theo run đó, để kế hoạch, nhánh `agengo/<run-id>` và các báo cáo dùng chung một tên.
 
 👉 Xem đầy đủ trong **[Hướng dẫn sử dụng](docs/vi/huong-dan.md)**: định dạng kế hoạch, mọi lệnh, quy trình, giao thức adapter và bảo mật.
 
@@ -156,7 +156,7 @@ Dùng subscription. Mặc định (`--auth subscription`), agengo xoá `ANTHROPI
 Chạy `agengo init` trong repo. Lệnh này cài skill agengo mà cả hai agent đều nạp, mô tả khi nào nên giao việc cho agengo và cách điều khiển một run.
 
 **agengo có tự merge vào `main` hoặc push lên remote không?**
-Không. agengo chỉ tạo và cập nhật nhánh cục bộ `af/<run-id>`, không bao giờ push. Bạn tự quyết định merge.
+Không. agengo chỉ tạo và cập nhật nhánh cục bộ `agengo/<run-id>`, không bao giờ push. Bạn tự quyết định merge.
 
 **Có dùng được agent khác ngoài Claude Code không?**
 Có. `--agent codex` và `--agent agy` chạy Codex và Antigravity bằng đăng nhập riêng của chúng, `agengo agent use TÊN` giữ lựa chọn cho repo, và nền tảng nào bảo trì thì đổi bằng `--agent` hoặc `agengo resume ID --agent TÊN`. Agent khác: truyền `--agent <executable>`: agengo gửi yêu cầu JSON qua stdin và nhận kết quả JSON từ stdout. Xem [giao thức adapter](docs/vi/tra-cuu.md#giao-thức-adapter).
@@ -165,7 +165,7 @@ Có. `--agent codex` và `--agent agy` chạy Codex và Antigravity bằng đăn
 Mỗi lượt có timeout (`--timeout`, mặc định 900 giây). Khi agent lỗi, quá thời gian hoặc trả lời sai định dạng, việc đó chuyển sang `blocked` kèm yêu cầu `Y-xx`. Bạn trả lời bằng `agengo respond`, rồi `agengo resume`.
 
 **Dữ liệu được lưu ở đâu?**
-Nguyên tắc dự án, spec và kế hoạch nằm trong `.agengo/`; hãy commit thư mục này. Trạng thái run nằm trong `.git/agent-flow/state.sqlite3` của repo, gồm cả bản sao mỗi kế hoạch đã duyệt, nên ghi đè file kế hoạch không làm thay đổi run. Worktree tạm nằm trong `~/.cache/agengo/worktrees` (trên Windows là `%LOCALAPPDATA%\agengo\worktrees`; đổi được qua `AGENGO_WORKTREES`) và được dọn sau khi bàn giao, hoặc bằng `agengo clean <run>`.
+Nguyên tắc dự án, spec và kế hoạch nằm trong `.agengo/`; hãy commit thư mục này. Trạng thái run nằm trong `.git/agengo/state.sqlite3` của repo, gồm cả bản sao mỗi kế hoạch đã duyệt, nên ghi đè file kế hoạch không làm thay đổi run. Worktree tạm nằm trong `~/.cache/agengo/worktrees` (trên Windows là `%LOCALAPPDATA%\agengo\worktrees`; đổi được qua `AGENGO_WORKTREES`) và được dọn sau khi bàn giao, hoặc bằng `agengo clean <run>`.
 
 **Có an toàn để chạy trên mã không tin cậy không?**
 agengo kiểm tra phạm vi file, commit SHA, index và nhánh sau mỗi lượt, bỏ qua Git hook trong các lệnh của chính nó và dừng run nếu agent sửa hook hoặc cấu hình Git của repo, nhưng **không phải sandbox**. Agent có quyền Bash. Với mã hoặc agent không tin cậy, hãy chạy trong container hoặc VM. Xem [giới hạn bảo mật](docs/vi/huong-dan.md#giới-hạn-bảo-mật).

@@ -50,7 +50,7 @@ The prompts and skill are part of the product: changing one changes what agents 
 3. For each task, `dispatch` builds an `Assignment` with the context packet, prepares a worktree (`handoff::prepare`) and calls the agent through `adapter.rs`.
 4. `complete` handles the reply. A Builder's work is captured as a candidate commit; `handoff::scope` rejects changes outside `owns`; the task's `verify` commands run in a clean worktree (`checks`).
 5. A Reviewer gets the exact candidate SHA. Findings are stored with a severity; only blocking ones send the task back to the Builder, up to the review limit. With `verify_findings`, the verifier may first refute them.
-6. `integrate` merges a passed task into `af/<run-id>` in an integration worktree and runs `integration_verify`.
+6. `integrate` merges a passed task into `agengo/<run-id>` in an integration worktree and runs `integration_verify`.
 7. When all tasks are integrated, `final_steps` runs `final_verify`, the quality gates and the optional whole-branch review. `delivery` then marks the run delivered.
 8. Anything that needs a person (an approval, a decision, an action, missing information, an incident) becomes a notice with a `Y-xx` code in `inbox.rs`; the run keeps going with the tasks that do not depend on it. `respond`, `resolve` and `amend` (in `control.rs`) record the answer, and `resume` continues.
 
@@ -58,10 +58,10 @@ Every attempt keeps its request, result, timing and usage in the database, which
 
 ## Where state lives
 
-- `.git/agent-flow/state.sqlite3`: runs, plans (every revision), tasks, attempts, findings, notices, spec copies. The folder keeps its early name `agent-flow`.
-- `.git/agent-flow/drafts/`: the planner's draft while it still has questions for a spec.
+- `.git/agengo/state.sqlite3`: runs, plans (every revision), tasks, attempts, findings, notices, spec copies.
+- `.git/agengo/drafts/`: the planner's draft while it still has questions for a spec.
 - `refs/agengo/builds/<run>/<attempt>`: candidate commits pinned so Git does not discard them.
-- `af/<run-id>`: the branch that holds integrated work. This is the only branch agengo writes (D1).
+- `agengo/<run-id>`: the branch that holds integrated work. This is the only branch agengo writes (D1).
 - Worktrees under `~/.cache/agengo/worktrees` or `AGENGO_WORKTREES`.
 
 ## Design records
