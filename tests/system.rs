@@ -117,6 +117,10 @@ fn main() -> Result<()> {
             "resume_can_continue_with_another_agent",
             resume_can_continue_with_another_agent,
         ),
+        (
+            "a_plan_naming_a_program_nothing_provides_stops_before_any_agent_runs",
+            a_plan_naming_a_program_nothing_provides_stops_before_any_agent_runs,
+        ),
     ];
     run_cases(cases)
 }
@@ -1925,6 +1929,26 @@ fn resume_can_continue_with_another_agent() -> Result<()> {
     let refused = repo.cli_output(&["resume", "demo", "--agent", other, "--task", "a"])?;
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("cannot be used with"));
+    Ok(())
+}
+
+fn a_plan_naming_a_program_nothing_provides_stops_before_any_agent_runs() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let mut missing = task("a", "out/a.txt", &[]);
+    missing["verify"] = json!([["agengo-no-such-program", "--check"]]);
+    let path = repo.write_plan("plan.json", &plan(vec![missing]))?;
+    let adapter = env::current_exe()?;
+    let adapter = adapter.to_str().context("path is not UTF-8")?;
+    let output = repo.cli_output(&["run", &path, "--id", "demo", "--agent", adapter])?;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("the plan cannot run here") && stderr.contains("`agengo-no-such-program`"),
+        "{stderr}"
+    );
+    // No run was created.
+    let status = repo.cli_output(&["status", "demo"])?;
+    assert!(!status.status.success());
     Ok(())
 }
 
