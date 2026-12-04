@@ -325,19 +325,73 @@ fn agy_permission_check(settings: Option<&Path>) -> (Level, String) {
 }
 
 /// Print every check; returns whether none failed.
-pub fn report(cwd: &Path) -> Result<bool> {
+/// A stable name for what a check is about, so a coding agent can act on it
+/// without matching prose.
+fn code_for(text: &str) -> &'static str {
+    let has = |part: &str| text.contains(part);
+    if text.starts_with("environment:") {
+        "environment"
+    } else if text.starts_with("git identity") {
+        "git-identity"
+    } else if text.starts_with("git:") {
+        "git"
+    } else if text.starts_with("repository:") {
+        "repository"
+    } else if text.starts_with("working tree:") {
+        "working-tree"
+    } else if text.starts_with("ANTHROPIC_API_KEY") {
+        "api-key-in-environment"
+    } else if has("Windows program started through WSL interop") {
+        "agent-is-windows-program"
+    } else if has("logged in") || has("login") {
+        "agent-login"
+    } else if has("sandbox") {
+        "sandbox"
+    } else if text.starts_with("agent:") {
+        "agent-selection"
+    } else if has("found on PATH") {
+        "agent-found"
+    } else if has("SKILL.md") || has("AGENTS.md") || has(".agengo/") || has("agengo init") {
+        "init-file"
+    } else {
+        "other"
+    }
+}
+
+/// Print every check; returns whether none failed. With `json` the checks go
+/// out as one JSON object, which `agengo doctor --json` documents.
+pub fn report(cwd: &Path, json: bool) -> Result<bool> {
     let mut ready = true;
+    let found = checks(cwd);
+    let level_name = |level: &Level| match level {
+        Level::Ok => "ok",
+        Level::Warn => "warn",
+        Level::Fail => "fail",
+    };
+    if found.iter().any(|(level, _)| *level == Level::Fail) {
+        ready = false;
+    }
+    if json {
+        let environment = crate::platform::detect();
+        let checks: Vec<serde_json::Value> = found
+            .iter()
+            .map(|(level, text)| {
+                serde_json::json!({"level": level_name(level), "code": code_for(text), "text": text})
+            })
+            .collect();
+        println!(
+            "{}",
+            serde_json::json!({
+                "ready": ready,
+                "environment": {"name": environment.describe(), "tier": environment.tier()},
+                "checks": checks
+            })
+        );
+        return Ok(ready);
+    }
     println!("[DOCTOR] agengo readiness");
-    for (level, text) in checks(cwd) {
-        let label = match level {
-            Level::Ok => "ok",
-            Level::Warn => "warn",
-            Level::Fail => {
-                ready = false;
-                "fail"
-            }
-        };
-        println!("- [{label}] {text}");
+    for (level, text) in &found {
+        println!("- [{}] {text}", level_name(level));
     }
     println!(
         "- {}",
@@ -353,6 +407,37 @@ pub fn report(cwd: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checks_get_stable_codes() {
+        assert_eq!(
+            code_for("environment: Linux (reference environment)"),
+            "environment"
+        );
+        assert_eq!(
+            code_for("git identity: user.name and user.email are set"),
+            "git-identity"
+        );
+        assert_eq!(code_for("git: not found; install Git 2.31 or newer"), "git");
+        assert_eq!(
+            code_for("claude: not logged in; run `claude`, then `/login`"),
+            "agent-login"
+        );
+        assert_eq!(
+            code_for("claude: no sandbox (Claude Code has none)"),
+            "sandbox"
+        );
+        assert_eq!(code_for("codex: found on PATH (0.174.0)"), "agent-found");
+        assert_eq!(
+            code_for("codex: /mnt/c/x/codex is a Windows program started through WSL interop, with its own login"),
+            "agent-is-windows-program"
+        );
+        assert_eq!(
+            code_for("AGENTS.md: has no agengo section; run `agengo init` to add it"),
+            "init-file"
+        );
+        assert_eq!(code_for("something new"), "other");
+    }
 
     #[test]
     fn parses_git_versions() {
