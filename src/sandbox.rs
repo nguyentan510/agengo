@@ -441,6 +441,18 @@ fn bwrap_args(
     args
 }
 
+/// The folders plan commands may write besides the worktree: those the user
+/// listed, then the package caches of the tools the project files name.
+fn write_folders(listed: &[String], worktree: &Path) -> Vec<String> {
+    let mut folders = listed.to_vec();
+    for detected in crate::detect::cache_dirs(worktree) {
+        if !folders.contains(&detected) {
+            folders.push(detected);
+        }
+    }
+    folders
+}
+
 /// A `setup`, `verify` or other command from the plan. With `sandbox` not
 /// `off` it gets the same short environment as an agent, minus the API keys:
 /// a build or test command has no use for the key that pays for the agent.
@@ -525,7 +537,7 @@ fn plan_command_with(
             home.as_deref(),
             &|path| path.exists(),
             network,
-            &config.sandbox_write,
+            &write_folders(&config.sandbox_write, &worktree),
         ))
         .arg(result.get_program())
         .args(result.get_args())

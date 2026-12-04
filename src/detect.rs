@@ -67,6 +67,45 @@ pub fn guess(root: &Path) -> Guess {
     found
 }
 
+/// Folders under the home folder that the build tools of this project write
+/// to, beyond the usual `~/.cargo`, `~/.npm` and `~/.cache`, as `~/…` paths
+/// for `sandbox_write`. Only package caches, from files that name the tool.
+pub fn cache_dirs(root: &Path) -> Vec<String> {
+    let mut found: Vec<&str> = Vec::new();
+    let mut add = |dir: &'static str| {
+        if !found.contains(&dir) {
+            found.push(dir);
+        }
+    };
+    if has(root, "go.mod") {
+        add("go");
+    }
+    if has(root, "pnpm-lock.yaml") {
+        add(".local/share/pnpm");
+    }
+    if has(root, "yarn.lock") {
+        add(".yarn");
+    }
+    if has(root, "pom.xml") {
+        add(".m2");
+    }
+    if [
+        "build.gradle",
+        "build.gradle.kts",
+        "settings.gradle",
+        "settings.gradle.kts",
+    ]
+    .iter()
+    .any(|name| has(root, name))
+    {
+        add(".gradle");
+    }
+    if has(root, "Gemfile") {
+        add(".bundle");
+    }
+    found.into_iter().map(|dir| format!("~/{dir}")).collect()
+}
+
 /// The template with the guess added under Stack and Commands, marked so the
 /// user knows to check it. Unchanged when there is nothing to add.
 pub fn fill(template: &str, guess: &Guess) -> String {
@@ -110,6 +149,31 @@ mod tests {
         assert_eq!(
             found.commands,
             ["pnpm install", "pnpm run build", "pnpm run test"]
+        );
+    }
+
+    #[test]
+    fn cache_folders_follow_the_files_that_name_the_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(cache_dirs(dir.path()).is_empty());
+        for name in [
+            "go.mod",
+            "pnpm-lock.yaml",
+            "pom.xml",
+            "build.gradle.kts",
+            "Gemfile",
+        ] {
+            fs::write(dir.path().join(name), "").unwrap();
+        }
+        assert_eq!(
+            cache_dirs(dir.path()),
+            [
+                "~/go",
+                "~/.local/share/pnpm",
+                "~/.m2",
+                "~/.gradle",
+                "~/.bundle"
+            ]
         );
     }
 
