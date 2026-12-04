@@ -1023,6 +1023,11 @@ fn one_more_attempt_grants_exactly_one_review() -> Result<()> {
         .iter()
         .find(|request| request["state"] == "open")
         .context("missing decision")?;
+    assert!(
+        open.to_string()
+            .contains("3 reviews have asked for changes in all; plan v1: 3"),
+        "the card states the whole history: {open:#}"
+    );
     let code = open["code"].as_str().context("missing code")?;
     repo.cli(
         0,
@@ -1040,6 +1045,18 @@ fn one_more_attempt_grants_exactly_one_review() -> Result<()> {
     let status = repo.status()?;
     assert_eq!(attempts(&status, "review")?.len(), 4, "{status:#}");
     assert_eq!(status["tasks"][0]["state"], "blocked", "{status:#}");
+    let again = status["requests"]
+        .as_array()
+        .context("missing requests")?
+        .iter()
+        .find(|request| request["state"] == "open")
+        .context("missing second decision")?;
+    assert!(
+        again
+            .to_string()
+            .contains("4 reviews have asked for changes in all; plan v1: 4"),
+        "the count keeps growing after the counter is clamped: {again:#}"
+    );
     Ok(())
 }
 

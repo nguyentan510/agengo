@@ -687,7 +687,9 @@ impl Repo {
         // Git reads every registered worktree while it adds one, so two `git
         // worktree add` at once can read the other's half-written entry and
         // fail ("failed to read .../commondir"). Take turns within this process.
-        let _turn = WORKTREE_TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _turn = WORKTREE_TURN
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         fs::create_dir_all(path.parent().unwrap())?;
         let path = path
             .to_str()
@@ -710,7 +712,9 @@ impl Repo {
         let text = path
             .to_str()
             .ok_or_else(|| anyhow!("invalid worktree path"))?;
-        let _turn = WORKTREE_TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _turn = WORKTREE_TURN
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Err(error) = self.git(&["worktree", "remove", "--force", "--force", text]) {
             // Git unregisters the worktree before deleting its files. On
             // Windows a file that another program holds open (an editor, a

@@ -2,7 +2,11 @@
 
 ## Unreleased
 
+### Changed
+- **The review-limit decision states the whole history.** Besides the failures since the task last reopened, the request now says how many reviews have asked for changes in all and per plan version (`3 reviews have asked for changes in all; plan v1: 3`), counted from the recorded attempts.
+
 ### Fixed
+- **Parallel tasks no longer fail while Git creates their worktrees.** Two `git worktree add` calls at once could read each other's half-written entry and fail with `failed to read .../commondir`; agengo now takes turns, which also removes the flake in `jobs_auto_follows_the_plan`.
 - **`--sandbox strict` refuses at the start of `plan` and `run`**, before any planning or run state exists, when the chosen agent's sandbox cannot be enforced here. It used to stop only at the first agent attempt.
 - **`agengo init` knows more secret files and build wrappers.** The first-commit offer now also holds back `.pypirc`, `.p12`/`.pfx`/`.jks`/`.keystore`/`.kdbx` files, `.aws/credentials`, `.git-credentials`, `.pgpass` and more key names; `init` suggests `./mvnw` when a Maven wrapper exists and reads `Justfile` and `makefile` too.
 - **"One more attempt" now means one.** Choosing A on a review or integration limit gives exactly one more attempt instead of refilling the whole limit, and an `amend` that only rewords a task no longer resets its counters; changing a task's `verify` or `acceptance` still does.
