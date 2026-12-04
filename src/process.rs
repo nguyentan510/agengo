@@ -148,6 +148,17 @@ impl Collected {
     }
 }
 
+/// A command ran past its time limit. A typed error so callers can tell "ran
+/// out of time" from "failed" without reading the message.
+#[derive(Debug)]
+pub struct TimedOut(String);
+impl std::fmt::Display for TimedOut {
+    fn fmt(&self, display: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        display.write_str(&self.0)
+    }
+}
+impl std::error::Error for TimedOut {}
+
 /// Fail when the run was interrupted or cancelled, or the command ran out of time.
 fn check_still_wanted(program: &OsStr, start: Instant, timeout: Option<u64>) -> Result<()> {
     if INTERRUPTED.load(Ordering::Relaxed) {
@@ -157,7 +168,7 @@ fn check_still_wanted(program: &OsStr, start: Instant, timeout: Option<u64>) -> 
         bail!("assignment cancelled");
     }
     if timeout.is_some_and(|seconds| start.elapsed().as_secs() >= seconds) {
-        bail!("{program:?} exceeded the timeout");
+        return Err(TimedOut(format!("{program:?} exceeded the timeout")).into());
     }
     Ok(())
 }
