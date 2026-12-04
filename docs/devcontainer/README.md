@@ -13,6 +13,6 @@ A starting point for running agengo and its coding agents inside a container, wi
 
 The sample sets `AGENGO_BOUNDARY=container`: the container is the boundary, so `--sandbox strict` accepts it and agengo does not ask Claude Code to start its own sandbox, which needs privileges the container does not have. A container without that variable is treated like any other Linux machine.
 
-**Status of this revision:** the Dockerfile changes (Python, Rust argument) and the variable have not been built or run yet; only the earlier version was tried (above). Treat it as a draft until a full `agengo doctor`, `agengo agent check` and `agengo run` inside it have passed.
+**Status:** built on Docker Desktop for Windows with Python, Rust (`INSTALL_RUST`) and `AGENGO_BOUNDARY=container`; the firewall starts (GitHub reachable, other hosts blocked) and `agengo doctor` reports a Linux container accepted by `--sandbox strict` for Claude Code and Codex. Logging in to the agents inside it and a full `agengo run` there are not tried yet. On Windows, keep `.gitattributes` in place: it checks shell scripts out with LF, without which the firewall script cannot start.
 
 Log in to each agent inside the container (`claude`, then `/login`; `codex login`). The login lives in the volumes, not in your home directory, and nothing from the host (`~/.ssh`, cloud credentials) is mounted. Pass what a run needs as short-lived or repository-scoped tokens through `containerEnv`.
