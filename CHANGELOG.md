@@ -2,7 +2,16 @@
 
 ## Unreleased
 
+### Changed
+- **`metrics` counts repeated findings.** `findings.repeated` is the number of (task, criterion, location) groups flagged as blocking at least twice, shown as `repeated: N` on the Findings line.
+- **Reviewers see the size of the change.** A review request carries `context.diff_stats` (files, lines added and removed, and up to 20 deleted paths), and the review prompt asks for a finding when a task deletes or weakens its own tests to turn a check green. The data is advisory; nothing is decided from it.
+- **Builder and reviewer prompts point to `.agengo/principles.md`.** Both read the project's own stack, commands and conventions from the worktree (the file is committed) before they start, instead of inferring them.
+- **Reviewers are told what a null exit means.** In `context.host_checks` an exit of `null` means the check did not finish (for example a timeout); the review prompt says it shows nothing about the behavior. No output text is parsed for this.
+- **A finding that keeps coming back points to the plan.** When the review-limit decision follows blocking findings on the same acceptance criterion and location at least twice, it recommends B (revise the plan or how it is measured) and says why. A is still offered; nothing is blocked or counted differently.
+- **The review-limit decision states the whole history.** Besides the failures since the task last reopened, the request now says how many reviews have asked for changes in all and per plan version (`3 reviews have asked for changes in all; plan v1: 3`), counted from the recorded attempts.
+
 ### Fixed
+- **Parallel tasks no longer fail while Git creates their worktrees.** Two `git worktree add` calls at once could read each other's half-written entry and fail with `failed to read .../commondir`; agengo now takes turns, which also removes the flake in `jobs_auto_follows_the_plan`.
 - **`--sandbox strict` refuses at the start of `plan` and `run`**, before any planning or run state exists, when the chosen agent's sandbox cannot be enforced here. It used to stop only at the first agent attempt.
 - **`agengo init` knows more secret files and build wrappers.** The first-commit offer now also holds back `.pypirc`, `.p12`/`.pfx`/`.jks`/`.keystore`/`.kdbx` files, `.aws/credentials`, `.git-credentials`, `.pgpass` and more key names; `init` suggests `./mvnw` when a Maven wrapper exists and reads `Justfile` and `makefile` too.
 - **"One more attempt" now means one.** Choosing A on a review or integration limit gives exactly one more attempt instead of refilling the whole limit, and an `amend` that only rewords a task no longer resets its counters; changing a task's `verify` or `acceptance` still does.

@@ -267,6 +267,40 @@ pub fn host_checks(store: &Store, run: &str, task: &Task, head: &str) -> Result<
         .collect())
 }
 
+/// How big the change under review is, and which files it deletes, so a
+/// reviewer sees at a glance when a task shrinks or removes its own tests.
+/// Advisory data: nothing is decided from it.
+pub fn diff_stats(repo: &Repo, base: &str, head: &str) -> Result<Value> {
+    let numstat = repo.git(&["diff", "--numstat", "--no-renames", base, head])?;
+    let (mut files, mut added, mut removed) = (0u64, 0u64, 0u64);
+    for line in numstat.lines() {
+        let mut parts = line.split('\t');
+        // Binary files show "-" for both counts.
+        added += parts
+            .next()
+            .and_then(|n| n.parse::<u64>().ok())
+            .unwrap_or(0);
+        removed += parts
+            .next()
+            .and_then(|n| n.parse::<u64>().ok())
+            .unwrap_or(0);
+        files += 1;
+    }
+    let deleted = repo.git(&[
+        "diff",
+        "--name-only",
+        "--diff-filter=D",
+        "--no-renames",
+        base,
+        head,
+    ])?;
+    let deleted: Vec<&str> = deleted.lines().take(DELETED_LISTED).collect();
+    Ok(json!({"files":files,"added":added,"removed":removed,"deleted":deleted}))
+}
+
+/// Deleted paths named in `diff_stats`.
+const DELETED_LISTED: usize = 20;
+
 /// Characters of a failed host check's output shown to a reviewer.
 const HOST_CHECK_CHARS: usize = 2000;
 
@@ -444,6 +478,44 @@ mod tests {
     use crate::contract::validate_plan;
     use anyhow::Context;
     use std::path::PathBuf;
+
+    #[test]
+    fn diff_stats_count_lines_and_name_deleted_files() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().to_path_buf();
+        let git = |args: &[&str]| -> Result<String> {
+            let output = std::process::Command::new("git")
+                .current_dir(&root)
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(args)
+                .output()?;
+            assert!(output.status.success(), "{args:?}");
+            Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+        };
+        git(&["init", "-q", "-b", "main"])?;
+        std::fs::write(root.join("a.rs"), "one\ntwo\n")?;
+        std::fs::write(root.join("a_test.rs"), "check\n")?;
+        git(&["add", "."])?;
+        git(&["commit", "-q", "-m", "base"])?;
+        let base = git(&["rev-parse", "HEAD"])?;
+        std::fs::write(root.join("a.rs"), "one\nthree\nfour\n")?;
+        std::fs::remove_file(root.join("a_test.rs"))?;
+        git(&["add", "-A"])?;
+        git(&["commit", "-q", "-m", "change"])?;
+        let head = git(&["rev-parse", "HEAD"])?;
+        let repo = Repo {
+            root: root.clone(),
+            data: root.join(".git/agengo"),
+            worktrees: root.join("worktrees"),
+        };
+        assert_eq!(
+            diff_stats(&repo, &base, &head)?,
+            json!({"files":2,"added":2,"removed":2,"deleted":["a_test.rs"]})
+        );
+        Ok(())
+    }
 
     fn request(open: &[&str]) -> Result<Assignment> {
         let plan = Plan::from_value(validate_plan(json!({

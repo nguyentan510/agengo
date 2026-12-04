@@ -86,6 +86,9 @@ impl<'a> Engine<'a> {
                 if !checks.is_empty() {
                     request.context["host_checks"] = json!(checks);
                 }
+                if let Some(base) = request.base.as_deref() {
+                    request.context["diff_stats"] = context::diff_stats(self.repo,base,start)?;
+                }
             }
             if role == Role::Build {
                 if let Some(failure) = context::last_failure(self.store,self.id,task_id)? {

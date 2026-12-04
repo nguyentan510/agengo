@@ -268,6 +268,51 @@ impl<'a> Engine<'a> {
 
     /// Write down how the attempt ended, move the task, and tell the person
     /// when the task is blocked.
+    /// How many reviews asked for changes on this task so far, in total and
+    /// per plan revision, counted from the attempts (the task counter is
+    /// clamped or reset when the task is reopened).
+    fn review_history(&self, task_id: &str) -> Result<String> {
+        let rows = self.store.rows(
+            "SELECT json_extract(request,'$.plan_revision') AS revision, COUNT(*) AS rounds \
+             FROM attempts WHERE run_id=? AND task_id=? AND role='review' AND state='changes_requested' \
+             GROUP BY revision ORDER BY revision",
+            &[&self.id, &task_id],
+        )?;
+        let total: i64 = rows
+            .iter()
+            .map(|row| row["rounds"].as_i64().unwrap_or(0))
+            .sum();
+        let per_plan: Vec<String> = rows
+            .iter()
+            .map(|row| format!("plan v{}: {}", row["revision"], row["rounds"]))
+            .collect();
+        Ok(format!(
+            "{total} reviews have asked for changes in all; {}",
+            per_plan.join(", ")
+        ))
+    }
+
+    /// A blocking finding that came back on the same acceptance criterion and
+    /// location at least twice, described for the decision card.
+    fn repeated_finding(&self, task_id: &str) -> Result<Option<String>> {
+        let rows = self.store.rows(
+            "SELECT json_extract(detail,'$.acceptance_id') AS criterion, \
+                    json_extract(detail,'$.location') AS location, COUNT(*) AS times \
+             FROM review_findings WHERE run_id=? AND task_id=? AND state IN ('open','resolved') \
+               AND COALESCE(json_extract(detail,'$.severity'),'high') IN ('critical','high') \
+             GROUP BY criterion, location HAVING times >= 2 ORDER BY times DESC LIMIT 1",
+            &[&self.id, &task_id],
+        )?;
+        Ok(rows.first().map(|row| {
+            format!(
+                "{} at {} was flagged as blocking {} times; another attempt is likely to repeat it, so revise the plan or how it is measured.",
+                string_or_empty(&row["criterion"]),
+                string_or_empty(&row["location"]),
+                row["times"]
+            )
+        }))
+    }
+
     fn record_attempt(
         &self,
         request: &Assignment,
@@ -314,6 +359,23 @@ impl<'a> Engine<'a> {
         let notice = self.store.atomic(|| {
             context::save(self.store,request,findings.0,findings.1)?;
             self.result(key,status,&output)?;
+            // The counters only hold the rounds since the task last reopened, so
+            // the card also states the whole history for the person deciding.
+            let at_limit = role == Role::Review && blocker.is_some() && status == "changes_requested";
+            let message = if at_limit {
+                format!("{message} ({})", self.review_history(task_id)?)
+            } else {
+                message.clone()
+            };
+            // The same criterion flagged at the same place again and again
+            // means more attempts will not help: point to the plan instead.
+            let blocker = match (at_limit, blocker.clone()) {
+                (true, Some(blocker)) => Some(match self.repeated_finding(task_id)? {
+                    Some(repeat) => blocker.recommend_b().reason(repeat),
+                    None => blocker,
+                }),
+                (_, blocker) => blocker,
+            };
             self.store.0.execute("UPDATE tasks SET state=?,head=?,review_base=?,message=?,attempt=NULL,review_failures=?,retry_state=? WHERE run_id=? AND id=?",
                 params![state,head.as_str(),base.as_str(),message,failures,(state=="blocked").then_some(retry),self.id,task_id])?;
             if state == "blocked" {

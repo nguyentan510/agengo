@@ -17,6 +17,10 @@ fn main() -> Result<()> {
             "undriven_run_shows_resume_hint",
             undriven_run_shows_resume_hint,
         ),
+        (
+            "resume_after_a_kill_during_review_reviews_the_same_commit",
+            resume_after_a_kill_during_review_reviews_the_same_commit,
+        ),
         ("plan_rejects_unknown_fields", plan_rejects_unknown_fields),
         (
             "whole_branch_review_is_recorded_when_asked_for",
@@ -315,6 +319,46 @@ fn undriven_run_shows_resume_hint() -> Result<()> {
     assert_eq!(status["resume_command"], Value::Null);
     let text = repo.cli(0, &["status", "demo"])?;
     ensure!(!text.contains("No agengo process"), "{text}");
+    Ok(())
+}
+
+/// A coordinator killed while the reviewer works must not cost a rebuild:
+/// `resume` reviews the same commit and the run finishes, leaving the
+/// interrupted review as history.
+fn resume_after_a_kill_during_review_reviews_the_same_commit() -> Result<()> {
+    let repo = RepoFixture::new("hang-review")?;
+    let marker = repo.path("review-started");
+    let mut coordinator = repo.spawn(&plan(vec![task("a", "out/a.txt", &[])]), &marker)?;
+    let killed = (|| -> Result<()> {
+        support::wait_for(&marker)?;
+        coordinator.kill()?;
+        coordinator.wait()?;
+        Ok(())
+    })();
+    let _ = coordinator.kill();
+    let _ = coordinator.wait();
+    support::release(&marker)?;
+    killed?;
+    let before = repo.status()?;
+    assert_eq!(before["run"]["state"], "running", "{before:#}");
+    assert_eq!(before["driven"], false);
+
+    repo.cli(0, &["resume", "demo"])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done", "{status:#}");
+    assert_eq!(
+        attempts(&status, "build")?.len(),
+        1,
+        "no rebuild: {status:#}"
+    );
+    let reviews = attempts(&status, "review")?;
+    assert_eq!(
+        reviews.len(),
+        2,
+        "the killed review stays as history: {status:#}"
+    );
+    assert_eq!(reviews[0]["request"]["head"], reviews[1]["request"]["head"]);
+    assert_eq!(reviews[1]["state"], "pass");
     Ok(())
 }
 
@@ -816,6 +860,10 @@ fn review_request_carries_the_host_check_results() -> Result<()> {
         &json!([{"command":["test", "-f", "out/a.txt"], "exit":0}]),
         "{status:#}"
     );
+    let stats = &reviews[0]["request"]["context"]["diff_stats"];
+    assert_eq!(stats["files"], 1, "{status:#}");
+    assert_eq!(stats["removed"], 0, "{status:#}");
+    assert_eq!(stats["deleted"], json!([]), "{status:#}");
     Ok(())
 }
 
@@ -1023,6 +1071,17 @@ fn one_more_attempt_grants_exactly_one_review() -> Result<()> {
         .iter()
         .find(|request| request["state"] == "open")
         .context("missing decision")?;
+    assert!(
+        open.to_string()
+            .contains("3 reviews have asked for changes in all; plan v1: 3"),
+        "the card states the whole history: {open:#}"
+    );
+    assert!(
+        open.to_string()
+            .contains("AC-1 at out/a.txt was flagged as blocking 3 times")
+            && open.to_string().contains("\"recommended_choice\":\"B\""),
+        "a finding that keeps coming back points to the plan: {open:#}"
+    );
     let code = open["code"].as_str().context("missing code")?;
     repo.cli(
         0,
@@ -1040,6 +1099,18 @@ fn one_more_attempt_grants_exactly_one_review() -> Result<()> {
     let status = repo.status()?;
     assert_eq!(attempts(&status, "review")?.len(), 4, "{status:#}");
     assert_eq!(status["tasks"][0]["state"], "blocked", "{status:#}");
+    let again = status["requests"]
+        .as_array()
+        .context("missing requests")?
+        .iter()
+        .find(|request| request["state"] == "open")
+        .context("missing second decision")?;
+    assert!(
+        again
+            .to_string()
+            .contains("4 reviews have asked for changes in all; plan v1: 4"),
+        "the count keeps growing after the counter is clamped: {again:#}"
+    );
     Ok(())
 }
 
