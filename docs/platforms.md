@@ -1,5 +1,7 @@
 # Platforms
 
+[Tiếng Việt](vi/nen-tang.md)
+
 agengo runs on Linux, macOS and Windows, but not equally well. Linux is the reference environment: it is where every feature, the sandbox and the tests are checked first. This page says what each environment gets, and how to set up the one we recommend.
 
 | Level | Environment | What you get |

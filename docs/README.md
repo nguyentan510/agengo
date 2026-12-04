@@ -17,7 +17,7 @@ English is the canonical language of the project. Translations follow the Englis
 | [README](../README.md) · [Tiếng Việt](../README.vi.md) | Overview | Why agengo, principles, features, installation, quick start, FAQ |
 | [User guide](guide.md) · [Tiếng Việt](vi/huong-dan.md) | Tutorial and how-to | Requirements, quick start, settling an idea, answering `Y-xx` requests, connecting coding agents, authentication, running in a container, security limits, repository layout and naming conventions |
 | [Reference](reference.md) · [Tiếng Việt](vi/tra-cuu.md) | Reference | Plan format, every CLI command, workflow and states, quality gates, metrics, storage and cleanup, adapter protocol |
-| [Platforms](platforms.md) | Explanation | Which environments are supported at which level, and how to set up WSL2 |
+| [Platforms](platforms.md) · [Tiếng Việt](vi/nen-tang.md) | Explanation | Which environments are supported at which level, and how to set up WSL2 |
 | [Sample dev container](devcontainer/README.md) | Example files | A `Dockerfile`, `devcontainer.json` and firewall to run agengo and its agents in a container |
 | [Glossary](glossary.md) | Reference | Canonical terms, CLI output labels, Vietnamese equivalents |
 | [Architecture](architecture.md) | Explanation | Which module does what, how a run flows, where state lives |

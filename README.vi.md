@@ -9,7 +9,7 @@
 
 [![Rust 1.90+](https://img.shields.io/badge/rust-1.90%2B-orange?logo=rust)](https://www.rust-lang.org)
 [![CI](https://github.com/nguyentan510/agengo/actions/workflows/ci.yml/badge.svg)](https://github.com/nguyentan510/agengo/actions/workflows/ci.yml)
-[![Nền tảng: Linux · macOS · Windows](https://img.shields.io/badge/n%E1%BB%81n%20t%E1%BA%A3ng-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-blue)](docs/vi/huong-dan.md#yêu-cầu)
+[![Nền tảng: Linux · macOS · Windows (thử nghiệm)](https://img.shields.io/badge/n%E1%BB%81n%20t%E1%BA%A3ng-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows%20(th%E1%BB%AD%20nghi%E1%BB%87m)-blue)](docs/vi/huong-dan.md#yêu-cầu)
 [![Claude Code](https://img.shields.io/badge/agent-Claude%20Code-d97757)](https://claude.com/claude-code)
 [![crates.io](https://img.shields.io/crates/v/agengo?logo=rust)](https://crates.io/crates/agengo)
 [![npm](https://img.shields.io/npm/v/agengo?logo=npm)](https://www.npmjs.com/package/agengo)
@@ -89,7 +89,7 @@ Mỗi đầu việc đi qua các trạng thái `pending → building → ready_r
 
 ## Bắt đầu nhanh
 
-**Yêu cầu:** Linux, macOS hoặc Windows 10/11, Git 2.31+, và một agent lập trình đã đăng nhập: [Claude Code](https://claude.com/claude-code), Codex hoặc Antigravity (hoặc agent riêng qua `--agent`). Cài nhiều agent thì chạy `agengo agent use TÊN` một lần; `agengo config set think.model …` đặt model mạnh hơn cho lập kế hoạch và review, model rẻ hơn cho build. Có binary build sẵn cho Linux và macOS (x64, arm64) và Windows (x64); chọn một trong các cách cài:
+**Yêu cầu:** Linux (gồm WSL2 và dev container) là môi trường tham chiếu, macOS được hỗ trợ, Windows gốc ở mức thử nghiệm (xem [Nền tảng](docs/vi/nen-tang.md)); Git 2.31+, và một agent lập trình đã đăng nhập: [Claude Code](https://claude.com/claude-code), Codex hoặc Antigravity (hoặc agent riêng qua `--agent`). Cài nhiều agent thì chạy `agengo agent use TÊN` một lần; `agengo config set think.model …` đặt model mạnh hơn cho lập kế hoạch và review, model rẻ hơn cho build. Có binary build sẵn cho Linux và macOS (x64, arm64) và Windows (x64); chọn một trong các cách cài:
 
 ```bash
 npm install -g agengo          # hoặc dùng thử không cần cài: npx agengo --help
@@ -171,7 +171,7 @@ Nguyên tắc dự án, spec và kế hoạch nằm trong `.agengo/`; hãy commi
 agengo kiểm tra phạm vi file, commit SHA, index và nhánh sau mỗi lượt, bỏ qua Git hook trong các lệnh của chính nó và dừng run nếu agent sửa hook hoặc cấu hình Git của repo, nhưng **không phải sandbox**. Agent có quyền Bash. Với mã hoặc agent không tin cậy, hãy chạy trong container hoặc VM. Xem [giới hạn bảo mật](docs/vi/huong-dan.md#giới-hạn-bảo-mật).
 
 **Có chạy trên Windows không?**
-Có, chạy native trên Windows 10/11 (x64), không cần WSL. Claude Code trên Windows cần [Git for Windows](https://git-scm.com/downloads/win). Adapter riêng (`--agent`) phải là file `.exe`, `.cmd` hoặc `.bat`.
+Chạy được ở mức thử nghiệm trên Windows 10/11 (x64), nhưng chúng tôi khuyên dùng WSL2: Claude Code không có sandbox trên Windows gốc, và `agengo doctor` sẽ cảnh báo (không chặn). Xem [Nền tảng](docs/vi/nen-tang.md). Trên Windows gốc, Claude Code cần [Git for Windows](https://git-scm.com/downloads/win). Adapter riêng (`--agent`) phải là file `.exe`, `.cmd` hoặc `.bat`.
 
 **Chi phí bao nhiêu?**
 Bản thân agengo miễn phí. Chi phí phát sinh từ agent bạn dùng, ví dụ lượt gọi Claude Code. Mỗi việc tốn ít nhất một lượt build và một lượt review; với việc nhỏ, lượt review có thể tốn gần bằng lượt build. `agengo metrics` cho biết số token và chi phí thực tế theo từng vai trò và từng đầu việc. Việc ghi số liệu này thêm khoảng 1 ms mỗi lượt và không phát sinh lệnh gọi API nào. Để biết review khiến bạn tốn bao nhiêu cho việc làm lại, `agengo metrics ID` còn cho biết bao nhiêu việc đạt ngay lượt review đầu và mỗi việc đã tích hợp tốn bao nhiêu lượt build; `agengo metrics --all` cộng chi phí và tỉ lệ đạt ngay lượt review đầu qua các run và theo từng model. Các báo cáo này chỉ đọc cơ sở dữ liệu trạng thái.
