@@ -32,3 +32,5 @@ Steps 2 to 6 have not yet been checked end to end on a clean Windows machine; th
 ## What the sandbox check really does
 
 agengo does not trust that `bwrap` exists on `PATH`. It runs a command inside bubblewrap, and when that fails (it can on Ubuntu 24.04 if an AppArmor rule blocks unprivileged user namespaces) it reports the sandbox as unavailable, with bubblewrap's own message.
+
+Measurements behind this page (sandbox, speed, agent behaviour in WSL2) are in [the WSL2 trial](design/wsl2-trial.md).
