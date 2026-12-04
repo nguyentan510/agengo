@@ -7,6 +7,7 @@
 - **`agengo init` knows more secret files and build wrappers.** The first-commit offer now also holds back `.pypirc`, `.p12`/`.pfx`/`.jks`/`.keystore`/`.kdbx` files, `.aws/credentials`, `.git-credentials`, `.pgpass` and more key names; `init` suggests `./mvnw` when a Maven wrapper exists and reads `Justfile` and `makefile` too.
 - **"One more attempt" now means one.** Choosing A on a review or integration limit gives exactly one more attempt instead of refilling the whole limit, and an `amend` that only rewords a task no longer resets its counters; changing a task's `verify` or `acceptance` still does.
 - **Reviewers now see the host's verification results.** A review request carries `context.host_checks`: the exit code (and, for a failure, the end of the output) of each of the task's `verify` commands as agengo ran them on that exact commit. The review prompt tells the reviewer to build on it and to answer `blocked` (action) instead of raising a finding when a check cannot run in its own environment.
+- **Planner and reviewer prompts aim at fewer endless review rounds.** The planner is told to write `verify` commands that exercise the behaviour a criterion describes and can fail; the reviewer must give a reproducible case for any blocking finding, and a suspected or variant problem is at most `medium`.
 
 ## 0.5.6 - 2026-12-04
 
