@@ -200,6 +200,18 @@ pub fn check(mode: Sandbox, agent: &str, support: &Support) -> Result<()> {
     Ok(())
 }
 
+/// Print `text` to stderr the first time `key` is seen in this process.
+pub fn note_once_text(key: &str, text: &str) {
+    use std::sync::Mutex;
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    if let Ok(mut said) = SAID.lock() {
+        if !said.iter().any(|name| name == key) {
+            said.push(key.to_owned());
+            eprintln!("{text}");
+        }
+    }
+}
+
 fn note_once(agent: &str, reason: &str) {
     use std::sync::Mutex;
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -255,6 +267,8 @@ const KEPT: &[&str] = &[
     "WINDIR",
     "DISPLAY",
     "WAYLAND_DISPLAY",
+    // Not a secret; the documented fix for agy's DNS problem on WSL2.
+    "GODEBUG",
 ];
 
 /// Prefixes of variables that belong to the agents themselves or to the

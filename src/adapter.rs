@@ -299,6 +299,17 @@ fn drive(
         if config.sandbox != crate::config::Sandbox::Off {
             crate::sandbox::filter_env(&mut prepared.command, &config.sandbox_env);
         }
+        if crate::platform::agy_needs_system_resolver(
+            &driver.name(),
+            &crate::platform::detect(),
+            std::env::var_os("GODEBUG").is_some(),
+        ) {
+            prepared.command.env("GODEBUG", "netdns=cgo");
+            crate::sandbox::note_once_text(
+                "agy-dns",
+                "agengo: note: on WSL2 agy is started with GODEBUG=netdns=cgo so it can resolve names (set GODEBUG yourself to change this)",
+            );
+        }
         if auth == Auth::Subscription {
             for variable in API_KEY_VARIABLES {
                 prepared.command.env_remove(variable);

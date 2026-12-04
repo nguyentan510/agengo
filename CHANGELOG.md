@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- **agy on WSL2 can resolve names under the default sandbox.** `--sandbox auto` kept only a short list of environment variables, so a `GODEBUG` set for agy's DNS problem never reached it. `GODEBUG` is now kept, and on WSL2 agengo starts `agy` with `GODEBUG=netdns=cgo` when you have not set it, saying so once.
+
 ### Added
 - **The agent running the command is the default.** Run from inside Claude Code (`CLAUDECODE` or `AI_AGENT=claude-code…`) or Codex (`CODEX_THREAD_ID` or `CODEX_CI`), agengo uses that agent when it is installed and nothing else is chosen (`--agent`, `AGENGO_AGENT` and `.agengo/config.yaml` still win). `agengo init` keeps it in `.agengo/config.yaml` when the repository has no choice yet. Both signs together, or neither, change nothing: with several agents installed agengo still asks or stops. Antigravity is not detected yet.
 
