@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- Platforms page (English and Vietnamese): fixing `PATH` in WSL2 so the Linux agents and agengo come before the Windows ones (`~/.npm-global/bin`, `~/.gemini/bin`), and running long runs in `tmux` or `setsid` so closing the terminal does not stop them, with `resume` as the way back.
 - **The last pieces of the old name `agent-flow` are gone.** The result branch is now `agengo/<run-id>` (was `af/<run-id>`), a step's temporary branches are `agengo-work/…` (was `af-work/…`), and run state lives in `.git/agengo/` (was `.git/agent-flow/`). The state folder is moved automatically the first time agengo opens the repository, so runs in progress keep their history. Branches named `af/*` and `af-work/*` are not renamed or recognised any more: a run started by an earlier version finishes on its old branch only if you merge or rename it yourself. Re-run `agengo init` to refresh the skill.
 - Platforms page (English and Vietnamese): the WSL2 problem where `agy` cannot reach Google because of DNS tunneling, with the `GODEBUG=netdns=cgo` fix, and how Antigravity's Remote-WSL window runs a Linux `agy`.
 

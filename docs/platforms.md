@@ -35,6 +35,12 @@ Make Go use the system resolver by adding `export GODEBUG=netdns=cgo` to `~/.pro
 
 In Antigravity's Remote-WSL window the agent is a Linux `agy` that the IDE downloads to `~/.gemini/bin`; that folder is not on `PATH` by default, and the terminal's `PATH` may still list the Windows `agengo` first (see above).
 
+## WSL2: PATH and long runs
+
+**PATH.** WSL appends the Windows folders to `PATH`, so a Windows `agengo`, `claude`, `codex` or `agy` can come before the Linux one. `agengo doctor` warns when that happens. Install the Linux version inside Ubuntu and put its folder first in `~/.profile`, for example `export PATH="$HOME/.npm-global/bin:$HOME/.gemini/bin:$PATH"` (`~/.npm-global/bin` for npm global installs, `~/.gemini/bin` for the `agy` that Antigravity downloads). Open a new terminal and check with `command -v agengo` that the path is under `/home/`, not `/mnt/c/`.
+
+**Long runs.** A run takes minutes, and closing the terminal sends SIGHUP to everything it started, `nohup` included in some setups, which stops the run. Start it in `tmux` (`tmux new -s run`, then `agengo run ...`, detach with Ctrl-b d) or with `setsid agengo run ... > run.log 2>&1 < /dev/null &`. If a run was interrupted anyway, `agengo status` shows it as interrupted and `agengo resume` continues from the last finished step.
+
 ## Dev containers
 
 [docs/devcontainer](devcontainer/README.md) is a sample Linux container with the agents, agengo and an outbound firewall. In it the container is the boundary, so the agents' own sandboxes (which need extra privileges) are not used: the sample sets `AGENGO_BOUNDARY=container`, and with that variable `--sandbox strict` accepts agents and plan commands that agengo cannot sandbox itself. agengo never decides this on its own; a container without that variable is treated like any other Linux.
