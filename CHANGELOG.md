@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- **Reviewers are told what a null exit means.** In `context.host_checks` an exit of `null` means the check did not finish (for example a timeout); the review prompt says it shows nothing about the behavior. No output text is parsed for this.
 - **A finding that keeps coming back points to the plan.** When the review-limit decision follows blocking findings on the same acceptance criterion and location at least twice, it recommends B (revise the plan or how it is measured) and says why. A is still offered; nothing is blocked or counted differently.
 - **The review-limit decision states the whole history.** Besides the failures since the task last reopened, the request now says how many reviews have asked for changes in all and per plan version (`3 reviews have asked for changes in all; plan v1: 3`), counted from the recorded attempts.
 
