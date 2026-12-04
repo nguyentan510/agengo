@@ -27,6 +27,14 @@ Install agengo, your coding agents and your repositories **inside WSL2**, not on
 
 Steps 2 to 6 have not yet been checked end to end on a clean Windows machine; this page will say when they have.
 
+## WSL2 known problem: agy cannot reach Google (DNS)
+
+`agy` is a Go program. On some WSL2 machines the virtual DNS server (`10.255.255.254`, "DNS tunneling") fails for its lookups while `curl` and `getent` still work. The signs: login fails with `token exchange failed ... server misbehaving`, `agy models` times out, `agy -p` says `plan model not specified`, and `agengo agent check agy` fails or hangs. The log in `~/.gemini/antigravity-cli/log` shows `lookup ...googleapis.com on 10.255.255.254:53: server misbehaving`.
+
+Make Go use the system resolver by adding `export GODEBUG=netdns=cgo` to `~/.profile` (open a new terminal afterwards). It affects only Go programs. The alternative is `dnsTunneling=false` under `[wsl2]` in `C:\Users\<you>\.wslconfig` followed by `wsl --shutdown`, which changes DNS for all of WSL. With the variable set, `agengo agent check agy` passed on the test machine.
+
+In Antigravity's Remote-WSL window the agent is a Linux `agy` that the IDE downloads to `~/.gemini/bin`; that folder is not on `PATH` by default, and the terminal's `PATH` may still list the Windows `agengo` first (see above).
+
 ## Dev containers
 
 [docs/devcontainer](devcontainer/README.md) is a sample Linux container with the agents, agengo and an outbound firewall. In it the container is the boundary, so the agents' own sandboxes (which need extra privileges) are not used: the sample sets `AGENGO_BOUNDARY=container`, and with that variable `--sandbox strict` accepts agents and plan commands that agengo cannot sandbox itself. agengo never decides this on its own; a container without that variable is treated like any other Linux.

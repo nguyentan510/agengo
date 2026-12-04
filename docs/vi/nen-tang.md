@@ -25,6 +25,14 @@ Cài agengo, các agent lập trình và repo của bạn **bên trong WSL2**, k
 
 Các bước 2 đến 6 chưa được kiểm từ đầu đến cuối trên một máy Windows sạch; trang này sẽ ghi khi đã kiểm.
 
+## Lỗi đã biết trên WSL2: agy không kết nối được Google (DNS)
+
+`agy` là chương trình Go. Trên một số máy WSL2, máy chủ DNS ảo (`10.255.255.254`, "DNS tunneling") lỗi với truy vấn của nó trong khi `curl` và `getent` vẫn chạy. Dấu hiệu: đăng nhập báo `token exchange failed ... server misbehaving`, `agy models` timeout, `agy -p` báo `plan model not specified`, và `agengo agent check agy` lỗi hoặc treo. Log trong `~/.gemini/antigravity-cli/log` có dòng `lookup ...googleapis.com on 10.255.255.254:53: server misbehaving`.
+
+Cho Go dùng bộ phân giải của hệ thống bằng cách thêm `export GODEBUG=netdns=cgo` vào `~/.profile` (mở terminal mới sau đó). Biến này chỉ ảnh hưởng chương trình Go. Cách khác là đặt `dnsTunneling=false` dưới `[wsl2]` trong `C:\Users\<tên>\.wslconfig` rồi chạy `wsl --shutdown`, cách này đổi DNS của toàn bộ WSL. Với biến này, `agengo agent check agy` đã qua trên máy thử.
+
+Trong cửa sổ Remote-WSL của Antigravity, agent là `agy` bản Linux do IDE tải về `~/.gemini/bin`; thư mục này mặc định không nằm trên `PATH`, và `PATH` của terminal có thể vẫn liệt kê `agengo` bản Windows trước.
+
 ## Dev container
 
 [docs/devcontainer](../devcontainer/README.md) là container Linux mẫu có agent, agengo và tường lửa chặn kết nối ra ngoài. Trong đó container là ranh giới, nên sandbox riêng của agent (cần thêm đặc quyền) không được dùng: bản mẫu đặt `AGENGO_BOUNDARY=container`, và với biến này `--sandbox strict` chấp nhận agent và lệnh plan mà agengo không tự nhốt được. agengo không bao giờ tự quyết điều này; container không có biến đó được coi như mọi máy Linux khác.

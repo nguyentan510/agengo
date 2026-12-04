@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- Platforms page (English and Vietnamese): the WSL2 problem where `agy` cannot reach Google because of DNS tunneling, with the `GODEBUG=netdns=cgo` fix, and how Antigravity's Remote-WSL window runs a Linux `agy`.
+
 ### Fixed
 - Shell scripts and the sample dev container files are always checked out with LF line endings. With Git's CRLF conversion on Windows, `init-firewall.sh` failed to start ("No such file or directory" from its shebang) and the firewall never ran.
 
