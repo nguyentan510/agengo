@@ -5,10 +5,10 @@ use std::{
     fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Child, Command, Output, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, RecvTimeoutError, Sender},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
     time::{Duration, Instant},
@@ -111,6 +111,57 @@ fn feed(mut writer: impl Write + Send + 'static, input: Vec<u8>, events: Sender<
     });
 }
 
+/// What a command has written so far, and how many pipes are still open.
+struct Collected {
+    out: Vec<u8>,
+    err: Vec<u8>,
+    open: usize,
+    limit: usize,
+}
+
+impl Collected {
+    /// Take in one event from the pipe threads.
+    fn accept(&mut self, event: Event, program: &OsStr) -> Result<()> {
+        match event {
+            Event::Data(pipe, bytes) => {
+                let output = match pipe {
+                    Pipe::Stdout => &mut self.out,
+                    Pipe::Stderr => &mut self.err,
+                };
+                if bytes.len() > self.limit - output.len() {
+                    return Err(anyhow!("output exceeded the {}-byte limit", self.limit))
+                        .with_context(|| format!("{program:?} {}", pipe.name()));
+                }
+                output.extend_from_slice(&bytes);
+            }
+            Event::Closed(pipe, error) => {
+                self.open -= 1;
+                if let Some(error) = error {
+                    return Err(error).with_context(|| format!("{program:?} {}", pipe.name()));
+                }
+            }
+            Event::InputFailed(error) => {
+                return Err(error).with_context(|| format!("{program:?} stdin"));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Fail when the run was interrupted or cancelled, or the command ran out of time.
+fn check_still_wanted(program: &OsStr, start: Instant, timeout: Option<u64>) -> Result<()> {
+    if INTERRUPTED.load(Ordering::Relaxed) {
+        bail!("run interrupted");
+    }
+    if CANCEL_ASSIGNMENTS.load(Ordering::Relaxed) {
+        bail!("assignment cancelled");
+    }
+    if timeout.is_some_and(|seconds| start.elapsed().as_secs() >= seconds) {
+        bail!("{program:?} exceeded the timeout");
+    }
+    Ok(())
+}
+
 pub fn run_with_limit(
     command: &mut Command,
     input: Option<&[u8]>,
@@ -146,88 +197,82 @@ pub fn run_with_limit(
             feed(stdin, input.to_vec(), events.clone());
         }
     }
-    let mut open = 0;
+    let mut collected = Collected {
+        out: Vec::new(),
+        err: Vec::new(),
+        open: 0,
+        limit,
+    };
     if let Some(stdout) = child.stdout.take() {
         pump(Pipe::Stdout, stdout, events.clone());
-        open += 1;
+        collected.open += 1;
     }
     if let Some(stderr) = child.stderr.take() {
         pump(Pipe::Stderr, stderr, events.clone());
-        open += 1;
+        collected.open += 1;
     }
     drop(events);
 
-    let result = (|| -> Result<Output> {
-        let mut out = Vec::new();
-        let mut err = Vec::new();
-        let start = Instant::now();
-        let mut status = None;
-        let mut exited = None;
-        let mut stopped = false;
-        loop {
-            if INTERRUPTED.load(Ordering::Relaxed) {
-                bail!("run interrupted");
-            }
-            if CANCEL_ASSIGNMENTS.load(Ordering::Relaxed) {
-                bail!("assignment cancelled");
-            }
-            if timeout.is_some_and(|seconds| start.elapsed().as_secs() >= seconds) {
-                bail!("{program:?} exceeded the timeout");
-            }
-            if status.is_none() {
-                status = child.try_wait()?;
-                if status.is_some() {
-                    exited = Some(Instant::now());
-                }
-            }
-            if let Some(status) = status {
-                // Background processes started by the command can inherit
-                // its pipes and hold them open long after it exits.
-                let lingering = exited.map_or(Duration::ZERO, |time| time.elapsed());
-                if open == 0 || lingering >= EXIT_GRACE * 2 {
-                    return Ok(Output {
-                        status,
-                        stdout: out,
-                        stderr: err,
-                    });
-                }
-                if lingering >= EXIT_GRACE && !stopped {
-                    group.kill(&mut child);
-                    stopped = true;
-                }
-            }
-            match received.recv_timeout(Duration::from_millis(10)) {
-                Ok(Event::Data(pipe, bytes)) => {
-                    let output = match pipe {
-                        Pipe::Stdout => &mut out,
-                        Pipe::Stderr => &mut err,
-                    };
-                    if bytes.len() > limit - output.len() {
-                        return Err(anyhow!("output exceeded the {limit}-byte limit"))
-                            .with_context(|| format!("{program:?} {}", pipe.name()));
-                    }
-                    output.extend_from_slice(&bytes);
-                }
-                Ok(Event::Closed(pipe, error)) => {
-                    open -= 1;
-                    if let Some(error) = error {
-                        return Err(error).with_context(|| format!("{program:?} {}", pipe.name()));
-                    }
-                }
-                Ok(Event::InputFailed(error)) => {
-                    return Err(error).with_context(|| format!("{program:?} stdin"));
-                }
-                Err(RecvTimeoutError::Timeout) => {}
-                // Every pipe is closed; only the exit status is outstanding.
-                Err(RecvTimeoutError::Disconnected) => thread::sleep(Duration::from_millis(2)),
-            }
-        }
-    })();
+    let result = wait_for_exit(
+        &mut child,
+        &group,
+        &received,
+        &mut collected,
+        &program,
+        timeout,
+    );
     if result.is_err() {
         group.kill(&mut child);
         let _ = child.wait();
     }
     result
+}
+
+/// Collect output until the command has exited and its pipes are closed (or
+/// left open by background processes).
+fn wait_for_exit(
+    child: &mut Child,
+    group: &group::Group,
+    received: &Receiver<Event>,
+    collected: &mut Collected,
+    program: &OsStr,
+    timeout: Option<u64>,
+) -> Result<Output> {
+    let start = Instant::now();
+    let mut status = None;
+    let mut exited = None;
+    let mut stopped = false;
+    loop {
+        check_still_wanted(program, start, timeout)?;
+        if status.is_none() {
+            status = child.try_wait()?;
+            if status.is_some() {
+                exited = Some(Instant::now());
+            }
+        }
+        if let Some(status) = status {
+            // Background processes started by the command can inherit
+            // its pipes and hold them open long after it exits.
+            let lingering = exited.map_or(Duration::ZERO, |time| time.elapsed());
+            if collected.open == 0 || lingering >= EXIT_GRACE * 2 {
+                return Ok(Output {
+                    status,
+                    stdout: std::mem::take(&mut collected.out),
+                    stderr: std::mem::take(&mut collected.err),
+                });
+            }
+            if lingering >= EXIT_GRACE && !stopped {
+                group.kill(child);
+                stopped = true;
+            }
+        }
+        match received.recv_timeout(Duration::from_millis(10)) {
+            Ok(event) => collected.accept(event, program)?,
+            Err(RecvTimeoutError::Timeout) => {}
+            // Every pipe is closed; only the exit status is outstanding.
+            Err(RecvTimeoutError::Disconnected) => thread::sleep(Duration::from_millis(2)),
+        }
+    }
 }
 
 /// Stopping a command together with every process it started.
