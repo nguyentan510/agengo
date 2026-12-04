@@ -23,6 +23,13 @@ Requirements: Rust 1.90 or newer (`rust-version` in `Cargo.toml`), Git 2.31+, an
 - The pull request template asks what changed, how it was checked and whether an agengo run produced it. Add the `agengo:auto-merge` label only for changes that are safe to merge as soon as `ci-ok` passes (docs, plans, patch updates), never for `src/`, `.github/`, `deny.toml` or `dist-workspace.toml`.
 - Add a line to the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md) for anything a user can notice.
 
+## Releasing
+
+1. In a pull request, set `version` in `Cargo.toml` and rename `Unreleased` in [CHANGELOG.md](CHANGELOG.md) to `## X.Y.Z - date`. Merge it.
+2. Run `scripts/release.sh X.Y.Z` (add `--dry-run` to only run the checks). It refuses unless `origin/main` has that version and changelog heading, the tag does not exist yet, and `ci-ok` passed on that exact commit. After you confirm, it pushes the tag `vX.Y.Z`, which starts `release.yml` (cargo-dist builds and publishes the GitHub Release; the crate goes to crates.io).
+
+The tag is pushed from your machine on purpose: a tag pushed by a workflow with the default token does not start other workflows. Do not edit `.github/workflows/release.yml` by hand; cargo-dist generates it.
+
 ## Documentation rules
 
 - English is the source language. Change the English page first, then its Vietnamese translation (README, user guide, reference).

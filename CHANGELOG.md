@@ -14,6 +14,7 @@
 - **The sample dev container adds Python 3 and a C toolchain, and Rust on request** (`INSTALL_RUST`). Not built or run yet in this revision.
 
 ### Changed
+- `scripts/release.sh VERSION` tags a release after checking the version, the changelog heading and `ci-ok` on the exact commit; see Releasing in CONTRIBUTING.
 - Vietnamese version of the platforms page (`docs/vi/nen-tang.md`); the Vietnamese README and guide now describe Linux and WSL2 as the reference environment and native Windows as experimental.
 - **The sandbox check now starts bubblewrap instead of looking for it on `PATH`.** A `bwrap` that is installed but cannot run (for example under an AppArmor rule on Ubuntu 24.04) is reported as unavailable, with bubblewrap's message, rather than as ready.
 
