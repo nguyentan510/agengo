@@ -81,6 +81,12 @@ impl<'a> Engine<'a> {
             request.decisions = json!(self.store.rows("SELECT id,note FROM decisions WHERE run_id=? AND (task_id IS NULL OR task_id=?) ORDER BY id",
                 &[&self.id,&task_id])?);
             request.context = context::packet(self.store,self.id,task)?;
+            if role == Role::Review {
+                let checks = context::host_checks(self.store,self.id,task,start)?;
+                if !checks.is_empty() {
+                    request.context["host_checks"] = json!(checks);
+                }
+            }
             if role == Role::Build {
                 if let Some(failure) = context::last_failure(self.store,self.id,task_id)? {
                     request.context["last_failure"] = failure;

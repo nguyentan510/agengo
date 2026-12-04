@@ -168,7 +168,7 @@ With `--agent <exe>`, agengo runs `<exe>` once per attempt, with the assigned wo
 
 A `specify` request carries `idea`, `spec` (the current sections, `null` in round 1), `answers` (`id`, `question`, `answer`), `round` and `finalize`; it runs in the repository root.
 
-Main request fields: `role` (`plan`/`specify`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify, …), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (when present), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`, and `spec` when the plan has one) and `relationships`. A `plan` request drafted with `--spec` carries `spec`, the part of the spec to plan.
+Main request fields: `role` (`plan`/`specify`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify, …), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (when present), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`, `spec` when the plan has one, and for a review `host_checks`: the exit code of each of the task's `verify` commands as agengo ran them on this exact `head`, with the end of the output for a failure) and `relationships`. A `plan` request drafted with `--spec` carries `spec`, the part of the spec to plan.
 
 Result:
 

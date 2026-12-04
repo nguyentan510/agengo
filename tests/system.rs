@@ -87,6 +87,10 @@ fn main() -> Result<()> {
             one_more_attempt_grants_exactly_one_review,
         ),
         (
+            "review_request_carries_the_host_check_results",
+            review_request_carries_the_host_check_results,
+        ),
+        (
             "unsure_verifier_keeps_findings_blocking",
             unsure_verifier_keeps_findings_blocking,
         ),
@@ -793,6 +797,25 @@ fn commit_mode_verifies_before_review() -> Result<()> {
         .any(|attempt| attempt["role"] == "build_verify" && attempt["state"] == "failed"));
     assert_eq!(status["requests"][0]["kind"], "decision");
     assert_eq!(status["requests"][0]["checkpoint"]["phase"], "build");
+    Ok(())
+}
+
+/// The reviewer is told what the host's own verify run found for the very
+/// commit under review, so it need not rerun the checks in its environment.
+fn review_request_carries_the_host_check_results() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let mut item = task("a", "out/a.txt", &[]);
+    item["verify"] = json!([["test", "-f", "out/a.txt"]]);
+    repo.launch(&plan(vec![item]), 0, "commit", &[])?;
+    let status = repo.status()?;
+    let reviews = attempts(&status, "review")?;
+    assert_eq!(reviews.len(), 1, "{status:#}");
+    let checks = &reviews[0]["request"]["context"]["host_checks"];
+    assert_eq!(
+        checks,
+        &json!([{"command":["test", "-f", "out/a.txt"], "exit":0}]),
+        "{status:#}"
+    );
     Ok(())
 }
 
