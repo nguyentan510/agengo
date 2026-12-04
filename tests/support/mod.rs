@@ -612,6 +612,18 @@ pub fn adapter() -> Result<()> {
                 json!({"status":"ready", "head":head, "summary":"Worktree updated", "usage":usage})
             }
         }
+        Some("review") if scenario == "review-never-passes" => {
+            // A new finding each time, so none is dropped as a repeat.
+            let seen = request["context"]["open_findings"]
+                .as_array()
+                .map_or(0, Vec::len);
+            json!({"status":"changes_requested", "head":head, "summary":"Still not right",
+                "findings":[{"acceptance_id":"AC-1","severity":"high",
+                    "location":request["task"]["owns"][0],
+                    "evidence":format!("Problem number {seen}"),
+                    "required_outcome":"Fix it"}],
+                "finding_resolutions":[]})
+        }
         Some("review")
             if matches!(
                 scenario.as_str(),

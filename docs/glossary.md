@@ -44,7 +44,7 @@ agengo uses English as its single source language: code, CLI output, specs and d
 | **request** | Something that needs a person, identified by a `Y-xx` code | yêu cầu |
 | **inbox** | The list of open requests (`agengo inbox`) | hộp quyết định |
 | **approval** | Request to approve or reject a plan | duyệt |
-| **decision** | Request to choose A (retry under the current plan) or B (approve a new plan) | quyết định A/B |
+| **decision** | Request to choose A (one more attempt under the current plan) or B (approve a new plan) | quyết định A/B |
 | **action** | Request to fix an external prerequisite, then confirm | thao tác |
 | **information** (shown as QUESTION) | Request for missing information | thông tin |
 | **incident** | A technical failure of an attempt (crash, timeout, contract violation); becomes a decision | sự cố |

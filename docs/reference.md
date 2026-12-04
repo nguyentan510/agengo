@@ -116,7 +116,7 @@ Only task build and review attempts count here: attempts with role `build` or `r
 | `findings.by_severity` | Findings per severity: `critical`, `high`, `medium`, `low`. A finding stored without a severity counts as `high`, the same default agengo uses to decide whether it blocks. Severities with no findings are left out |
 | `by_model` | One entry per model that reported [usage](#token-and-cost-usage-optional), sorted by model; see below |
 
-`gate_failures` and `review_failures` are the per-task counters that the limits use. agengo sets a task's counters back to 0 when it reopens the task through `resolve`, `respond` (choice A) or `amend`, so they count failures since the task was last reopened, not over its whole history.
+`gate_failures` and `review_failures` are the per-task counters that the limits use. When a task is reopened through `resolve` or `respond` (choice A), a counter that reached its limit drops to one below it, so choice A grants exactly one more review or integration attempt and the next failure blocks the task again; a counter below its limit keeps its value. `amend` sets both back to 0 only when it restarts the task or changes its `verify` or `acceptance`; a rewording keeps the counters, capped the same way.
 
 Each `by_model` entry:
 
