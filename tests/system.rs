@@ -18,6 +18,10 @@ fn main() -> Result<()> {
             undriven_run_shows_resume_hint,
         ),
         ("plan_rejects_unknown_fields", plan_rejects_unknown_fields),
+        (
+            "strict_sandbox_refuses_before_any_agent_starts",
+            strict_sandbox_refuses_before_any_agent_starts,
+        ),
         ("approval_blocks_dispatch", approval_blocks_dispatch),
         (
             "delivery_records_dependency_and_review_sha",
@@ -1969,6 +1973,61 @@ fn run_stops_when_claude_is_logged_out() -> Result<()> {
 
 #[cfg(not(unix))]
 fn run_stops_when_claude_is_logged_out() -> Result<()> {
+    Ok(())
+}
+
+/// `--sandbox strict` with an agent whose sandbox cannot be enforced stops
+/// `plan` and `run` before they do any work or start the agent.
+#[cfg(unix)]
+fn strict_sandbox_refuses_before_any_agent_starts() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let marker = repo.path("started");
+    let agent = repo.path("custom-agent");
+    fs::write(
+        &agent,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in --version) echo \"$0 1.0\";; *) touch '{}';; esac\n",
+            marker.display()
+        ),
+    )?;
+    fs::set_permissions(&agent, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    let agent = agent.to_str().context("path is not UTF-8")?;
+    let plan_file = repo.write_plan("plan.json", &plan(vec![task("a", "out/a.txt", &[])]))?;
+    let bin = repo.path("bin");
+    fs::create_dir_all(&bin)?;
+    for args in [
+        vec![
+            "--sandbox",
+            "strict",
+            "run",
+            &plan_file,
+            "--id",
+            "demo",
+            "--agent",
+            agent,
+        ],
+        vec![
+            "--sandbox",
+            "strict",
+            "plan",
+            "--goal",
+            "build a thing",
+            "--agent",
+            agent,
+        ],
+    ] {
+        let refused = repo.cli_with_agents(&bin, &args)?;
+        let message = text_of(&refused);
+        assert_eq!(refused.status.code(), Some(1), "{message}");
+        assert!(message.contains("--sandbox strict needs"), "{message}");
+    }
+    assert!(!marker.exists(), "the agent was started");
+    assert!(repo.status().is_err(), "no run was created");
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn strict_sandbox_refuses_before_any_agent_starts() -> Result<()> {
     Ok(())
 }
 

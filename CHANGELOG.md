@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- **`--sandbox strict` refuses at the start of `plan` and `run`**, before any planning or run state exists, when the chosen agent's sandbox cannot be enforced here. It used to stop only at the first agent attempt.
+
 ## 0.5.6 - 2026-12-04
 
 ### Added
