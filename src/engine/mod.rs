@@ -836,3 +836,54 @@ impl<'a> Engine<'a> {
         Ok(completed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn two_tasks() -> Plan {
+        let plan = json!({"schema_version":1,"goal":"g","final_verify":[["true"]],"tasks":[
+            {"id":"a","goal":"A","owns":["out/a.txt"],"depends":[],
+             "acceptance":["x"],"verify":[["true"]]},
+            {"id":"b","goal":"B","owns":["out/b.txt"],"depends":["a"],
+             "acceptance":["x"],"verify":[["true"]]}
+        ]});
+        Plan::from_value(crate::contract::validate_plan(plan).unwrap()).unwrap()
+    }
+
+    fn states(a: &str, b: &str) -> BTreeMap<String, Value> {
+        [("a", a), ("b", b)]
+            .into_iter()
+            .map(|(id, state)| (id.to_owned(), json!({"state": state})))
+            .collect()
+    }
+
+    #[test]
+    fn a_task_starts_only_in_the_state_asked_for_and_after_its_dependencies() {
+        let plan = two_tasks();
+        let (a, b) = (&plan.tasks[0], &plan.tasks[1]);
+        let none = BTreeSet::new();
+        let idle = BTreeMap::new();
+        let pending = states("pending", "pending");
+        assert!(can_start(a, "pending", &pending, &none, &idle));
+        assert!(!can_start(a, "ready_review", &pending, &none, &idle));
+        // b waits for a to be integrated.
+        assert!(!can_start(b, "pending", &pending, &none, &idle));
+        let done = states("integrated", "pending");
+        assert!(can_start(b, "pending", &done, &none, &idle));
+    }
+
+    #[test]
+    fn a_held_task_does_not_start() {
+        let plan = two_tasks();
+        let held: BTreeSet<String> = ["a".to_owned()].into();
+        let pending = states("pending", "pending");
+        assert!(!can_start(
+            &plan.tasks[0],
+            "pending",
+            &pending,
+            &held,
+            &BTreeMap::new()
+        ));
+    }
+}
