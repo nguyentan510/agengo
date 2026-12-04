@@ -129,7 +129,14 @@ impl<'a> Engine<'a> {
                 "build_verify_setup",
                 Some(task_id),
             )?;
-            self.checks(task.verify.iter(), &path, "build_verify", Some(task_id))?;
+            self.verify_checks(
+                task.verify.iter(),
+                &self.setup_key(Some(task)),
+                false,
+                &path,
+                "build_verify",
+                Some(task_id),
+            )?;
             self.repo.snapshot(&path, sha)
         })();
         self.discard(&path);
@@ -176,7 +183,14 @@ impl<'a> Engine<'a> {
                 "build_verify_setup",
                 Some(task_id),
             )?;
-            self.checks(task.verify.iter(), &path, "build_verify", Some(task_id))?;
+            self.verify_checks(
+                task.verify.iter(),
+                &self.setup_key(Some(task)),
+                false,
+                &path,
+                "build_verify",
+                Some(task_id),
+            )?;
             self.repo.snapshot(&path, &sha)?;
             if self.repo.current(&handoff::reference(&request))?.as_deref() != Some(&sha) {
                 bail!("handoff candidate ref changed during verification");

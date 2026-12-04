@@ -38,6 +38,14 @@ fn main() -> Result<()> {
             "strict_sandbox_refuses_before_any_agent_starts",
             strict_sandbox_refuses_before_any_agent_starts,
         ),
+        (
+            "a_check_that_passed_on_the_same_files_is_not_run_again",
+            a_check_that_passed_on_the_same_files_is_not_run_again,
+        ),
+        (
+            "a_check_runs_again_when_integration_changes_the_files",
+            a_check_runs_again_when_integration_changes_the_files,
+        ),
         ("approval_blocks_dispatch", approval_blocks_dispatch),
         (
             "delivery_records_dependency_and_review_sha",
@@ -392,6 +400,50 @@ fn a_verify_that_runs_out_of_time_asks_the_person_not_the_builder() -> Result<()
         open.to_string().contains("Raise --timeout (now 4 seconds)"),
         "{open:#}"
     );
+    Ok(())
+}
+
+/// A check passes once on a tree; the integration of a task built on the
+/// current tip and the final checks hold the same files, so they point at
+/// that pass instead of running the command again.
+fn a_check_that_passed_on_the_same_files_is_not_run_again() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let mut document = plan(vec![task("a", "out/a.txt", &[])]);
+    document["final_verify"] = json!([["test", "-s", "out/a.txt"]]);
+    repo.start(&document, 0, &[])?;
+
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done", "{status:#}");
+    let verified = attempts(&status, "build_verify")?;
+    assert_eq!(verified.len(), 1, "{status:#}");
+    assert_eq!(verified[0]["state"], "ok");
+    for role in ["integration", "final"] {
+        let later = attempts(&status, role)?;
+        assert_eq!(later.len(), 1, "{role}: {status:#}");
+        assert_eq!(later[0]["state"], "reused", "{role}: {status:#}");
+        assert_eq!(later[0]["result"]["reused_from"], verified[0]["id"]);
+    }
+    Ok(())
+}
+
+/// Two independent tasks both build from the base; the second to integrate
+/// is merged onto the first, so its files are new and its check must run.
+fn a_check_runs_again_when_integration_changes_the_files() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let document = plan(vec![
+        task("a", "out/a.txt", &[]),
+        task("b", "out/b.txt", &[]),
+    ]);
+    repo.start(&document, 0, &["--jobs", "2"])?;
+
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done", "{status:#}");
+    let mut states: Vec<&str> = attempts(&status, "integration")?
+        .iter()
+        .filter_map(|attempt| attempt["state"].as_str())
+        .collect();
+    states.sort_unstable();
+    assert_eq!(states, ["ok", "reused"], "{status:#}");
     Ok(())
 }
 

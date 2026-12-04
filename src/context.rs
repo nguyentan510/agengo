@@ -271,6 +271,45 @@ pub fn host_checks(store: &Store, run: &str, task: &Task, head: &str) -> Result<
         .collect())
 }
 
+/// Roles whose checks count as proof for a later step: the commands of a
+/// task or of the whole run, as agengo ran them itself.
+const CHECK_ROLES: [&str; 5] = [
+    "build_verify",
+    "integration",
+    "final",
+    "action_verify",
+    "quality_command",
+];
+
+/// The attempt in which `command` already passed in this run on exactly the
+/// files of `tree`, after the same `setup`. Only a pass counts: a failure or
+/// a timeout is never reused, and neither is a result recorded before the
+/// tree and the setup were kept with the attempt.
+pub fn passed_before(
+    store: &Store,
+    run: &str,
+    command: &[String],
+    tree: &str,
+    setup: &Value,
+) -> Result<Option<String>> {
+    let rows = store.rows(
+        "SELECT a.id,a.role,a.request FROM attempts a
+        WHERE a.run_id=? AND a.state='ok' AND json_extract(a.request,'$.tree')=?
+        ORDER BY a.rowid DESC",
+        &[&run, &tree],
+    )?;
+    for row in rows {
+        if !CHECK_ROLES.contains(&string_or_empty(&row["role"])) {
+            continue;
+        }
+        let request = parse(&row["request"])?;
+        if request["command"] == json!(command) && request["setup"] == *setup {
+            return Ok(Some(string_or_empty(&row["id"]).to_owned()));
+        }
+    }
+    Ok(None)
+}
+
 /// How big the change under review is, and which files it deletes, so a
 /// reviewer sees at a glance when a task shrinks or removes its own tests.
 /// Advisory data: nothing is decided from it.
@@ -629,6 +668,57 @@ mod tests {
                 result.to_string()
             ],
         )?;
+        Ok(())
+    }
+
+    #[test]
+    fn only_a_pass_on_the_same_files_and_setup_is_reused() -> Result<()> {
+        let store = attempt_store()?;
+        let insert = |id: &str, role: &str, state: &str, request: Value| -> Result<()> {
+            store.0.execute(
+                "INSERT INTO attempts VALUES (?,?,?,?,?,?,?)",
+                params![id, "r", "a", role, state, request.to_string(), "{}"],
+            )?;
+            Ok(())
+        };
+        let command = vec!["test".to_owned()];
+        let setup = json!([["npm", "ci"]]);
+        let request =
+            |tree: &str, setup: &Value| json!({"command":command,"tree":tree,"setup":setup});
+        insert(
+            "old",
+            "build_verify",
+            "ok",
+            json!({"command":command,"tree":"t1"}),
+        )?;
+        insert("failed", "build_verify", "failed", request("t1", &setup))?;
+        insert("other-tree", "build_verify", "ok", request("t2", &setup))?;
+        insert(
+            "other-setup",
+            "build_verify",
+            "ok",
+            request("t1", &json!([])),
+        )?;
+        insert(
+            "setup-run",
+            "build_verify_setup",
+            "ok",
+            request("t1", &setup),
+        )?;
+        // A result without the tree and the setup, a failure, another tree,
+        // another setup and a setup command prove nothing.
+        assert_eq!(passed_before(&store, "r", &command, "t1", &setup)?, None);
+        insert("good", "build_verify", "ok", request("t1", &setup))?;
+        let found = passed_before(&store, "r", &command, "t1", &setup)?;
+        assert_eq!(found.as_deref(), Some("good"));
+        assert_eq!(
+            passed_before(&store, "other", &command, "t1", &setup)?,
+            None
+        );
+        assert_eq!(
+            passed_before(&store, "r", &["other".to_owned()], "t1", &setup)?,
+            None
+        );
         Ok(())
     }
 
