@@ -244,7 +244,8 @@ pub fn last_failure(store: &Store, run: &str, task: &str) -> Result<Option<Value
 /// short.
 pub fn host_checks(store: &Store, run: &str, task: &Task, head: &str) -> Result<Vec<Value>> {
     let rows = store.rows(
-        "SELECT a.request,a.state,a.result FROM attempts a
+        "SELECT a.request,a.state,a.result,t.duration_ms FROM attempts a
+        LEFT JOIN attempt_timings t ON t.attempt_id=a.id
         WHERE a.run_id=? AND a.task_id=? AND a.role='build_verify'
         AND a.state IN ('ok','failed') AND json_extract(a.request,'$.head')=?
         ORDER BY a.rowid",
@@ -255,6 +256,9 @@ pub fn host_checks(store: &Store, run: &str, task: &Task, head: &str) -> Result<
         let request = parse(&row["request"])?;
         let result = parse(&row["result"])?;
         let mut check = json!({"command":request["command"],"exit":result["exit"]});
+        if let Some(millis) = row["duration_ms"].as_i64() {
+            check["duration_ms"] = json!(millis);
+        }
         if row["state"] == "failed" {
             check["output_tail"] = json!(last_chars(failure_text(&result), HOST_CHECK_CHARS));
         }

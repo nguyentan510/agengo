@@ -18,6 +18,10 @@ fn main() -> Result<()> {
             undriven_run_shows_resume_hint,
         ),
         (
+            "a_verify_that_runs_out_of_time_asks_the_person_not_the_builder",
+            a_verify_that_runs_out_of_time_asks_the_person_not_the_builder,
+        ),
+        (
             "resume_after_a_kill_during_review_reviews_the_same_commit",
             resume_after_a_kill_during_review_reviews_the_same_commit,
         ),
@@ -359,6 +363,35 @@ fn resume_after_a_kill_during_review_reviews_the_same_commit() -> Result<()> {
     );
     assert_eq!(reviews[0]["request"]["head"], reviews[1]["request"]["head"]);
     assert_eq!(reviews[1]["state"], "pass");
+    Ok(())
+}
+
+/// A verify command that exceeds `--timeout` is a limit of the machine or the
+/// setting, not something the Builder can fix: the person is asked and no
+/// second build is spent.
+fn a_verify_that_runs_out_of_time_asks_the_person_not_the_builder() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let mut slow = task("a", "out/a.txt", &[]);
+    slow["verify"] = json!([["sleep", "20"]]);
+    repo.launch(&plan(vec![slow]), 2, "commit", &["--timeout", "4"])?;
+    let status = repo.status()?;
+    assert_eq!(status["tasks"][0]["state"], "blocked", "{status:#}");
+    assert_eq!(
+        attempts(&status, "build")?.len(),
+        1,
+        "no rebuild: {status:#}"
+    );
+    let open = status["requests"]
+        .as_array()
+        .context("missing requests")?
+        .iter()
+        .find(|request| request["state"] == "open")
+        .context("missing request")?;
+    assert_eq!(open["kind"], "action", "{open:#}");
+    assert!(
+        open.to_string().contains("Raise --timeout (now 4 seconds)"),
+        "{open:#}"
+    );
     Ok(())
 }
 
@@ -855,11 +888,13 @@ fn review_request_carries_the_host_check_results() -> Result<()> {
     let reviews = attempts(&status, "review")?;
     assert_eq!(reviews.len(), 1, "{status:#}");
     let checks = &reviews[0]["request"]["context"]["host_checks"];
-    assert_eq!(
-        checks,
-        &json!([{"command":["test", "-f", "out/a.txt"], "exit":0}]),
-        "{status:#}"
+    assert_eq!(checks[0]["command"], json!(["test", "-f", "out/a.txt"]));
+    assert_eq!(checks[0]["exit"], 0, "{status:#}");
+    assert!(
+        checks[0]["duration_ms"].is_u64(),
+        "the check's run time is recorded: {status:#}"
     );
+    assert_eq!(checks.as_array().map(Vec::len), Some(1), "{status:#}");
     let stats = &reviews[0]["request"]["context"]["diff_stats"];
     assert_eq!(stats["files"], 1, "{status:#}");
     assert_eq!(stats["removed"], 0, "{status:#}");

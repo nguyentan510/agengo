@@ -5,6 +5,9 @@
 ## 0.5.7 - 2026-12-04
 
 ### Changed
+- **A check that runs out of time asks you instead of the Builder.** A `setup` or `verify` command that exceeds `--timeout` blocks the task with an `action` request (raise `--timeout` or shorten the check) instead of counting as a failed check for the Builder to fix, and no new build is spent. The timeout is a typed error, not message text.
+- **Slow checks are visible.** `context.host_checks` carries each check's `duration_ms`, and a check that passes after using 80% or more of `--timeout` is reported as an event while it still passes.
+- **The planner is told to keep `verify` fast.** Quick behaviour checks stay in `verify`; slow cases that prove a check can fail go to `integration_verify`, as one table-driven test. `docs/reference.md` says the same.
 - **`metrics` counts repeated findings.** `findings.repeated` is the number of (task, criterion, location) groups flagged as blocking at least twice, shown as `repeated: N` on the Findings line.
 - **Reviewers see the size of the change.** A review request carries `context.diff_stats` (files, lines added and removed, and up to 20 deleted paths), and the review prompt asks for a finding when a task deletes or weakens its own tests to turn a check green. The data is advisory; nothing is decided from it.
 - **Builder and reviewer prompts point to `.agengo/principles.md`.** Both read the project's own stack, commands and conventions from the worktree (the file is committed) before they start, instead of inferring them.
