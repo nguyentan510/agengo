@@ -19,6 +19,10 @@ fn main() -> Result<()> {
         ),
         ("plan_rejects_unknown_fields", plan_rejects_unknown_fields),
         (
+            "whole_branch_review_is_recorded_when_asked_for",
+            whole_branch_review_is_recorded_when_asked_for,
+        ),
+        (
             "scheduler_respects_dependencies_and_owns_with_two_jobs",
             scheduler_respects_dependencies_and_owns_with_two_jobs,
         ),
@@ -903,6 +907,23 @@ fn reliability_metrics_count_review_rounds() -> Result<()> {
         text.contains("- First-review pass · 0/1 tasks (0%)"),
         "{text}"
     );
+    Ok(())
+}
+
+/// `quality.review` asks for a review of the whole integrated branch after
+/// the final checks; it runs as its own attempt and is recorded as such.
+fn whole_branch_review_is_recorded_when_asked_for() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let mut document = plan(vec![task("a", "out/a.txt", &[])]);
+    document["quality"] = json!({"review": true});
+    repo.start(&document, 0, &[])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    let reviews = attempts(&status, "quality_review")?;
+    assert_eq!(reviews.len(), 1, "{status:#}");
+    assert_eq!(reviews[0]["state"], "ok");
+    assert_eq!(reviews[0]["request"]["review_scope"], "integrated");
+    assert!(reviews[0]["result"]["review"]["status"] == "pass");
     Ok(())
 }
 

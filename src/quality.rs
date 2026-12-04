@@ -140,15 +140,61 @@ pub fn verify(engine: &Engine, path: &Path, commit: &str) -> Result<()> {
     Ok(())
 }
 
+/// What a whole-branch review leaves behind, even when it fails.
+struct ReviewRecord {
+    report: Value,
+    /// Findings the review added and resolved.
+    changes: (Vec<Value>, Vec<Value>),
+    usage: Option<Value>,
+}
+
 fn review(
     engine: &Engine,
     commit: &str,
     policy: &Quality,
     task: Task,
-    mut packet: Value,
+    packet: Value,
 ) -> Result<()> {
     let attempt = id();
     let path = engine.workspace("quality-review", &attempt);
+    let request = review_request(engine, commit, policy, &task, packet, &attempt, &path)?;
+    engine.attempt(&attempt, None, "quality_review", &request.to_value())?;
+    let mut record = ReviewRecord {
+        report: json!({}),
+        changes: (Vec::new(), Vec::new()),
+        usage: None,
+    };
+    let started = Instant::now();
+    let outcome = run_review(engine, commit, policy, &request, &path, &mut record);
+    let elapsed = started.elapsed();
+    engine.discard(&path);
+    if let Err(error) = &outcome {
+        record.report["error"] = json!(error.to_string());
+    }
+    engine.store.atomic(|| {
+        engine.store.record_duration(&attempt, elapsed)?;
+        engine.store.record_usage(&attempt, record.usage.as_ref())?;
+        context::save(engine.store, &request, record.changes.0, record.changes.1)?;
+        engine.result(
+            &attempt,
+            if outcome.is_ok() { "ok" } else { "failed" },
+            &record.report,
+        )
+    })?;
+    outcome
+}
+
+/// The request for a review of the whole integrated branch: the decisions,
+/// the checks already run and every task's scope and acceptance criteria.
+fn review_request(
+    engine: &Engine,
+    commit: &str,
+    policy: &Quality,
+    task: &Task,
+    mut packet: Value,
+    attempt: &str,
+    path: &Path,
+) -> Result<Assignment> {
     packet["decisions"] = json!(context::decisions(engine.store, engine.id, None)?);
     packet["verified_commands"] = json!(engine
         .plan
@@ -163,147 +209,156 @@ fn review(
         .map(|task| json!({"id":task.id,"goal":task.goal,"owns":task.owns,"acceptance":task.criteria()}))
         .collect::<Vec<_>>());
     let mut request = Assignment::new(
-        &attempt,
+        attempt,
         engine.settings.revision,
         Role::Review,
         engine.id,
         &engine.plan,
-        &task,
+        task,
         commit,
-        path.clone(),
+        path.to_path_buf(),
     );
     request.review_scope = Some("integrated".into());
     request.base = engine.run["base"].as_str().map(str::to_owned);
     request.context = packet;
-    engine.attempt(&attempt, None, "quality_review", &request.to_value())?;
-    let mut report = json!({});
-    let mut changes = (Vec::new(), Vec::new());
-    let started = Instant::now();
-    let mut usage = None;
-    let outcome = (|| -> Result<()> {
-        engine.repo.worktree(&path, commit, None)?;
-        let invocation = invoke_measured(
-            engine.settings.agent.as_deref(),
-            engine.settings.auth,
-            &request.to_value(),
-            &path,
-            engine.timeout(),
-            &engine.profile,
-            &engine.settings.config,
-        );
-        usage = invocation.usage;
-        let result = invocation.reply?;
-        report["review"] = result.clone();
-        let verified = policy
-            .verify_findings
-            .then(|| {
-                verification::verify(
-                    &request,
-                    &result,
-                    &path,
-                    engine.settings.agent.as_deref(),
-                    engine.settings.auth,
-                    engine.timeout(),
-                    &engine.profile,
-                    &engine.settings.config,
-                )
-            })
-            .flatten()
-            .map(|(spent, verdicts)| {
-                usage = crate::usage::combine(usage.take(), spent);
-                report["verification"] = verdicts.clone();
-                verdicts
-            });
-        let outcome = Outcome::parse(&result, &request)?;
-        let summary = outcome.summary.as_str();
-        if outcome.head.as_deref() != Some(commit)
-            || engine.repo.clean_head(&path, &BTreeSet::new())? != commit
-        {
-            bail!("integrated review must attest the delivery commit in a clean worktree");
-        }
-        if outcome.status == Status::Blocked {
-            if let Some(blocker) = outcome
-                .blocker
-                .as_ref()
-                .filter(|blocker| blocker.kind == BlockerKind::Action)
-            {
-                let field = |value: &Option<String>, label: &str| -> Result<String> {
-                    Ok(text(&json!(value), label)?.to_owned())
-                };
-                return Err(Action {
-                    message: summary.into(),
-                    recommendation: field(&blocker.recommendation, "review action")?,
-                    reason: field(&blocker.reason, "review action reason")?,
-                }
-                .into());
-            }
-            bail!("The whole-branch review is blocked. {summary}");
-        }
-        if !matches!(outcome.status, Status::Pass | Status::ChangesRequested) {
-            bail!("invalid integrated review verdict");
-        }
-        let (mut findings, resolutions) = context::changes(&request, &outcome)?;
-        let cleared = verified
-            .as_ref()
-            .map_or(0, |verdicts| verification::apply(&mut findings, verdicts));
-        // A change request whose blocking findings were all refuted passes.
-        if outcome.status == Status::ChangesRequested
-            && (cleared == 0 || context::blocks(&request, &findings, &resolutions))
-        {
-            let remaining = array_or_empty(&request.context["open_findings"])
-                .iter()
-                .filter(|item| {
-                    !resolutions.iter().any(|resolved| {
-                        resolved["status"] == "resolved" && resolved["id"] == item["id"]
-                    })
-                })
-                .chain(findings.iter().filter(|item| context::is_blocking(item)))
-                .collect::<Vec<_>>();
-            if remaining.is_empty() {
-                bail!("integrated review changes_requested requires concrete findings");
-            }
-            let examples = remaining
-                .iter()
-                .take(3)
-                .map(|item| {
-                    format!(
-                        "{} — {}",
-                        string_or_empty(&item["location"]),
-                        string_or_empty(&item["required_outcome"])
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(". ");
-            let error = format!(
-                "The whole-branch review requested changes for {} finding(s). {examples}",
-                remaining.len()
-            );
-            report["findings"] = json!(findings);
-            report["finding_resolutions"] = json!(resolutions);
-            changes = (findings, resolutions);
-            bail!("{error}");
-        }
-        report["findings"] = json!(findings);
-        report["finding_resolutions"] = json!(resolutions);
-        changes = (findings, resolutions);
-        Ok(())
-    })();
-    let elapsed = started.elapsed();
-    engine.discard(&path);
-    if let Err(error) = &outcome {
-        report["error"] = json!(error.to_string());
+    Ok(request)
+}
+
+/// Run the review in a worktree of `commit` and check what it says. The
+/// report, findings and usage are put in `record` as they become known.
+fn run_review(
+    engine: &Engine,
+    commit: &str,
+    policy: &Quality,
+    request: &Assignment,
+    path: &Path,
+    record: &mut ReviewRecord,
+) -> Result<()> {
+    engine.repo.worktree(path, commit, None)?;
+    let invocation = invoke_measured(
+        engine.settings.agent.as_deref(),
+        engine.settings.auth,
+        &request.to_value(),
+        path,
+        engine.timeout(),
+        &engine.profile,
+        &engine.settings.config,
+    );
+    record.usage = invocation.usage;
+    let result = invocation.reply?;
+    record.report["review"] = result.clone();
+    let verified = policy
+        .verify_findings
+        .then(|| {
+            verification::verify(
+                request,
+                &result,
+                path,
+                engine.settings.agent.as_deref(),
+                engine.settings.auth,
+                engine.timeout(),
+                &engine.profile,
+                &engine.settings.config,
+            )
+        })
+        .flatten()
+        .map(|(spent, verdicts)| {
+            record.usage = crate::usage::combine(record.usage.take(), spent);
+            record.report["verification"] = verdicts.clone();
+            verdicts
+        });
+    let outcome = Outcome::parse(&result, request)?;
+    if outcome.head.as_deref() != Some(commit)
+        || engine.repo.clean_head(path, &BTreeSet::new())? != commit
+    {
+        bail!("integrated review must attest the delivery commit in a clean worktree");
     }
-    engine.store.atomic(|| {
-        engine.store.record_duration(&attempt, elapsed)?;
-        engine.store.record_usage(&attempt, usage.as_ref())?;
-        context::save(engine.store, &request, changes.0, changes.1)?;
-        engine.result(
-            &attempt,
-            if outcome.is_ok() { "ok" } else { "failed" },
-            &report,
-        )
-    })?;
-    outcome
+    if outcome.status == Status::Blocked {
+        return Err(blocked_review(&outcome)?);
+    }
+    if !matches!(outcome.status, Status::Pass | Status::ChangesRequested) {
+        bail!("invalid integrated review verdict");
+    }
+    let (mut findings, resolutions) = context::changes(request, &outcome)?;
+    let cleared = verified
+        .as_ref()
+        .map_or(0, |verdicts| verification::apply(&mut findings, verdicts));
+    // A change request whose blocking findings were all refuted passes.
+    let rejected = outcome.status == Status::ChangesRequested
+        && (cleared == 0 || context::blocks(request, &findings, &resolutions));
+    let complaint = if rejected {
+        Some(changes_requested(request, &findings, &resolutions)?)
+    } else {
+        None
+    };
+    record.report["findings"] = json!(findings);
+    record.report["finding_resolutions"] = json!(resolutions);
+    record.changes = (findings, resolutions);
+    match complaint {
+        Some(error) => bail!("{error}"),
+        None => Ok(()),
+    }
+}
+
+/// The error for a review that could not give a verdict: an action the user
+/// can take, or a plain failure.
+fn blocked_review(outcome: &Outcome) -> Result<anyhow::Error> {
+    let summary = outcome.summary.as_str();
+    let action = outcome
+        .blocker
+        .as_ref()
+        .filter(|blocker| blocker.kind == BlockerKind::Action);
+    let Some(blocker) = action else {
+        return Ok(anyhow::anyhow!(
+            "The whole-branch review is blocked. {summary}"
+        ));
+    };
+    let field = |value: &Option<String>, label: &str| -> Result<String> {
+        Ok(text(&json!(value), label)?.to_owned())
+    };
+    Ok(Action {
+        message: summary.into(),
+        recommendation: field(&blocker.recommendation, "review action")?,
+        reason: field(&blocker.reason, "review action reason")?,
+    }
+    .into())
+}
+
+/// The message for a review that asked for changes: how many findings are
+/// still open or blocking, with the first few.
+fn changes_requested(
+    request: &Assignment,
+    findings: &[Value],
+    resolutions: &[Value],
+) -> Result<String> {
+    let remaining = array_or_empty(&request.context["open_findings"])
+        .iter()
+        .filter(|item| {
+            !resolutions
+                .iter()
+                .any(|resolved| resolved["status"] == "resolved" && resolved["id"] == item["id"])
+        })
+        .chain(findings.iter().filter(|item| context::is_blocking(item)))
+        .collect::<Vec<_>>();
+    if remaining.is_empty() {
+        bail!("integrated review changes_requested requires concrete findings");
+    }
+    let examples = remaining
+        .iter()
+        .take(3)
+        .map(|item| {
+            format!(
+                "{} — {}",
+                string_or_empty(&item["location"]),
+                string_or_empty(&item["required_outcome"])
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(". ");
+    Ok(format!(
+        "The whole-branch review requested changes for {} finding(s). {examples}",
+        remaining.len()
+    ))
 }
 
 fn python_tree(repo: &Repo, commit: &str, ignore: &[String]) -> Result<BTreeMap<String, String>> {
