@@ -30,6 +30,15 @@ use uuid::Uuid;
 
 struct CancelAssignments;
 
+/// What an attempt's thread sends back: its key, how long it took, usage and
+/// the reply.
+type Finished = (
+    String,
+    std::time::Duration,
+    Option<Value>,
+    Result<AssignmentOutput>,
+);
+
 struct AssignmentOutput {
     response: Value,
     setup_artifacts: BTreeSet<String>,
@@ -86,6 +95,27 @@ pub fn holds(store: &Store, id: &str) -> Result<BTreeSet<String>> {
         .map(|value| string_or_empty(&value["task_id"]).to_owned())
         .collect())
 }
+/// Whether `task` can be started now: it is in `state`, not held, its
+/// dependencies are integrated, and no running attempt owns paths that
+/// overlap with its own.
+fn can_start(
+    task: &Task,
+    state: &str,
+    current: &BTreeMap<String, Value>,
+    held: &BTreeSet<String>,
+    active: &BTreeMap<String, Assignment>,
+) -> bool {
+    current[task.id.as_str()]["state"] == state
+        && !held.contains(task.id.as_str())
+        && task
+            .depends
+            .iter()
+            .all(|dep| current[dep.as_str()]["state"] == "integrated")
+        && !active
+            .values()
+            .any(|job| overlaps(&task.owns, &job.task.owns))
+}
+
 pub fn progress(plan: &Plan, rows: &BTreeMap<String, Value>, held: &BTreeSet<String>) -> String {
     let integrated = rows
         .values()
@@ -558,6 +588,174 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// A run whose final checks failed starts them again, unless an open
+    /// action still blocks it. Returns whether it is blocked.
+    fn reopen_final_checks(&self) -> Result<bool> {
+        let blocked = self.store.atomic(|| {
+            if let Some(pending) = self.store.pending(self.id, None)? {
+                if pending["kind"] == "action" && pending["state"] == "open" {
+                    return Ok(Some(pending));
+                }
+                if pending["kind"] == "decision" {
+                    self.store.transition(
+                        &pending,
+                        "superseded",
+                        None,
+                        Some("Final checks re-run requested."),
+                    )?;
+                }
+            }
+            self.store.0.execute(
+                "UPDATE runs SET state='running',message=NULL WHERE id=?",
+                params![self.id],
+            )?;
+            Ok(None)
+        })?;
+        Ok(blocked.is_some())
+    }
+
+    /// Attempts that were running when the last process stopped are marked
+    /// interrupted, and their tasks go back to the step before.
+    fn recover_interrupted(&self) -> Result<()> {
+        self.store.atomic(|| {
+            self.store.0.execute("UPDATE attempts SET state='interrupted' WHERE run_id=? AND state='active'",params![self.id])?;
+            self.store.0.execute("UPDATE tasks SET attempt=NULL,state=CASE state WHEN 'building' THEN 'pending' WHEN 'reviewing' THEN 'ready_review' END
+                WHERE run_id=? AND state IN ('building','reviewing')",params![self.id])?;
+            Ok(())
+        })
+    }
+
+    /// A blocked task whose request was answered or closed gets a new one.
+    fn reissue_blocked_requests(&self) -> Result<()> {
+        self.store.atomic(|| {
+            for (task,row) in rows(self.store,self.id)? {
+                if row["state"] != "blocked" || self.store.one(
+                    "SELECT 1 FROM notices WHERE run_id=? AND task_id=? AND (state IN ('open','received') OR kind='incident')",
+                    &[&self.id,&task])?.is_some() { continue; }
+                let phase = if row["retry_state"] == "ready_review" {"review"} else {"build"};
+                self.request(Some(self.plan.task(&task)?),phase,
+                    if phase == "review" {&row["head"]} else {&Value::Null},
+                    row["message"].as_str().unwrap_or("Task blocked."),None)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn finish_verified_handoffs(&self) -> Result<()> {
+        for record in self.store.rows(
+            &format!(
+                "{HANDOFFS} AND EXISTS(SELECT 1 FROM tasks t WHERE t.run_id=a.run_id
+            AND t.id=a.task_id AND t.attempt=a.id AND t.state='verifying') ORDER BY a.rowid"
+            ),
+            &[&self.id],
+        )? {
+            self.finish_handoff(&record)?;
+        }
+        Ok(())
+    }
+
+    fn integrate_passed(&self, held: &BTreeSet<String>) -> Result<()> {
+        for (task_id, row) in rows(self.store, self.id)? {
+            if row["state"] == "passed" && !held.contains(&task_id) {
+                self.integrate(self.plan.task(&task_id)?, &row)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Start the tasks that can run now, reviews before builds, up to the
+    /// number of jobs. Each attempt runs on its own thread and reports on
+    /// `send` when it ends.
+    fn start_ready_tasks<'scope, 'env>(
+        &'env self,
+        scope: &'scope thread::Scope<'scope, 'env>,
+        send: &mpsc::Sender<Finished>,
+        active: &mut BTreeMap<String, Assignment>,
+        current: &BTreeMap<String, Value>,
+        held: &BTreeSet<String>,
+    ) -> Result<()> {
+        for (role, state) in [(Role::Review, "ready_review"), (Role::Build, "pending")] {
+            for task in &self.plan.tasks {
+                if active.len() >= self.settings.jobs {
+                    return Ok(());
+                }
+                if !can_start(task, state, current, held, active) {
+                    continue;
+                }
+                let Some(request) = self.dispatch_or_block(task, role, state, current)? else {
+                    continue;
+                };
+                let key = request.attempt_id.clone();
+                active.insert(key.clone(), request.clone());
+                let sender = send.clone();
+                let (repo, settings, plan, profile) =
+                    (self.repo, &self.settings, &self.plan, &self.profile);
+                scope.spawn(move || {
+                    let started = Instant::now();
+                    let (usage, reply) = run_assignment(repo, settings, plan, profile, &request);
+                    let _ = sender.send((key, started.elapsed(), usage, reply));
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Prepare an attempt for `task`; `None` when there is nothing to start,
+    /// or when the task was blocked because a dependency is missing.
+    fn dispatch_or_block(
+        &self,
+        task: &Task,
+        role: Role,
+        state: &str,
+        current: &BTreeMap<String, Value>,
+    ) -> Result<Option<Assignment>> {
+        match self.dispatch(task, current, role) {
+            Err(error) if error.is::<DependencyMissing>() => {
+                self.block_on_missing_dependency(task, role, state, current, &error)?;
+                Ok(None)
+            }
+            other => other,
+        }
+    }
+
+    /// The task's starting commit lacks an integrated dependency: block it and
+    /// ask for a revised plan.
+    fn block_on_missing_dependency(
+        &self,
+        task: &Task,
+        role: Role,
+        state: &str,
+        current: &BTreeMap<String, Value>,
+        error: &anyhow::Error,
+    ) -> Result<()> {
+        let task_id = task.id.as_str();
+        let notice = self.store.atomic(|| {
+            self.store.0.execute(
+                "UPDATE tasks SET state='blocked',retry_state=?,message=? WHERE run_id=? AND id=?",
+                params![state, error.to_string(), self.id, task_id],
+            )?;
+            self.request(
+                Some(task),
+                role.as_str(),
+                if role == Role::Review {
+                    &current[task_id]["head"]
+                } else {
+                    &Value::Null
+                },
+                &error.to_string(),
+                Some(
+                    &Blocker::decision(
+                        "Approve a revised plan whose dependencies match the integrated tasks.",
+                    )
+                    .recommend_b()
+                    .alternative(format!("Retry after checking branch agengo/{}.", self.id))
+                    .reason("The task's starting commit lacks an integrated dependency."),
+                ),
+            )
+        })?;
+        self.notify(&notice)
+    }
+
     pub fn execute(&self) -> Result<bool> {
         if matches!(
             string_or_empty(&self.run["state"]),
@@ -573,50 +771,12 @@ impl<'a> Engine<'a> {
             )?;
             return Ok(true);
         }
-        if self.run["state"] == "final_failed" {
-            let blocked = self.store.atomic(|| {
-                if let Some(pending) = self.store.pending(self.id, None)? {
-                    if pending["kind"] == "action" && pending["state"] == "open" {
-                        return Ok(Some(pending));
-                    }
-                    if pending["kind"] == "decision" {
-                        self.store.transition(
-                            &pending,
-                            "superseded",
-                            None,
-                            Some("Final checks re-run requested."),
-                        )?;
-                    }
-                }
-                self.store.0.execute(
-                    "UPDATE runs SET state='running',message=NULL WHERE id=?",
-                    params![self.id],
-                )?;
-                Ok(None)
-            })?;
-            if blocked.is_some() {
-                inbox::publish(self.store, self.id, &self.plan, false)?;
-                return Ok(false);
-            }
+        if self.run["state"] == "final_failed" && self.reopen_final_checks()? {
+            inbox::publish(self.store, self.id, &self.plan, false)?;
+            return Ok(false);
         }
-        self.store.atomic(|| {
-            self.store.0.execute("UPDATE attempts SET state='interrupted' WHERE run_id=? AND state='active'",params![self.id])?;
-            self.store.0.execute("UPDATE tasks SET attempt=NULL,state=CASE state WHEN 'building' THEN 'pending' WHEN 'reviewing' THEN 'ready_review' END
-                WHERE run_id=? AND state IN ('building','reviewing')",params![self.id])?;
-            Ok(())
-        })?;
-        self.store.atomic(|| {
-            for (task,row) in rows(self.store,self.id)? {
-                if row["state"] != "blocked" || self.store.one(
-                    "SELECT 1 FROM notices WHERE run_id=? AND task_id=? AND (state IN ('open','received') OR kind='incident')",
-                    &[&self.id,&task])?.is_some() { continue; }
-                let phase = if row["retry_state"] == "ready_review" {"review"} else {"build"};
-                self.request(Some(self.plan.task(&task)?),phase,
-                    if phase == "review" {&row["head"]} else {&Value::Null},
-                    row["message"].as_str().unwrap_or("Task blocked."),None)?;
-            }
-            Ok(())
-        })?;
+        self.recover_interrupted()?;
+        self.reissue_blocked_requests()?;
         inbox::publish(self.store, self.id, &self.plan, false)?;
         if self.integrity.get().is_none() {
             let _ = self.integrity.set(Baseline::capture(self.repo)?);
@@ -633,16 +793,9 @@ impl<'a> Engine<'a> {
                 if INTERRUPTED.load(Ordering::Relaxed) {
                     bail!("run interrupted");
                 }
-                for record in self.store.rows(&format!("{HANDOFFS} AND EXISTS(SELECT 1 FROM tasks t WHERE t.run_id=a.run_id
-                    AND t.id=a.task_id AND t.attempt=a.id AND t.state='verifying') ORDER BY a.rowid"),&[&self.id])? {
-                    self.finish_handoff(&record)?;
-                }
+                self.finish_verified_handoffs()?;
                 let held = holds(self.store, self.id)?;
-                for (task_id, row) in rows(self.store, self.id)? {
-                    if row["state"] == "passed" && !held.contains(&task_id) {
-                        self.integrate(self.plan.task(&task_id)?, &row)?;
-                    }
-                }
+                self.integrate_passed(&held)?;
                 let current = rows(self.store, self.id)?;
                 let now_integrated = current
                     .values()
@@ -651,55 +804,7 @@ impl<'a> Engine<'a> {
                 if now_integrated == current.len() {
                     return self.final_steps();
                 }
-                for (role, state) in [(Role::Review, "ready_review"), (Role::Build, "pending")] {
-                    for task in &self.plan.tasks {
-                        if active.len() >= self.settings.jobs {
-                            break;
-                        }
-                        let task_id = task.id.as_str();
-                        if current[task_id]["state"] != state
-                            || held.contains(task_id)
-                            || task
-                                .depends
-                                .iter()
-                                .any(|dep| current[dep.as_str()]["state"] != "integrated")
-                            || active
-                                .values()
-                                .any(|job| overlaps(&task.owns, &job.task.owns))
-                        {
-                            continue;
-                        }
-                        let request = match self.dispatch(task, &current, role) {
-                            Ok(Some(request)) => request,
-                            Ok(None) => continue,
-                            Err(error) if error.is::<DependencyMissing>() => {
-                                let notice = self.store.atomic(|| {
-                                    self.store.0.execute("UPDATE tasks SET state='blocked',retry_state=?,message=? WHERE run_id=? AND id=?",
-                                        params![state,error.to_string(),self.id,task_id])?;
-                                    self.request(Some(task),role.as_str(),if role == Role::Review {&current[task_id]["head"]} else {&Value::Null},
-                                        &error.to_string(),Some(&Blocker::decision("Approve a revised plan whose dependencies match the integrated tasks.")
-                                            .recommend_b()
-                                            .alternative(format!("Retry after checking branch agengo/{}.",self.id))
-                                            .reason("The task's starting commit lacks an integrated dependency.")))
-                                })?;
-                                self.notify(&notice)?;
-                                continue;
-                            }
-                            Err(error) => return Err(error),
-                        };
-                        let key = request.attempt_id.clone();
-                        active.insert(key.clone(), request.clone());
-                        let sender = send.clone();
-                        let (repo, settings, plan, profile) =
-                            (self.repo, &self.settings, &self.plan, &self.profile);
-                        scope.spawn(move || {
-                            let started = Instant::now();
-                            let (usage, reply) =
-                                run_assignment(repo, settings, plan, profile, &request);
-                            let _ = sender.send((key, started.elapsed(), usage, reply));
-                        });
-                    }
-                }
+                self.start_ready_tasks(scope, &send, &mut active, &current, &held)?;
                 if active.is_empty() || now_integrated > integrated {
                     let latest = rows(self.store, self.id)?;
                     self.report_progress(progress(&self.plan, &latest, &held))?;
