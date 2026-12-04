@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- Shell scripts and the sample dev container files are always checked out with LF line endings. With Git's CRLF conversion on Windows, `init-firewall.sh` failed to start ("No such file or directory" from its shebang) and the firewall never ran.
+
 ## 0.5.3 - 2026-12-04
 
 ### Added
