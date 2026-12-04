@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.7 - 2026-12-04
+
 ### Changed
 - **`metrics` counts repeated findings.** `findings.repeated` is the number of (task, criterion, location) groups flagged as blocking at least twice, shown as `repeated: N` on the Findings line.
 - **Reviewers see the size of the change.** A review request carries `context.diff_stats` (files, lines added and removed, and up to 20 deleted paths), and the review prompt asks for a finding when a task deletes or weakens its own tests to turn a check green. The data is advisory; nothing is decided from it.
