@@ -8,7 +8,7 @@ Bản dịch tiếng Việt của [docs/guide.md](../guide.md). Bản tiếng An
 
 ## Yêu cầu
 
-- Linux, macOS hoặc Windows 10/11. Trên Windows, Claude Code cần [Git for Windows](https://git-scm.com/downloads/win). Repo có cây thư mục sâu như `node_modules` nên bật `git config --global core.longpaths true` (agengo chỉ bật cho lệnh Git của chính nó, không cho lệnh của agent).
+- Linux (gồm WSL2 và dev container), macOS, hoặc Windows 10/11 ở mức thử nghiệm; xem [Nền tảng](nen-tang.md). Trên Windows gốc, Claude Code cần [Git for Windows](https://git-scm.com/downloads/win). Repo có cây thư mục sâu như `node_modules` nên bật `git config --global core.longpaths true` (agengo chỉ bật cho lệnh Git của chính nó, không cho lệnh của agent).
 - Rust/Cargo 1.90+ và trình biên dịch C (cho SQLite đóng gói sẵn).
 - Git 2.31+ đã cấu hình `user.name` và `user.email`.
 - Khi dùng WSL, đặt repo trong thư mục home của Linux thay vì `/tmp`: WSL tự tắt sau một lúc không dùng và có thể xóa `/tmp`, kéo theo trạng thái run trong `.git/agent-flow/`. Cũng đừng dùng `/mnt/c`: khi thử với repo này, `git status` mất khoảng 0,5 giây ở đó so với 0,01 giây trong home của Linux, còn `cargo test` lâu gấp hai đến sáu lần. Đặt các bản agent của Linux lên đầu `PATH`: WSL nối thêm `PATH` của Windows, nên `claude`, `codex` hay `agy` có thể trỏ vào bản Windows (`agy` không có bản Linux).
