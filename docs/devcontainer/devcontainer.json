@@ -10,7 +10,8 @@
     "source=agengo-codex-${devcontainerId},target=/home/node/.codex,type=volume"
   ],
   "containerEnv": {
-    "CLAUDE_CONFIG_DIR": "/home/node/.claude"
+    "CLAUDE_CONFIG_DIR": "/home/node/.claude",
+    "AGENGO_BOUNDARY": "container"
   },
   "postStartCommand": "sudo /usr/local/bin/init-firewall.sh",
   "waitFor": "postStartCommand"
