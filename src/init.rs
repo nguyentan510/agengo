@@ -178,6 +178,53 @@ pub fn report(root: &Path, changes: &[(String, Change)]) {
     );
 }
 
+/// The short form of `report`: what happened as status lines (`✓` done, `!`
+/// worth a look) and what to do next. The per-file list is left to
+/// `--verbose`.
+pub fn summary(
+    root: &Path,
+    changes: &[(String, Change)],
+) -> (Vec<(&'static str, String)>, Vec<String>) {
+    let count = |label: &str| changes.iter().filter(|(_, c)| c.label() == label).count();
+    let mut status = vec![(
+        "✓",
+        format!(
+            "Files      {} created, {} updated, {} unchanged (`--verbose` lists them)",
+            count("created"),
+            count("updated"),
+            count("unchanged")
+        ),
+    )];
+    if changes.iter().any(|(path, _)| path.ends_with(".bak")) {
+        status.push((
+            "!",
+            "A skill you wrote was replaced; the previous text is saved as a .bak file".to_owned(),
+        ));
+    }
+    if let Ok(claude_md) = fs::read_to_string(root.join("CLAUDE.md")) {
+        if !claude_md.contains("AGENTS.md") {
+            status.push(("!", "CLAUDE.md does not mention AGENTS.md: Claude Code learns about agengo from the skill only; add the line `@AGENTS.md` to CLAUDE.md to share the section too".to_owned()));
+        }
+    }
+    let tracked: Vec<&str> = [
+        ".agengo",
+        ".claude/skills/agengo",
+        ".agents/skills/agengo",
+        "AGENTS.md",
+    ]
+    .into_iter()
+    .filter(|path| root.join(path).exists())
+    .collect();
+    let next = vec![
+        format!(
+            "Fill in {} with your stack, commands and conventions",
+            crate::spec::PRINCIPLES_PATH
+        ),
+        format!("Commit the new files: git add {}", tracked.join(" ")),
+    ];
+    (status, next)
+}
+
 /// `text` with the agengo section added at the end, or replaced in place if
 /// it is already there.
 fn with_section(text: &str) -> String {

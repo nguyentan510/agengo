@@ -324,6 +324,18 @@ fn agy_permission_check(settings: Option<&Path>) -> (Level, String) {
     )
 }
 
+/// The name a passed check goes under in the short form.
+fn group_name(code: &str) -> &'static str {
+    match code {
+        "environment" => "Machine",
+        "git" | "git-identity" | "repository" | "working-tree" => "Git",
+        "init-file" => "agengo files",
+        "agent-found" | "agent-selection" | "agent-login" | "api-key-in-environment" => "Agent",
+        "sandbox" => "Sandbox",
+        _ => "Other",
+    }
+}
+
 /// Print every check; returns whether none failed.
 /// A stable name for what a check is about, so a coding agent can act on it
 /// without matching prose.
@@ -360,7 +372,7 @@ fn code_for(text: &str) -> &'static str {
 
 /// Print every check; returns whether none failed. With `json` the checks go
 /// out as one JSON object, which `agengo doctor --json` documents.
-pub fn report(cwd: &Path, json: bool) -> Result<bool> {
+pub fn report(cwd: &Path, json: bool, verbose: bool) -> Result<bool> {
     let mut ready = true;
     let found = checks(cwd);
     let level_name = |level: &Level| match level {
@@ -389,18 +401,38 @@ pub fn report(cwd: &Path, json: bool) -> Result<bool> {
         );
         return Ok(ready);
     }
-    println!("[DOCTOR] agengo readiness");
-    for (level, text) in &found {
-        println!("- [{}] {text}", level_name(level));
-    }
-    println!(
-        "- {}",
-        if ready {
-            "Ready. Describe what you want built to your coding agent, or write a plan and run `agengo run`."
-        } else {
-            "Fix the failed checks above, then run `agengo doctor` again."
+    let closing = if ready {
+        "Ready. Describe what you want built to your coding agent, or write a plan and run `agengo run`."
+    } else {
+        "Fix the failed checks above, then run `agengo doctor` again."
+    };
+    if verbose {
+        println!("[DOCTOR] agengo readiness");
+        for (level, text) in &found {
+            println!("- [{}] {text}", level_name(level));
         }
-    );
+        println!("- {closing}");
+        return Ok(ready);
+    }
+    // Short form: the checks that passed become one line of group names; only
+    // what needs a look is spelled out.
+    let mut passed: Vec<&str> = Vec::new();
+    for (level, text) in &found {
+        if *level == Level::Ok {
+            let group = group_name(code_for(text));
+            if !passed.contains(&group) {
+                passed.push(group);
+            }
+        }
+    }
+    println!("agengo doctor");
+    if !passed.is_empty() {
+        println!("  ✓ OK  {}", passed.join(", "));
+    }
+    for (level, text) in found.iter().filter(|(level, _)| *level != Level::Ok) {
+        println!("  {} {text}", if *level == Level::Fail { "✗" } else { "!" });
+    }
+    println!("{closing} (`--verbose` lists every check)");
     Ok(ready)
 }
 

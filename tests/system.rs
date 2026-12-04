@@ -124,8 +124,8 @@ fn main() -> Result<()> {
         ),
         ("jobs_auto_follows_the_plan", jobs_auto_follows_the_plan),
         (
-            "host_agent_is_used_and_kept_by_init",
-            host_agent_is_used_and_kept_by_init,
+            "host_agent_is_used_but_not_stored_by_init",
+            host_agent_is_used_but_not_stored_by_init,
         ),
         (
             "resume_can_continue_with_another_agent",
@@ -1218,7 +1218,7 @@ fn init_checks_before_it_writes() -> Result<()> {
 fn init_installs_skill_and_runs_record_auth() -> Result<()> {
     let repo = RepoFixture::new("")?;
     fs::write(repo.path("repo/AGENTS.md"), "# Rules\n")?;
-    let first = repo.cli(0, &["init"])?;
+    let first = repo.cli(0, &["init", "--verbose"])?;
     assert!(
         first.contains(".claude/skills/agengo/SKILL.md: created"),
         "{first}"
@@ -1231,7 +1231,7 @@ fn init_installs_skill_and_runs_record_auth() -> Result<()> {
         agents.starts_with("# Rules\n\n<!-- agengo:begin -->"),
         "{agents}"
     );
-    let again = repo.cli(0, &["init"])?;
+    let again = repo.cli(0, &["init", "--verbose"])?;
     assert_eq!(again.matches(": unchanged").count(), 5, "{again}");
     assert!(repo.path("repo/.agengo/plans").is_dir());
 
@@ -1894,7 +1894,7 @@ fn principles_reach_the_agents() -> Result<()> {
         .to_str()
         .context("test executable path is not UTF-8")?;
     let repo = RepoFixture::new("principles")?;
-    let first = repo.cli(0, &["init"])?;
+    let first = repo.cli(0, &["init", "--verbose"])?;
     assert!(first.contains(".agengo/principles.md: created"), "{first}");
     let path = repo.path("repo/.agengo/principles.md");
     let template = fs::read_to_string(&path)?;
@@ -1909,7 +1909,7 @@ fn principles_reach_the_agents() -> Result<()> {
             1,
         ),
     )?;
-    let again = repo.cli(0, &["init"])?;
+    let again = repo.cli(0, &["init", "--verbose"])?;
     assert!(
         again.contains(".agengo/principles.md: unchanged"),
         "{again}"
@@ -2048,9 +2048,9 @@ fn agent_is_chosen_from_what_is_installed() -> Result<()> {
 }
 
 /// Inside Claude Code or Codex the agent running the command is the default
-/// when several are installed, `init` keeps it, and anything the user chose
-/// beats it.
-fn host_agent_is_used_and_kept_by_init() -> Result<()> {
+/// when several are installed, `init` names it without storing it, and
+/// anything the user chose beats it.
+fn host_agent_is_used_but_not_stored_by_init() -> Result<()> {
     let repo = RepoFixture::new("")?;
     let bin = repo.path("bin");
     install_agents(&bin, &["claude", "codex"])?;
@@ -2074,32 +2074,25 @@ fn host_agent_is_used_and_kept_by_init() -> Result<()> {
     )?);
     assert!(shown.contains("Several are installed"), "{shown}");
 
-    // `init` keeps the host for the repository.
+    // `init` says which agent commands will use but writes nothing about it:
+    // the config file is committed and shared, so one person's host must not
+    // choose for everyone.
     let init = repo.cli_with_agents_in(
         &bin,
         &["init", "--skip-checks"],
         &[("CODEX_THREAD_ID", "t-1")],
     )?;
     assert!(init.status.success(), "{}", text_of(&init));
-    assert!(text_of(&init).contains("this repository now uses codex"));
-    assert_eq!(
-        fs::read_to_string(repo.path("repo/.agengo/config.yaml"))?,
-        "agent: codex\n"
-    );
-    // Later, from a plain terminal, the choice still holds.
-    let shown = text_of(&repo.cli_with_agents(&bin, &["agent"])?);
     assert!(
-        shown.contains("Commands will use: codex (.agengo/config.yaml)"),
-        "{shown}"
+        text_of(&init).contains("Agent      codex (the agent running this command)"),
+        "{}",
+        text_of(&init)
     );
-    // A choice the user made is not replaced by a later `init` in another host.
-    let again =
-        repo.cli_with_agents_in(&bin, &["init", "--skip-checks"], &[("CLAUDECODE", "1")])?;
-    assert!(again.status.success(), "{}", text_of(&again));
-    assert_eq!(
-        fs::read_to_string(repo.path("repo/.agengo/config.yaml"))?,
-        "agent: codex\n"
-    );
+    assert!(!repo.path("repo/.agengo/config.yaml").exists());
+    // Later, from a plain terminal with two agents installed, nothing is
+    // chosen for the person.
+    let shown = text_of(&repo.cli_with_agents(&bin, &["agent"])?);
+    assert!(shown.contains("Several are installed"), "{shown}");
     Ok(())
 }
 
