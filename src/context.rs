@@ -11,6 +11,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+/// Integration shas by task id, for the run's integrated tasks.
+type Recorded<'a> = BTreeMap<&'a str, Value>;
+
 pub fn relationships(
     repo: &Repo,
     store: &Store,
@@ -20,22 +23,39 @@ pub fn relationships(
     start: &str,
     rows: &BTreeMap<String, Value>,
 ) -> Result<Value> {
-    let id = task.id.as_str();
     let integrated = store.rows(
         "SELECT task_id,sha FROM integrated_tasks WHERE run_id=?",
         &[&run],
     )?;
-    let recorded: BTreeMap<_, _> = integrated
+    let recorded: Recorded = integrated
         .iter()
         .map(|row| (string_or_empty(&row["task_id"]), row["sha"].clone()))
         .collect();
-    let edge = |other: &Task, key: &str| {
-        other
-            .dependency_context
-            .iter()
-            .find(|edge| edge.task_id == key)
-            .map_or_else(|| json!({}), |edge| json!(edge))
-    };
+    let depends_on = dependencies(repo, task, start, rows, &recorded)?;
+    let (required_by, conflicts_with) = dependents_and_conflicts(task, plan, rows);
+    let related = related_tasks(task, rows, &recorded);
+    Ok(
+        json!({"depends_on":depends_on,"required_by":required_by,"related_to":related,"conflicts_with":conflicts_with}),
+    )
+}
+
+/// What `other` says about its dependency on the task `key`.
+fn edge(other: &Task, key: &str) -> Value {
+    other
+        .dependency_context
+        .iter()
+        .find(|edge| edge.task_id == key)
+        .map_or_else(|| json!({}), |edge| json!(edge))
+}
+
+/// Each task `task` depends on, proven integrated and reachable from `start`.
+fn dependencies(
+    repo: &Repo,
+    task: &Task,
+    start: &str,
+    rows: &BTreeMap<String, Value>,
+    recorded: &Recorded<'_>,
+) -> Result<Vec<Value>> {
     let mut depends_on = Vec::new();
     let mut seen = HashSet::new();
     for dep in task
@@ -53,7 +73,7 @@ pub fn relationships(
         };
         if row["state"] != "integrated" || !reachable {
             return Err(crate::failure::DependencyMissing {
-                task: id.into(),
+                task: task.id.as_str().into(),
                 start: start.into(),
                 dependency: dep.into(),
             }
@@ -66,6 +86,16 @@ pub fn relationships(
         detail["integration_sha"] = sha;
         depends_on.push(detail);
     }
+    Ok(depends_on)
+}
+
+/// The tasks that depend on `task`, and the unfinished ones that own paths it owns.
+fn dependents_and_conflicts(
+    task: &Task,
+    plan: &Plan,
+    rows: &BTreeMap<String, Value>,
+) -> (Vec<Value>, Vec<Value>) {
+    let id = task.id.as_str();
     let mut required_by = Vec::new();
     let mut conflicts_with = Vec::new();
     for other in &plan.tasks {
@@ -91,8 +121,16 @@ pub fn relationships(
             conflicts_with.push(json!({"task_id":other_id,"paths":paths}));
         }
     }
-    let related: Vec<_> = task
-        .related_to
+    (required_by, conflicts_with)
+}
+
+/// The tasks `task` is related to, with their state and, once integrated, a commit.
+fn related_tasks(
+    task: &Task,
+    rows: &BTreeMap<String, Value>,
+    recorded: &Recorded<'_>,
+) -> Vec<Value> {
+    task.related_to
         .iter()
         .map(|edge| {
             let mut reference = json!(edge);
@@ -103,10 +141,7 @@ pub fn relationships(
             }
             reference
         })
-        .collect();
-    Ok(
-        json!({"depends_on":depends_on,"required_by":required_by,"related_to":related,"conflicts_with":conflicts_with}),
-    )
+        .collect()
 }
 
 /// Decisions that apply to the run, and to `task` when given.
