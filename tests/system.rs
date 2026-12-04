@@ -123,6 +123,10 @@ fn main() -> Result<()> {
             agent_is_chosen_from_what_is_installed,
         ),
         (
+            "host_agent_is_used_and_kept_by_init",
+            host_agent_is_used_and_kept_by_init,
+        ),
+        (
             "resume_can_continue_with_another_agent",
             resume_can_continue_with_another_agent,
         ),
@@ -1988,6 +1992,62 @@ fn agent_is_chosen_from_what_is_installed() -> Result<()> {
     repo.cli_with_agents(&bin, &["agent", "use", "auto"])?;
     let shown = text_of(&repo.cli_with_agents(&bin, &["agent"])?);
     assert!(shown.contains("Several are installed"), "{shown}");
+    Ok(())
+}
+
+/// Inside Claude Code or Codex the agent running the command is the default
+/// when several are installed, `init` keeps it, and anything the user chose
+/// beats it.
+fn host_agent_is_used_and_kept_by_init() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let bin = repo.path("bin");
+    install_agents(&bin, &["claude", "codex"])?;
+
+    let shown =
+        text_of(&repo.cli_with_agents_in(&bin, &["agent"], &[("CODEX_THREAD_ID", "t-1")])?);
+    assert!(
+        shown.contains("Commands will use: codex (the agent running this command)"),
+        "{shown}"
+    );
+    let shown = text_of(&repo.cli_with_agents_in(&bin, &["agent"], &[("CLAUDECODE", "1")])?);
+    assert!(
+        shown.contains("Commands will use: claude (the agent"),
+        "{shown}"
+    );
+    // Two agents at once are not guessed.
+    let shown = text_of(&repo.cli_with_agents_in(
+        &bin,
+        &["agent"],
+        &[("CLAUDECODE", "1"), ("CODEX_CI", "1")],
+    )?);
+    assert!(shown.contains("Several are installed"), "{shown}");
+
+    // `init` keeps the host for the repository.
+    let init = repo.cli_with_agents_in(
+        &bin,
+        &["init", "--skip-checks"],
+        &[("CODEX_THREAD_ID", "t-1")],
+    )?;
+    assert!(init.status.success(), "{}", text_of(&init));
+    assert!(text_of(&init).contains("this repository now uses codex"));
+    assert_eq!(
+        fs::read_to_string(repo.path("repo/.agengo/config.yaml"))?,
+        "agent: codex\n"
+    );
+    // Later, from a plain terminal, the choice still holds.
+    let shown = text_of(&repo.cli_with_agents(&bin, &["agent"])?);
+    assert!(
+        shown.contains("Commands will use: codex (.agengo/config.yaml)"),
+        "{shown}"
+    );
+    // A choice the user made is not replaced by a later `init` in another host.
+    let again =
+        repo.cli_with_agents_in(&bin, &["init", "--skip-checks"], &[("CLAUDECODE", "1")])?;
+    assert!(again.status.success(), "{}", text_of(&again));
+    assert_eq!(
+        fs::read_to_string(repo.path("repo/.agengo/config.yaml"))?,
+        "agent: codex\n"
+    );
     Ok(())
 }
 

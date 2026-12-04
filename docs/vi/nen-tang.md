@@ -29,7 +29,7 @@ Các bước 2 đến 6 chưa được kiểm từ đầu đến cuối trên m�
 
 `agy` là chương trình Go. Trên một số máy WSL2, máy chủ DNS ảo (`10.255.255.254`, "DNS tunneling") lỗi với truy vấn của nó trong khi `curl` và `getent` vẫn chạy. Dấu hiệu: đăng nhập báo `token exchange failed ... server misbehaving`, `agy models` timeout, `agy -p` báo `plan model not specified`, và `agengo agent check agy` lỗi hoặc treo. Log trong `~/.gemini/antigravity-cli/log` có dòng `lookup ...googleapis.com on 10.255.255.254:53: server misbehaving`.
 
-Cho Go dùng bộ phân giải của hệ thống bằng cách thêm `export GODEBUG=netdns=cgo` vào `~/.profile` (mở terminal mới sau đó). Biến này chỉ ảnh hưởng chương trình Go. Cách khác là đặt `dnsTunneling=false` dưới `[wsl2]` trong `C:\Users\<tên>\.wslconfig` rồi chạy `wsl --shutdown`, cách này đổi DNS của toàn bộ WSL. Với biến này, `agengo agent check agy` đã qua trên máy thử.
+agengo tự khởi chạy `agy` trên WSL2 với `GODEBUG=netdns=cgo` (và nói một lần), trừ khi bạn đã đặt `GODEBUG`: khi đó dùng giá trị của bạn, kể cả với `--sandbox auto`. Khi tự chạy `agy`, cho Go dùng bộ phân giải của hệ thống bằng cách thêm `export GODEBUG=netdns=cgo` vào `~/.profile` (mở terminal mới sau đó). Biến này chỉ ảnh hưởng chương trình Go. Cách khác là đặt `dnsTunneling=false` dưới `[wsl2]` trong `C:\Users\<tên>\.wslconfig` rồi chạy `wsl --shutdown`, cách này đổi DNS của toàn bộ WSL. Với biến này, `agengo agent check agy` đã qua trên máy thử.
 
 Trong cửa sổ Remote-WSL của Antigravity, agent là `agy` bản Linux do IDE tải về `~/.gemini/bin`; thư mục này mặc định không nằm trên `PATH`, và `PATH` của terminal có thể vẫn liệt kê `agengo` bản Windows trước.
 

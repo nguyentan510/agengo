@@ -200,6 +200,18 @@ pub fn check(mode: Sandbox, agent: &str, support: &Support) -> Result<()> {
     Ok(())
 }
 
+/// Print `text` to stderr the first time `key` is seen in this process.
+pub fn note_once_text(key: &str, text: &str) {
+    use std::sync::Mutex;
+    static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    if let Ok(mut said) = SAID.lock() {
+        if !said.iter().any(|name| name == key) {
+            said.push(key.to_owned());
+            eprintln!("{text}");
+        }
+    }
+}
+
 fn note_once(agent: &str, reason: &str) {
     use std::sync::Mutex;
     static SAID: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -255,6 +267,8 @@ const KEPT: &[&str] = &[
     "WINDIR",
     "DISPLAY",
     "WAYLAND_DISPLAY",
+    // Not a secret; the documented fix for agy's DNS problem on WSL2.
+    "GODEBUG",
 ];
 
 /// Prefixes of variables that belong to the agents themselves or to the
@@ -427,6 +441,18 @@ fn bwrap_args(
     args
 }
 
+/// The folders plan commands may write besides the worktree: those the user
+/// listed, then the package caches of the tools the project files name.
+fn write_folders(listed: &[String], worktree: &Path) -> Vec<String> {
+    let mut folders = listed.to_vec();
+    for detected in crate::detect::cache_dirs(worktree) {
+        if !folders.contains(&detected) {
+            folders.push(detected);
+        }
+    }
+    folders
+}
+
 /// A `setup`, `verify` or other command from the plan. With `sandbox` not
 /// `off` it gets the same short environment as an agent, minus the API keys:
 /// a build or test command has no use for the key that pays for the agent.
@@ -511,7 +537,7 @@ fn plan_command_with(
             home.as_deref(),
             &|path| path.exists(),
             network,
-            &config.sandbox_write,
+            &write_folders(&config.sandbox_write, &worktree),
         ))
         .arg(result.get_program())
         .args(result.get_args())

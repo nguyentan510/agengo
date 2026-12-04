@@ -1245,7 +1245,32 @@ fn init_command(
             println!("- {}", found.text);
         }
     }
-    let changes = init::install(&root, agents_md)?;
+    let mut changes = init::install(&root, agents_md)?;
+    // Run from inside Claude Code or Codex, keep that agent for this
+    // repository so later commands need no choice. Anything the user already
+    // chose (flag, AGENGO_AGENT, config) is left alone.
+    if let Ok(driver::Selection::Chosen {
+        name,
+        source: driver::Source::Host,
+    }) = driver::selection(None, &root)
+    {
+        let existed = root.join(config::PATH).exists();
+        config::set_agent(&root, Some(&name))?;
+        changes.push((
+            config::PATH.to_owned(),
+            if existed {
+                init::Change::Updated
+            } else {
+                init::Change::Created
+            },
+        ));
+        if !json {
+            println!(
+                "[AGENT] init runs inside {name}, so this repository now uses {name} ({}); `agengo agent use NAME` changes it",
+                config::PATH
+            );
+        }
+    }
     let steps = preflight::next_steps(&root, &environment);
     if json {
         emit(true, &findings, &changes, &steps);

@@ -46,7 +46,9 @@ pub fn select(flag: Option<&str>, root: &Path) -> Result<Option<String>> {
             if let Some(line) = crate::config::load(root)?.describe(&name) {
                 eprintln!("agengo: models · {line}");
             }
-            if source == driver::Source::OnlyOneInstalled && name != driver::CLAUDE {
+            if source == driver::Source::Host {
+                eprintln!("agengo: using {name}, the agent running this command (`agengo agent use NAME` or --agent chooses another)");
+            } else if source == driver::Source::OnlyOneInstalled && name != driver::CLAUDE {
                 eprintln!("agengo: using {name}, the only agent installed (`agengo agent use NAME` or --agent chooses another)");
             }
             Ok(agent)
@@ -296,6 +298,17 @@ fn drive(
         prepared.command.current_dir(cwd);
         if config.sandbox != crate::config::Sandbox::Off {
             crate::sandbox::filter_env(&mut prepared.command, &config.sandbox_env);
+        }
+        if crate::platform::agy_needs_system_resolver(
+            &driver.name(),
+            &crate::platform::detect(),
+            std::env::var_os("GODEBUG").is_some(),
+        ) {
+            prepared.command.env("GODEBUG", "netdns=cgo");
+            crate::sandbox::note_once_text(
+                "agy-dns",
+                "agengo: note: on WSL2 agy is started with GODEBUG=netdns=cgo so it can resolve names (set GODEBUG yourself to change this)",
+            );
         }
         if auth == Auth::Subscription {
             for variable in API_KEY_VARIABLES {

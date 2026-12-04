@@ -83,6 +83,19 @@ pub fn boundary_is_container() -> bool {
     std::env::var("AGENGO_BOUNDARY").is_ok_and(|value| value == "container")
 }
 
+/// Whether agy should be started with `GODEBUG=netdns=cgo`. On some WSL2
+/// machines the virtual DNS server fails for the lookups of Go programs while
+/// `curl` and `getent` work, so agy cannot reach Google (docs/platforms.md).
+/// The variable affects only that one process, and a `GODEBUG` the user has
+/// set is never replaced.
+pub fn agy_needs_system_resolver(
+    agent: &str,
+    environment: &Environment,
+    godebug_set: bool,
+) -> bool {
+    agent == "agy" && matches!(environment, Environment::Wsl2(_)) && !godebug_set
+}
+
 /// Whether `path` is on a Windows drive mounted into WSL (`/mnt/c/...`).
 /// Git and builds there are far slower than in the Linux home folder.
 pub fn on_windows_mount(path: &Path) -> bool {
@@ -267,5 +280,23 @@ mod tests {
             doctor_lines(&Environment::Linux, Some(Path::new("/mnt/c/x"))).len(),
             1
         );
+    }
+
+    #[test]
+    fn agy_on_wsl2_gets_the_system_resolver_unless_the_user_chose() {
+        let wsl = Environment::Wsl2(Some("Ubuntu".into()));
+        assert!(agy_needs_system_resolver("agy", &wsl, false));
+        assert!(!agy_needs_system_resolver("agy", &wsl, true));
+        assert!(!agy_needs_system_resolver("codex", &wsl, false));
+        assert!(!agy_needs_system_resolver(
+            "agy",
+            &Environment::Linux,
+            false
+        ));
+        assert!(!agy_needs_system_resolver(
+            "agy",
+            &Environment::MacOs,
+            false
+        ));
     }
 }

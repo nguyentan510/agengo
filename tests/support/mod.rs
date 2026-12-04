@@ -67,15 +67,38 @@ impl RepoFixture {
     /// hold Git, no fixture adapter and no agent variables, and return its
     /// output. `bin` holds the agents that count as installed.
     pub fn cli_with_agents(&self, bin: &Path, args: &[&str]) -> Result<Output> {
+        self.cli_with_agents_in(bin, args, &[])
+    }
+
+    /// As `cli_with_agents`, with `host` variables set: the way Claude Code or
+    /// Codex starts a command. The real environment's own host variables are
+    /// always removed first, so a test never depends on where it runs.
+    pub fn cli_with_agents_in(
+        &self,
+        bin: &Path,
+        args: &[&str],
+        host: &[(&str, &str)],
+    ) -> Result<Output> {
         let mut directories = vec![bin.to_path_buf()];
         directories.extend(system_directories());
         let path = env::join_paths(directories)?;
-        Ok(command(env!("CARGO_BIN_EXE_agengo"), &self.repo())
-            .args(args)
+        let mut cli = command(env!("CARGO_BIN_EXE_agengo"), &self.repo());
+        cli.args(args)
             .env("PATH", path)
-            .env_remove("AGENGO_AGENT")
-            .env("AGENGO_WORKTREES", self.worktrees())
-            .output()?)
+            .env("AGENGO_WORKTREES", self.worktrees());
+        for name in [
+            "AGENGO_AGENT",
+            "CLAUDECODE",
+            "AI_AGENT",
+            "CODEX_THREAD_ID",
+            "CODEX_CI",
+        ] {
+            cli.env_remove(name);
+        }
+        for (name, value) in host {
+            cli.env(name, value);
+        }
+        Ok(cli.output()?)
     }
 
     /// Run the CLI with the fixture adapter and return its raw output.

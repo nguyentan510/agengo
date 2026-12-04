@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Changed
+- **Plan commands in the sandbox can write the package caches of the project's own tools.** On top of `~/.cargo`, `~/.npm` and `~/.cache`, a project with `go.mod`, `pnpm-lock.yaml`, `yarn.lock`, `pom.xml`, a Gradle file or a `Gemfile` also gets `~/go`, `~/.local/share/pnpm`, `~/.yarn`, `~/.m2`, `~/.gradle` or `~/.bundle` when that folder exists, so `setup` and `verify` no longer fail with "permission denied" there. Nothing outside these caches is added; `sandbox_write:` is still the way to add more.
+
+### Fixed
+- **agy on WSL2 can resolve names under the default sandbox.** `--sandbox auto` kept only a short list of environment variables, so a `GODEBUG` set for agy's DNS problem never reached it. `GODEBUG` is now kept, and on WSL2 agengo starts `agy` with `GODEBUG=netdns=cgo` when you have not set it, saying so once.
+
+### Added
+- **The agent running the command is the default.** Run from inside Claude Code (`CLAUDECODE` or `AI_AGENT=claude-code…`) or Codex (`CODEX_THREAD_ID` or `CODEX_CI`), agengo uses that agent when it is installed and nothing else is chosen (`--agent`, `AGENGO_AGENT` and `.agengo/config.yaml` still win). `agengo init` keeps it in `.agengo/config.yaml` when the repository has no choice yet. Both signs together, or neither, change nothing: with several agents installed agengo still asks or stops. Antigravity is not detected yet.
+
 ## 0.5.5 - 2026-12-04
 
 ### Added
