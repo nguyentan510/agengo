@@ -97,6 +97,7 @@ fn main() -> Result<()> {
             usage_is_recorded_per_attempt,
         ),
         ("metrics_all_aggregates_runs", metrics_all_aggregates_runs),
+        ("init_checks_before_it_writes", init_checks_before_it_writes),
         (
             "init_installs_skill_and_runs_record_auth",
             init_installs_skill_and_runs_record_auth,
@@ -1095,6 +1096,47 @@ fn clean_keeps_unfinished_refs() -> Result<()> {
         1,
         "unfinished runs keep their commits"
     );
+    Ok(())
+}
+
+fn init_checks_before_it_writes() -> Result<()> {
+    let bin = env!("CARGO_BIN_EXE_agengo");
+    let run = |dir: &std::path::Path, path: Option<&str>, args: &[&str]| {
+        let mut command = std::process::Command::new(bin);
+        command.current_dir(dir).arg("init").args(args);
+        if let Some(path) = path {
+            command.env("PATH", path);
+        }
+        command.output()
+    };
+    // Outside a repository with no terminal: nothing is written, and the
+    // message names the fix.
+    let dir = tempfile::tempdir()?;
+    let out = run(dir.path(), None, &[])?;
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        text.contains("git init") && text.contains("--git-init"),
+        "{text}"
+    );
+    assert!(!dir.path().join(".agengo").exists());
+    // `--git-init` creates the repository, installs, and warns about the missing commit.
+    let out = run(dir.path(), None, &["--git-init"])?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("no commits yet"), "{text}");
+    assert!(dir.path().join(".agengo/plans/.gitkeep").is_file());
+    // Without git on PATH init stops, even with --skip-checks.
+    let empty = tempfile::tempdir()?;
+    let out = run(empty.path(), Some(""), &["--skip-checks"])?;
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("git is not installed"), "{text}");
     Ok(())
 }
 
