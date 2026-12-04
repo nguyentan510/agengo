@@ -17,6 +17,7 @@ mod integrity;
 mod metrics;
 mod plan;
 mod platform;
+mod preflight;
 mod process;
 mod quality;
 mod sandbox;
@@ -134,6 +135,12 @@ enum Command {
         /// Do not add the agengo section to AGENTS.md.
         #[arg(long)]
         no_agents_md: bool,
+        /// If this folder is not a Git repository, run `git init` here first (without asking).
+        #[arg(long)]
+        git_init: bool,
+        /// Do not stop for problems that can be worked around (old git, bare repository) and print no warnings. A missing git still stops init.
+        #[arg(long)]
+        skip_checks: bool,
     },
     /// Check that git, the repository and a coding agent are ready for a run.
     Doctor {
@@ -868,20 +875,13 @@ fn execution(cli: Cli) -> Result<i32> {
         }
         return Ok(0);
     }
-    if let Command::Init { no_agents_md } = cli.command {
-        let output = process::run(
-            std::process::Command::new("git")
-                .current_dir(&cli.repo)
-                .args(["rev-parse", "--show-toplevel"]),
-            None,
-            None,
-        )?;
-        if !output.status.success() {
-            bail!("agengo init must run inside a Git repository; run `git init` and make a first commit, then try again (`agengo doctor` checks the rest)");
-        }
-        let root = PathBuf::from(String::from_utf8(output.stdout)?.trim_end_matches('\n'));
-        init::report(&root, &init::install(&root, !no_agents_md)?);
-        return Ok(0);
+    if let Command::Init {
+        no_agents_md,
+        git_init,
+        skip_checks,
+    } = cli.command
+    {
+        return init_command(&cli.repo, !no_agents_md, git_init, skip_checks);
     }
     if let Command::Roles { file } = cli.command {
         let roles = contract::profile(file.as_deref())?;
@@ -1116,6 +1116,107 @@ fn main() {
         }
     };
     std::process::exit(code);
+}
+
+/// Whether a person can answer a question on this terminal.
+fn interactive() -> bool {
+    use std::io::IsTerminal;
+    std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
+}
+
+fn top_level(cwd: &std::path::Path) -> Result<Option<PathBuf>> {
+    let output = process::run(
+        process::git_command()
+            .current_dir(cwd)
+            .args(["rev-parse", "--show-toplevel"]),
+        None,
+        None,
+    )?;
+    Ok(output
+        .status
+        .success()
+        .then(|| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim_end_matches('\n'))))
+}
+
+/// `agengo init`: check what init needs, then write the files and say what
+/// is still missing before a run.
+fn init_command(
+    cwd: &std::path::Path,
+    agents_md: bool,
+    git_init: bool,
+    skip_checks: bool,
+) -> Result<i32> {
+    use preflight::Severity;
+    let environment = platform::detect();
+    let stop = |findings: &[preflight::Finding]| {
+        for found in findings.iter().filter(|f| f.severity != Severity::Warn) {
+            eprintln!("agengo: {}", found.text);
+        }
+    };
+    let mut findings = preflight::machine(cwd, &environment);
+    if findings.iter().any(|f| f.severity == Severity::Hard) {
+        stop(&findings);
+        return Ok(1);
+    }
+    let root = match top_level(cwd)? {
+        Some(root) => root,
+        None => {
+            let create = git_init
+                || (interactive() && {
+                    eprint!(
+                        "{} is not a Git repository. Create one here with `git init`? [y/N] ",
+                        cwd.display()
+                    );
+                    let mut answer = String::new();
+                    std::io::stdin().read_line(&mut answer)?;
+                    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+                });
+            if !create {
+                eprintln!(
+                    "agengo: this folder is not a Git repository. Run `git init` (or `agengo init --git-init`), or `cd` into an existing repository, then run `agengo init` again."
+                );
+                return Ok(1);
+            }
+            let output = process::run(
+                process::git_command().current_dir(cwd).args(["init", "-q"]),
+                None,
+                None,
+            )?;
+            if !output.status.success() {
+                bail!(
+                    "git init failed: {}",
+                    String::from_utf8_lossy(&output.stderr).trim()
+                );
+            }
+            println!("[INIT] created a Git repository in {}", cwd.display());
+            top_level(cwd)?.context("git init did not create a repository")?
+        }
+    };
+    findings.extend(preflight::repository(&root, &environment));
+    if !skip_checks {
+        if findings.iter().any(|f| f.severity == Severity::Block) {
+            stop(&findings);
+            eprintln!(
+                "agengo: fix this and run `agengo init` again (`--skip-checks` goes ahead anyway)."
+            );
+            return Ok(1);
+        }
+        if !findings.is_empty() {
+            println!("[PREFLIGHT] things that will matter later (init goes ahead):");
+            for found in &findings {
+                println!("- {}", found.text);
+            }
+        }
+    }
+    init::report(&root, &init::install(&root, agents_md)?);
+    let steps = preflight::next_steps(&root, &environment);
+    if !steps.is_empty() {
+        println!("[READY?] init is done; before the first run:");
+        for (number, step) in steps.iter().enumerate() {
+            println!("{}. {step}", number + 1);
+        }
+    }
+    Ok(0)
 }
 
 #[cfg(test)]
