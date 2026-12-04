@@ -181,6 +181,12 @@ Report the failure to the user and stop. Do not build the plan's tasks
 yourself in this chat instead: the user chose agengo for its isolated builds,
 checks and independent review, and work done here gets none of them.
 
+**Readiness.** When a run cannot start or an agent fails at once, run
+`agengo doctor --json` and `agengo agent check`. Read each check's `level` and
+`code`, and give the user the fix in its `text` word for word. Do not guess a
+setting name or a command: copy the one agengo printed. On WSL2, a warning that
+an agent is a Windows program means the Linux install must come first in `PATH`.
+
 **Authentication.** By default agengo starts agents with the user's
 subscription login and removes API key variables (`ANTHROPIC_API_KEY`,
 `OPENAI_API_KEY` and similar) from their environment, so a stray key in the

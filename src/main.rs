@@ -135,7 +135,11 @@ enum Command {
         no_agents_md: bool,
     },
     /// Check that git, the repository and a coding agent are ready for a run.
-    Doctor,
+    Doctor {
+        /// Print the checks as JSON (level, code and text of each), for a coding agent to read.
+        #[arg(long)]
+        json: bool,
+    },
     /// Show the coding agents installed and which one commands use, or choose one.
     Agent {
         #[command(subcommand)]
@@ -792,8 +796,12 @@ fn execution(cli: Cli) -> Result<i32> {
     if let Command::Plan(args) = cli.command {
         return plan(args, &cli.repo);
     }
-    if let Command::Doctor = cli.command {
-        return Ok(if doctor::report(&cli.repo)? { 0 } else { 1 });
+    if let Command::Doctor { json } = cli.command {
+        return Ok(if doctor::report(&cli.repo, json)? {
+            0
+        } else {
+            1
+        });
     }
     if let Command::Agent { action } = cli.command {
         let repo = Repo::open(&cli.repo)?;
