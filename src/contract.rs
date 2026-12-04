@@ -339,6 +339,162 @@ pub fn validate_version(value: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Check each task's fields and collect the task ids, which must be unique.
+fn known_task_ids(tasks: &[Value]) -> Result<BTreeSet<&str>> {
+    let mut known = BTreeSet::new();
+    for task in tasks {
+        fields(
+            task,
+            "task",
+            &[
+                "id",
+                "goal",
+                "title",
+                "depends",
+                "owns",
+                "acceptance",
+                "setup",
+                "verify",
+                "dependency_context",
+                "related_to",
+            ],
+        )?;
+        let id = text(&task["id"], "task id")?;
+        identifier(id, "task id")?;
+        if !known.insert(id) {
+            bail!("duplicate task id {id}");
+        }
+    }
+    Ok(known)
+}
+
+/// One task as the plan stores it: fields checked, defaults filled in.
+fn normalize_task(task: &Value, known: &BTreeSet<&str>, empty: &Value) -> Result<Value> {
+    let id = string_or_empty(&task["id"]);
+    let owned = strings(&task["owns"], "owns", true)?;
+    for path in array_or_empty(&owned) {
+        scope_path(string_or_empty(path))?;
+    }
+    let depends = strings(optional_list(task, "depends", empty), "depends", false)?;
+    for dep in array_or_empty(&depends) {
+        if !known.contains(string_or_empty(dep)) {
+            bail!("{id} has unknown dependencies: {}", string_or_empty(dep));
+        }
+    }
+    let acceptance = normalized_acceptance(task, id)?;
+    let mut output = json!({
+        "id": id, "goal": text(&task["goal"], "task goal")?, "depends": depends, "owns": owned,
+        "acceptance": acceptance, "setup": commands(optional_list(task, "setup", empty), "setup", false)?,
+        "verify": commands(&task["verify"], "verify", true)?,
+    });
+    if let Some(title) = task.get("title") {
+        output["title"] = json!(text(title, "title")?);
+    }
+    for (field, explanation) in [
+        ("dependency_context", "needed_for"),
+        ("related_to", "reason"),
+    ] {
+        let Some(value) = task.get(field) else {
+            continue;
+        };
+        let relations = value
+            .as_array()
+            .ok_or_else(|| anyhow!("{id}.{field} must be a list"))?;
+        let details = relation_details(relations, field, explanation, id, &depends, known, empty)?;
+        if !details.is_empty() {
+            output[field] = json!(details);
+        }
+    }
+    Ok(output)
+}
+
+/// The acceptance criteria: plain text stays plain text, objects keep their
+/// id and references.
+fn normalized_acceptance(task: &Value, id: &str) -> Result<Vec<Value>> {
+    if !task["acceptance"].is_array() {
+        bail!("{id}.acceptance must be a nonempty list");
+    }
+    let acceptance = criteria(task)?;
+    if acceptance.is_empty() {
+        bail!("{id}.acceptance must be a nonempty list");
+    }
+    Ok(array_or_empty(&task["acceptance"])
+        .iter()
+        .zip(acceptance)
+        .map(|(original, item)| {
+            if original.is_object() {
+                item
+            } else {
+                item["text"].clone()
+            }
+        })
+        .collect())
+}
+
+/// A task's `dependency_context` or `related_to`: each entry names another
+/// task, once, and `dependency_context` names only dependencies.
+fn relation_details(
+    relations: &[Value],
+    field: &str,
+    explanation: &str,
+    id: &str,
+    depends: &Value,
+    known: &BTreeSet<&str>,
+    empty: &Value,
+) -> Result<Vec<Value>> {
+    let mut seen = BTreeSet::new();
+    let mut details = Vec::new();
+    for relation in relations {
+        fields(
+            relation,
+            &format!("{id}.{field}"),
+            &["task_id", explanation, "refs"],
+        )?;
+        let key = text(&relation["task_id"], field)?;
+        let is_dep = array_or_empty(depends)
+            .iter()
+            .any(|dep| string_or_empty(dep) == key);
+        if !known.contains(key)
+            || key == id
+            || !seen.insert(key)
+            || is_dep != (field == "dependency_context")
+        {
+            bail!("{id}.{field} has invalid relation to {key}");
+        }
+        let refs = strings(optional_list(relation, "refs", empty), "refs", false)?;
+        for path in array_or_empty(&refs) {
+            scope_path(string_or_empty(path))?;
+        }
+        details.push(json!({"task_id": key, (explanation): text(&relation[explanation], explanation)?, "refs": refs}));
+    }
+    Ok(details)
+}
+
+/// Every task must be reachable by following dependencies from tasks that
+/// have none.
+fn check_no_dependency_cycle(known: BTreeSet<&str>, normalized: &[Value]) -> Result<()> {
+    let mut unresolved = known;
+    while !unresolved.is_empty() {
+        let ready: Vec<_> = normalized
+            .iter()
+            .filter(|task| {
+                unresolved.contains(string_or_empty(&task["id"]))
+                    && array_or_empty(&task["depends"])
+                        .iter()
+                        .all(|dep| !unresolved.contains(string_or_empty(dep)))
+            })
+            .map(|task| string_or_empty(&task["id"]))
+            .collect();
+        if ready.is_empty() {
+            bail!("dependency cycle affects: {unresolved:?}");
+        }
+        for id in ready {
+            unresolved.remove(id);
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_plan(raw: Value) -> Result<Value> {
     fields(
         &raw,
@@ -371,129 +527,12 @@ pub fn validate_plan(raw: Value) -> Result<Value> {
         .as_array()
         .filter(|items| !items.is_empty())
         .ok_or_else(|| anyhow!("tasks must be a nonempty list"))?;
-    let mut known = BTreeSet::new();
-    for task in tasks {
-        fields(
-            task,
-            "task",
-            &[
-                "id",
-                "goal",
-                "title",
-                "depends",
-                "owns",
-                "acceptance",
-                "setup",
-                "verify",
-                "dependency_context",
-                "related_to",
-            ],
-        )?;
-        let id = text(&task["id"], "task id")?;
-        identifier(id, "task id")?;
-        if !known.insert(id) {
-            bail!("duplicate task id {id}");
-        }
-    }
-    let mut normalized = Vec::new();
-    for task in tasks {
-        let id = string_or_empty(&task["id"]);
-        let owned = strings(&task["owns"], "owns", true)?;
-        for path in array_or_empty(&owned) {
-            scope_path(string_or_empty(path))?;
-        }
-        let depends = strings(optional_list(task, "depends", &empty), "depends", false)?;
-        for dep in array_or_empty(&depends) {
-            if !known.contains(string_or_empty(dep)) {
-                bail!("{id} has unknown dependencies: {}", string_or_empty(dep));
-            }
-        }
-        if !task["acceptance"].is_array() {
-            bail!("{id}.acceptance must be a nonempty list");
-        }
-        let acceptance = criteria(task)?;
-        if acceptance.is_empty() {
-            bail!("{id}.acceptance must be a nonempty list");
-        }
-        let acceptance: Vec<Value> = array_or_empty(&task["acceptance"])
-            .iter()
-            .zip(acceptance)
-            .map(|(original, item)| {
-                if original.is_object() {
-                    item
-                } else {
-                    item["text"].clone()
-                }
-            })
-            .collect();
-        let mut output = json!({
-            "id": id, "goal": text(&task["goal"], "task goal")?, "depends": depends, "owns": owned,
-            "acceptance": acceptance, "setup": commands(optional_list(task, "setup", &empty), "setup", false)?,
-            "verify": commands(&task["verify"], "verify", true)?,
-        });
-        if let Some(title) = task.get("title") {
-            output["title"] = json!(text(title, "title")?);
-        }
-        for (field, explanation) in [
-            ("dependency_context", "needed_for"),
-            ("related_to", "reason"),
-        ] {
-            let Some(value) = task.get(field) else {
-                continue;
-            };
-            let relations = value
-                .as_array()
-                .ok_or_else(|| anyhow!("{id}.{field} must be a list"))?;
-            let mut seen = BTreeSet::new();
-            let mut details = Vec::new();
-            for relation in relations {
-                fields(
-                    relation,
-                    &format!("{id}.{field}"),
-                    &["task_id", explanation, "refs"],
-                )?;
-                let key = text(&relation["task_id"], field)?;
-                let is_dep = array_or_empty(&depends)
-                    .iter()
-                    .any(|dep| string_or_empty(dep) == key);
-                if !known.contains(key)
-                    || key == id
-                    || !seen.insert(key)
-                    || is_dep != (field == "dependency_context")
-                {
-                    bail!("{id}.{field} has invalid relation to {key}");
-                }
-                let refs = strings(optional_list(relation, "refs", &empty), "refs", false)?;
-                for path in array_or_empty(&refs) {
-                    scope_path(string_or_empty(path))?;
-                }
-                details.push(json!({"task_id": key, (explanation): text(&relation[explanation], explanation)?, "refs": refs}));
-            }
-            if !details.is_empty() {
-                output[field] = json!(details);
-            }
-        }
-        normalized.push(output);
-    }
-    let mut unresolved: BTreeSet<_> = known;
-    while !unresolved.is_empty() {
-        let ready: Vec<_> = normalized
-            .iter()
-            .filter(|task| {
-                unresolved.contains(string_or_empty(&task["id"]))
-                    && array_or_empty(&task["depends"])
-                        .iter()
-                        .all(|dep| !unresolved.contains(string_or_empty(dep)))
-            })
-            .map(|task| string_or_empty(&task["id"]))
-            .collect();
-        if ready.is_empty() {
-            bail!("dependency cycle affects: {unresolved:?}");
-        }
-        for id in ready {
-            unresolved.remove(id);
-        }
-    }
+    let known = known_task_ids(tasks)?;
+    let normalized = tasks
+        .iter()
+        .map(|task| normalize_task(task, &known, &empty))
+        .collect::<Result<Vec<_>>>()?;
+    check_no_dependency_cycle(known, &normalized)?;
     let mut result = json!({
         "goal": text(&raw["goal"], "goal")?, "tasks": normalized,
         "setup": commands(optional_list(&raw, "setup", &empty), "setup", false)?,
@@ -627,6 +666,54 @@ mod tests {
         let profile = profile(None)?;
         let instructions = string_or_empty(&profile["roles"]["build"]["instructions"]);
         assert!(instructions.contains("context.last_failure"));
+        Ok(())
+    }
+
+    fn plan_with(tasks: Value) -> Value {
+        json!({"schema_version":1,"goal":"g","final_verify":[["true"]],"tasks":tasks})
+    }
+
+    fn task(id: &str, depends: &[&str]) -> Value {
+        json!({"id":id,"goal":"G","owns":[format!("out/{id}.txt")],"depends":depends,
+            "acceptance":["done"],"verify":[["true"]]})
+    }
+
+    fn rejection(plan: Value) -> String {
+        format!("{:#}", validate_plan(plan).unwrap_err())
+    }
+
+    #[test]
+    fn a_plan_is_rejected_for_each_kind_of_task_mistake() {
+        let duplicate = plan_with(json!([task("a", &[]), task("a", &[])]));
+        assert!(rejection(duplicate).contains("duplicate task id a"));
+        let unknown = plan_with(json!([task("a", &["nope"])]));
+        assert!(rejection(unknown).contains("a has unknown dependencies: nope"));
+        let cycle = plan_with(json!([task("a", &["b"]), task("b", &["a"])]));
+        assert!(rejection(cycle).contains("dependency cycle affects"));
+        let mut bare = task("a", &[]);
+        bare["acceptance"] = json!([]);
+        assert!(
+            rejection(plan_with(json!([bare]))).contains("a.acceptance must be a nonempty list")
+        );
+        let mut related = task("b", &["a"]);
+        related["related_to"] = json!([{"task_id":"a","reason":"why"}]);
+        let plan = plan_with(json!([task("a", &[]), related]));
+        assert!(rejection(plan).contains("b.related_to has invalid relation to a"));
+        let mut stray = task("a", &[]);
+        stray["colour"] = json!("red");
+        assert!(rejection(plan_with(json!([stray]))).contains("colour"));
+    }
+
+    #[test]
+    fn acceptance_text_stays_plain_and_relations_are_kept() -> Result<()> {
+        let mut b = task("b", &["a"]);
+        b["dependency_context"] = json!([{"task_id":"a","needed_for":"the API"}]);
+        let plan = validate_plan(plan_with(json!([task("a", &[]), b])))?;
+        assert_eq!(plan["tasks"][0]["acceptance"], json!(["done"]));
+        assert_eq!(
+            plan["tasks"][1]["dependency_context"],
+            json!([{"task_id":"a","needed_for":"the API","refs":[]}])
+        );
         Ok(())
     }
 }
