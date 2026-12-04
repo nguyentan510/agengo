@@ -9,7 +9,7 @@
 
 [![Rust 1.90+](https://img.shields.io/badge/rust-1.90%2B-orange?logo=rust)](https://www.rust-lang.org)
 [![CI](https://github.com/nguyentan510/agengo/actions/workflows/ci.yml/badge.svg)](https://github.com/nguyentan510/agengo/actions/workflows/ci.yml)
-[![Platform: Linux · macOS · Windows](https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-blue)](#requirements)
+[![Platform: Linux · macOS · Windows (experimental)](https://img.shields.io/badge/platform-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows%20(experimental)-blue)](#requirements)
 [![Claude Code](https://img.shields.io/badge/agent-Claude%20Code-d97757)](https://claude.com/claude-code)
 [![crates.io](https://img.shields.io/crates/v/agengo?logo=rust)](https://crates.io/crates/agengo)
 [![npm](https://img.shields.io/npm/v/agengo?logo=npm)](https://www.npmjs.com/package/agengo)
@@ -94,7 +94,7 @@ Tasks move through `pending → building → ready_review → reviewing → pass
 
 ## Requirements
 
-- Linux, macOS or Windows 10/11. On Windows, Claude Code needs [Git for Windows](https://git-scm.com/downloads/win).
+- Linux (including WSL2 and dev containers) is the reference environment; macOS is supported; native Windows is experimental. See [Platforms](docs/platforms.md).
 - Node.js 14.18+ for the npm package, or Rust/Cargo 1.90+ and a C compiler to build from source. Prebuilt binaries need neither.
 - Git 2.31+ with `user.name` and `user.email` configured.
 - A coding agent on `PATH` and logged in: [Claude Code](https://claude.com/claude-code) (`claude`), Codex (`codex`) or Antigravity (`agy`); or your own adapter passed with `--agent <executable>`. With several installed, run `agengo agent use NAME` once; `agengo config set think.model …` sets a stronger model for planning and review and a cheaper one for building.

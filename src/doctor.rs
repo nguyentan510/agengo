@@ -7,7 +7,8 @@ use crate::process::{git_command, resolve, run};
 use anyhow::Result;
 use std::{ffi::OsStr, fs, path::Path};
 
-enum Level {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
     Ok,
     Warn,
     Fail,
@@ -90,6 +91,11 @@ fn init_files(cwd: &Path, top: &Path) -> Vec<(Level, String)> {
 
 fn checks(cwd: &Path) -> Vec<(Level, String)> {
     let mut out = Vec::new();
+    let top = git(cwd, &["rev-parse", "--show-toplevel"]).map(std::path::PathBuf::from);
+    out.extend(crate::platform::doctor_lines(
+        &crate::platform::detect(),
+        Some(top.as_deref().unwrap_or(cwd)),
+    ));
     match git(cwd, &["--version"]).as_deref().and_then(version) {
         None => out.push((
             Level::Fail,
@@ -193,6 +199,10 @@ fn agent_checks(cwd: &Path, root: &Path) -> Vec<(Level, String)> {
                 Level::Ok,
                 format!("{name}: sandbox available (`--sandbox strict` can use it)"),
             )),
+            crate::sandbox::Support::Boundary(reason) => out.push((
+                Level::Ok,
+                format!("{name}: no sandbox of its own is needed; {reason} (`--sandbox strict` accepts it)"),
+            )),
             crate::sandbox::Support::Unchecked(reason)
             | crate::sandbox::Support::Unavailable(reason) => out.push((
                 Level::Warn,
@@ -231,6 +241,10 @@ fn agent_checks(cwd: &Path, root: &Path) -> Vec<(Level, String)> {
             crate::sandbox::Support::Enforced => out.push((
                 Level::Ok,
                 "claude: sandbox available (`--sandbox auto` or `strict` can use it)".into(),
+            )),
+            crate::sandbox::Support::Boundary(reason) => out.push((
+                Level::Ok,
+                format!("claude: no sandbox of its own is needed; {reason} (`--sandbox strict` accepts it)"),
             )),
             crate::sandbox::Support::Unchecked(reason)
             | crate::sandbox::Support::Unavailable(reason) => out.push((
