@@ -64,6 +64,65 @@ pub fn guess(root: &Path) -> Guess {
     if has(root, "go.mod") {
         add("Go", &["go build ./...", "go test ./..."]);
     }
+    if has(root, "pom.xml") {
+        add("Java (Maven)", &["mvn -q test"]);
+    }
+    if ["build.gradle", "build.gradle.kts"]
+        .iter()
+        .any(|name| has(root, name))
+    {
+        let gradle = if has(root, "gradlew") {
+            "./gradlew"
+        } else {
+            "gradle"
+        };
+        add("Java/Kotlin (Gradle)", &[&format!("{gradle} build")]);
+    }
+    if has(root, "Gemfile") {
+        let test = if has(root, ".rspec") {
+            "bundle exec rspec"
+        } else {
+            "bundle exec rake test"
+        };
+        add("Ruby (Bundler)", &["bundle install", test]);
+    }
+    if let Ok(text) = fs::read_to_string(root.join("composer.json")) {
+        let has_test = serde_json::from_str::<serde_json::Value>(&text)
+            .ok()
+            .is_some_and(|json| json["scripts"].get("test").is_some());
+        let mut commands = vec!["composer install"];
+        if has_test {
+            commands.push("composer test");
+        }
+        add("PHP (Composer)", &commands);
+    }
+    let dotnet = fs::read_dir(root).is_ok_and(|entries| {
+        entries.filter_map(Result::ok).any(|entry| {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            name.ends_with(".sln") || name.ends_with(".csproj")
+        })
+    });
+    if dotnet {
+        add(".NET", &["dotnet build", "dotnet test"]);
+    }
+    // A Makefile or justfile says how the project is built better than a
+    // guess from the language: offer its `build`, `test` and `lint` targets.
+    for (file, runner) in [("Makefile", "make"), ("justfile", "just")] {
+        if let Ok(text) = fs::read_to_string(root.join(file)) {
+            let targets: Vec<String> = ["build", "test", "lint"]
+                .into_iter()
+                .filter(|target| {
+                    text.lines()
+                        .any(|line| line.starts_with(&format!("{target}:")))
+                })
+                .map(|target| format!("{runner} {target}"))
+                .collect();
+            if !targets.is_empty() {
+                let refs: Vec<&str> = targets.iter().map(String::as_str).collect();
+                add(file, &refs);
+            }
+        }
+    }
     found
 }
 
@@ -175,6 +234,47 @@ mod tests {
                 "~/.bundle"
             ]
         );
+    }
+
+    #[test]
+    fn detects_more_build_systems() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
+        write("pom.xml", "");
+        write("build.gradle", "");
+        write("gradlew", "");
+        write("Gemfile", "");
+        write(".rspec", "");
+        write("composer.json", r#"{"scripts":{"test":"phpunit"}}"#);
+        write("App.csproj", "");
+        write("Makefile", "build:\n\tcc x.c\ntest:\n\t./t\nclean:\n");
+        write("justfile", "lint:\n  true\n");
+        let found = guess(dir.path());
+        assert_eq!(
+            found.stack,
+            [
+                "Java (Maven)",
+                "Java/Kotlin (Gradle)",
+                "Ruby (Bundler)",
+                "PHP (Composer)",
+                ".NET",
+                "Makefile",
+                "justfile"
+            ]
+        );
+        for command in [
+            "mvn -q test",
+            "./gradlew build",
+            "bundle exec rspec",
+            "composer test",
+            "dotnet test",
+            "make build",
+            "make test",
+            "just lint",
+        ] {
+            assert!(found.commands.iter().any(|c| c == command), "{command}");
+        }
+        assert!(!found.commands.iter().any(|c| c == "make clean"));
     }
 
     #[test]
