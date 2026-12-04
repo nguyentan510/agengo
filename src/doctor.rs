@@ -184,8 +184,18 @@ fn agent_checks(cwd: &Path, root: &Path) -> Vec<(Level, String)> {
         Ok(Selection::Chosen { name, .. }) => name == driver::CLAUDE,
         _ => false,
     };
+    let environment = crate::platform::detect();
     for name in &installed {
         let program = driver::program(name).unwrap_or_else(|| name.clone());
+        if let Some(path) = resolve(OsStr::new(&program), cwd) {
+            if crate::platform::is_windows_program_in_wsl(&environment, &path) {
+                out.push((
+                    Level::Warn,
+                    crate::platform::windows_program_warning(name, &path),
+                ));
+                continue;
+            }
+        }
         match program_version(&program, cwd) {
             Some(version) if name != driver::CLAUDE => {
                 out.push((Level::Ok, format!("{name}: found on PATH ({version})")))

@@ -6,6 +6,8 @@
 - **`agengo doctor` names your environment and its support level.** Linux, WSL2 and dev containers are the reference environment, macOS is supported, native Windows is experimental (a warning, never a refusal). It also warns when a WSL2 repository sits on a Windows drive (`/mnt/c/...`). See [Platforms](docs/platforms.md).
 - **`AGENGO_BOUNDARY=container`** declares that the run is inside a container that is the boundary. `--sandbox strict` then accepts agents and plan commands it cannot sandbox itself, and agengo no longer asks Claude Code to start a sandbox that cannot run there. The sample dev container sets it.
 
+- **`agengo doctor` warns when an agent in WSL2 is really a Windows program.** WSL puts the Windows folders on `PATH`, so `claude`, `codex` or `agy` can resolve to the Windows one (a `/mnt/c/...` path or an `.exe`), with its own login and no Linux sandbox. The warning says how to put the Linux install first.
+
 ### Changed
 - **The sandbox check now starts bubblewrap instead of looking for it on `PATH`.** A `bwrap` that is installed but cannot run (for example under an AppArmor rule on Ubuntu 24.04) is reported as unavailable, with bubblewrap's message, rather than as ready.
 
