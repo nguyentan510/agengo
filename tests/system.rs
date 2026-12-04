@@ -816,6 +816,10 @@ fn review_request_carries_the_host_check_results() -> Result<()> {
         &json!([{"command":["test", "-f", "out/a.txt"], "exit":0}]),
         "{status:#}"
     );
+    let stats = &reviews[0]["request"]["context"]["diff_stats"];
+    assert_eq!(stats["files"], 1, "{status:#}");
+    assert_eq!(stats["removed"], 0, "{status:#}");
+    assert_eq!(stats["deleted"], json!([]), "{status:#}");
     Ok(())
 }
 
