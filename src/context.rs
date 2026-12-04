@@ -237,6 +237,39 @@ pub fn last_failure(store: &Store, run: &str, task: &str) -> Result<Option<Value
     })))
 }
 
+/// What the host's own run of the task's `verify` commands recorded for
+/// exactly this commit, so a reviewer can build on it instead of rerunning
+/// the checks in its own environment. Only commands still in `verify` count,
+/// and the latest run of each wins. Output is kept for failures only, cut
+/// short.
+pub fn host_checks(store: &Store, run: &str, task: &Task, head: &str) -> Result<Vec<Value>> {
+    let rows = store.rows(
+        "SELECT a.request,a.state,a.result FROM attempts a
+        WHERE a.run_id=? AND a.task_id=? AND a.role='build_verify'
+        AND a.state IN ('ok','failed') AND json_extract(a.request,'$.head')=?
+        ORDER BY a.rowid",
+        &[&run, &task.id.as_str(), &head],
+    )?;
+    let mut latest = BTreeMap::<String, Value>::new();
+    for row in rows {
+        let request = parse(&row["request"])?;
+        let result = parse(&row["result"])?;
+        let mut check = json!({"command":request["command"],"exit":result["exit"]});
+        if row["state"] == "failed" {
+            check["output_tail"] = json!(last_chars(failure_text(&result), HOST_CHECK_CHARS));
+        }
+        latest.insert(request["command"].to_string(), check);
+    }
+    Ok(task
+        .verify
+        .iter()
+        .filter_map(|command| latest.remove(&json!(command).to_string()))
+        .collect())
+}
+
+/// Characters of a failed host check's output shown to a reviewer.
+const HOST_CHECK_CHARS: usize = 2000;
+
 /// Characters of a failed check's output kept for the Builder.
 const LAST_FAILURE_CHARS: usize = 4000;
 
