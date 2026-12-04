@@ -13,6 +13,7 @@
 - **`run` warns when a plan command starts a program that Git ignores** (`.venv/bin/pytest`, `node_modules/.bin/jest`) and the plan has no `setup` command. A clean worktree does not have that file, so the run would stop there.
 
 ### Fixed
+- **Codex's Reviewer and verifier can run `pytest` again.** They ran in `--sandbox read-only`, where Codex has no writable temporary directory, so Python stopped with "No usable temporary directory" and the run blocked, even with `--sandbox off`. They now use `workspace-write` (`.git` stays read-only, the network stays closed); plan and specify stay `read-only`. Measured on WSL2: `read-only` fails with or without `TMPDIR`, `workspace-write` works.
 - **`agengo agent check` says how long it waits (300 seconds) and explains a timeout.** For `agy` on WSL2 it points to DNS tunneling and the `GODEBUG=netdns=cgo` and `dnsTunneling=false` fixes.
 - Shell scripts and the sample dev container files are always checked out with LF line endings. With Git's CRLF conversion on Windows, `init-firewall.sh` failed to start ("No such file or directory" from its shebang) and the firewall never ran.
 

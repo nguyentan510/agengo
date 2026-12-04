@@ -31,6 +31,10 @@ pub struct Template {
     read_only: Vec<String>,
     #[serde(default)]
     read_write: Vec<String>,
+    /// Used instead of `read_only` for `review` and `verify`, which run the
+    /// task's checks and so need a temporary directory.
+    #[serde(default)]
+    run_checks: Vec<String>,
     #[serde(default)]
     extra: Vec<String>,
     /// Added when `--sandbox` is `auto` or `strict`.
@@ -143,6 +147,8 @@ impl Text {
         command.args(&template.command[1..]);
         command.args(if role == "build" {
             &template.read_write
+        } else if matches!(role, "review" | "verify") && !template.run_checks.is_empty() {
+            &template.run_checks
         } else {
             &template.read_only
         });

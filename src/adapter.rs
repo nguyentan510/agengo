@@ -786,10 +786,18 @@ mod tests {
             [
                 "exec",
                 "--sandbox",
-                "read-only",
+                "workspace-write",
                 "--skip-git-repo-check",
                 "-"
             ]
+        );
+        // Roles that only read stay in `read-only`; the Reviewer and verifier
+        // run the task's checks and need a temporary directory.
+        drive_text("codex", &script, "plan", directory.path())?;
+        let args = std::fs::read_to_string(directory.path().join("args2"))?;
+        assert!(
+            args.contains("read-only") && !args.contains("workspace-write"),
+            "{args}"
         );
         let stdin = std::fs::read_to_string(directory.path().join("stdin1"))?;
         let profile = crate::contract::profile(None)?;
@@ -803,7 +811,7 @@ mod tests {
         );
 
         drive_text("codex", &script, "build", directory.path())?;
-        let args = std::fs::read_to_string(directory.path().join("args2"))?;
+        let args = std::fs::read_to_string(directory.path().join("args3"))?;
         assert!(
             args.contains("workspace-write") && !args.contains("read-only"),
             "{args}"
@@ -852,7 +860,7 @@ mod tests {
             [
                 "exec",
                 "--sandbox",
-                "read-only",
+                "workspace-write",
                 "--skip-git-repo-check",
                 "-m",
                 "gpt-big",
