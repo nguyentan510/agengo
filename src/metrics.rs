@@ -144,73 +144,30 @@ pub fn show_all(store: &Store, machine: bool) -> Result<()> {
         "tasks_reviewed":0,"first_review_pass":0,"gate_failures":0});
     let mut models = BTreeMap::<String, Value>::new();
     for listed in store.rows("SELECT id FROM runs ORDER BY rowid", &[])? {
-        let id = string_or_empty(&listed["id"]);
-        let run = store.run(id)?;
-        let report = collect(store, id)?;
-        let reliability = &report["reliability"];
-        // Build and review attempts, as the per-task rows of `metrics RUN` count them.
-        let attempts: i64 = array_or_empty(&report["tasks"])
-            .iter()
-            .filter_map(|row| row["agent_attempts"].as_i64())
-            .sum();
-        let mut row = json!({"run_id":id,"state":run["state"],
-            "tasks":store.plan(&run)?.tasks.len(),"agent_attempts":attempts,
-            "tasks_reviewed":reliability["tasks_reviewed"],
-            "first_review_pass":reliability["first_review_pass"],
-            "gate_failures":reliability["gate_failures"]});
-        put(
-            &mut row,
-            "first_review_pass_rate",
-            reliability["first_review_pass_rate"].as_f64(),
-        );
-        if !report["usage_total"]["cost_usd"].is_null() {
-            row["cost_usd"] = report["usage_total"]["cost_usd"].clone();
-        }
+        let (row, report) = run_row(store, string_or_empty(&listed["id"]))?;
         combined["runs"] = json!(runs.len() + 1);
-        for key in [
-            "tasks",
-            "agent_attempts",
-            "tasks_reviewed",
-            "first_review_pass",
-            "gate_failures",
-            "cost_usd",
-        ] {
-            add(&mut combined, key, &row[key]);
-        }
-        for model in array_or_empty(&reliability["by_model"]) {
-            let item = models.entry(model["model"].to_string()).or_insert_with(|| {
-                json!({"model":model["model"],"runs":0,"attempts":0,
-                        "tasks_first_built":0,"tasks_reviewed":0,"first_review_pass":0})
-            });
-            add(item, "runs", &json!(1));
-            for key in [
-                "attempts",
-                "cost_usd",
-                "tasks_first_built",
+        add_all(
+            &mut combined,
+            &row,
+            &[
+                "tasks",
+                "agent_attempts",
                 "tasks_reviewed",
                 "first_review_pass",
-            ] {
-                add(item, key, &model[key]);
-            }
+                "gate_failures",
+                "cost_usd",
+            ],
+        );
+        for model in array_or_empty(&report["reliability"]["by_model"]) {
+            add_model(&mut models, model);
         }
         runs.push(row);
     }
-    let pass_rate = |row: &mut Value| {
-        let (passed, reviewed) = (
-            row["first_review_pass"].as_u64().unwrap_or_default(),
-            row["tasks_reviewed"].as_u64().unwrap_or_default(),
-        );
-        put(
-            row,
-            "first_review_pass_rate",
-            rate(passed as usize, reviewed as usize),
-        );
-    };
-    pass_rate(&mut combined);
+    add_pass_rate(&mut combined);
     let by_model: Vec<Value> = models
         .into_values()
         .map(|mut item| {
-            pass_rate(&mut item);
+            add_pass_rate(&mut item);
             item
         })
         .collect();
@@ -223,6 +180,76 @@ pub fn show_all(store: &Store, machine: bool) -> Result<()> {
         );
         return Ok(());
     }
+    print_all(&runs, &combined, &by_model);
+    Ok(())
+}
+
+/// The summary row of one run in `metrics --all`, and the run's full report.
+fn run_row(store: &Store, id: &str) -> Result<(Value, Value)> {
+    let run = store.run(id)?;
+    let report = collect(store, id)?;
+    let reliability = &report["reliability"];
+    // Build and review attempts, as the per-task rows of `metrics RUN` count them.
+    let attempts: i64 = array_or_empty(&report["tasks"])
+        .iter()
+        .filter_map(|row| row["agent_attempts"].as_i64())
+        .sum();
+    let mut row = json!({"run_id":id,"state":run["state"],
+        "tasks":store.plan(&run)?.tasks.len(),"agent_attempts":attempts,
+        "tasks_reviewed":reliability["tasks_reviewed"],
+        "first_review_pass":reliability["first_review_pass"],
+        "gate_failures":reliability["gate_failures"]});
+    put(
+        &mut row,
+        "first_review_pass_rate",
+        reliability["first_review_pass_rate"].as_f64(),
+    );
+    if !report["usage_total"]["cost_usd"].is_null() {
+        row["cost_usd"] = report["usage_total"]["cost_usd"].clone();
+    }
+    Ok((row, report))
+}
+
+/// Add each of `keys` from `row` into `total`.
+fn add_all(total: &mut Value, row: &Value, keys: &[&str]) {
+    for key in keys {
+        add(total, key, &row[*key]);
+    }
+}
+
+/// Count one run's figures for a model into the per-model totals.
+fn add_model(models: &mut BTreeMap<String, Value>, model: &Value) {
+    let item = models.entry(model["model"].to_string()).or_insert_with(|| {
+        json!({"model":model["model"],"runs":0,"attempts":0,
+                "tasks_first_built":0,"tasks_reviewed":0,"first_review_pass":0})
+    });
+    add(item, "runs", &json!(1));
+    add_all(
+        item,
+        model,
+        &[
+            "attempts",
+            "cost_usd",
+            "tasks_first_built",
+            "tasks_reviewed",
+            "first_review_pass",
+        ],
+    );
+}
+
+fn add_pass_rate(row: &mut Value) {
+    let (passed, reviewed) = (
+        row["first_review_pass"].as_u64().unwrap_or_default(),
+        row["tasks_reviewed"].as_u64().unwrap_or_default(),
+    );
+    put(
+        row,
+        "first_review_pass_rate",
+        rate(passed as usize, reviewed as usize),
+    );
+}
+
+fn print_all(runs: &[Value], combined: &Value, by_model: &[Value]) {
     println!("[METRICS] all runs");
     let line = |label: String, row: &Value| {
         let cost = cost_suffix(&row["cost_usd"]);
@@ -236,18 +263,15 @@ pub fn show_all(store: &Store, machine: bool) -> Result<()> {
             row["gate_failures"]
         );
     };
-    for row in &runs {
-        line(
-            format!(
-                "Run {} ({})",
-                string_or_empty(&row["run_id"]),
-                string_or_empty(&row["state"])
-            ),
-            row,
+    for row in runs {
+        let (id, state) = (
+            string_or_empty(&row["run_id"]),
+            string_or_empty(&row["state"]),
         );
+        line(format!("Run {id} ({state})"), row);
     }
-    line(format!("Combined · {} runs", combined["runs"]), &combined);
-    for row in &by_model {
+    line(format!("Combined · {} runs", combined["runs"]), combined);
+    for row in by_model {
         let model = row["model"].as_str().unwrap_or("unknown model");
         let cost = cost_suffix(&row["cost_usd"]);
         println!(
@@ -259,7 +283,6 @@ pub fn show_all(store: &Store, machine: bool) -> Result<()> {
             percent(&row["first_review_pass_rate"])
         );
     }
-    Ok(())
 }
 
 /// `part/whole`, or `None` so a rate with no denominator is omitted.
