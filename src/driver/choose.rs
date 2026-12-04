@@ -160,9 +160,74 @@ pub fn use_agent(root: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The agent name a run stored: nothing means Claude Code, a path means the
+/// file name without its extension (`/usr/bin/codex` and `codex.exe` are
+/// `codex`).
+pub fn stored_name(stored: Option<&str>) -> String {
+    stored.map_or_else(
+        || CLAUDE.to_owned(),
+        |path| {
+            Path::new(path).file_stem().map_or_else(
+                || path.to_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        },
+    )
+}
+
+/// What `resume` says when it continues a run with the agent the run started
+/// with and that is not the agent commands would use now.
+pub fn resume_note(run: &str, stored: Option<&str>, current: &str) -> Option<String> {
+    let pinned = stored_name(stored);
+    (pinned != current).then(|| {
+        format!(
+            "agengo: run {run} started with {pinned} and keeps using it; the agent chosen now is {current}. Continue with {current} instead: agengo resume {run} --agent {current}"
+        )
+    })
+}
+
+/// What `agent use` says about runs that are not finished and started with
+/// another agent: choosing an agent only affects new runs.
+pub fn pinned_runs_note(runs: &[(String, Option<String>)], chosen: &str) -> Option<String> {
+    let other: Vec<String> = runs
+        .iter()
+        .filter(|(_, agent)| stored_name(agent.as_deref()) != chosen)
+        .map(|(id, agent)| format!("{id} ({})", stored_name(agent.as_deref())))
+        .collect();
+    (!other.is_empty()).then(|| {
+        format!(
+            "agengo: unfinished runs keep the agent they started with: {}. `agengo resume ID --agent {chosen}` moves one to {chosen}",
+            other.join(", ")
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_that_keeps_another_agent_is_called_out() {
+        assert_eq!(stored_name(None), "claude");
+        assert_eq!(stored_name(Some("/usr/bin/codex")), "codex");
+        assert_eq!(stored_name(Some("C:/tools/agy.exe")), "agy");
+        assert!(resume_note("demo", None, "claude").is_none());
+        let note = resume_note("demo", Some("/usr/bin/agy"), "codex").unwrap();
+        assert!(
+            note.contains("started with agy") && note.contains("resume demo --agent codex"),
+            "{note}"
+        );
+        let runs = vec![
+            ("a".to_owned(), None),
+            ("b".to_owned(), Some("/bin/codex".to_owned())),
+        ];
+        let note = pinned_runs_note(&runs, "codex").unwrap();
+        assert!(
+            note.contains("a (claude)") && !note.contains("b ("),
+            "{note}"
+        );
+        assert!(pinned_runs_note(&runs[1..], "codex").is_none());
+    }
 
     fn names(items: &[&str]) -> Vec<String> {
         items.iter().map(|name| (*name).to_owned()).collect()
