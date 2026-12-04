@@ -67,6 +67,15 @@ pub fn select(flag: Option<&str>, root: &Path) -> Result<Option<String>> {
     }
 }
 
+/// Refuse `--sandbox strict` before any work starts when the chosen agent's
+/// sandbox cannot be enforced here, instead of at its first attempt. Other
+/// modes only print the usual one-time note, as at the first attempt.
+pub fn check_sandbox(agent: Option<&str>, root: &Path) -> Result<()> {
+    let config = crate::config::load(root)?;
+    let driver = driver::for_agent(agent);
+    crate::sandbox::check(config.sandbox, &driver.name(), &driver.sandbox_support())
+}
+
 /// Several agents are installed and none is chosen. At a terminal, ask once
 /// and keep the answer in `.agengo/config.yaml`; otherwise stop, because
 /// nobody can answer, and print the command that settles it.

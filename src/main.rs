@@ -397,6 +397,7 @@ fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
         let repo = Repo::open(cwd)?;
         let profile = contract::profile(args.roles.as_deref())?;
         let agent = adapter::select(args.agent.as_deref(), &repo.root)?;
+        adapter::check_sandbox(agent.as_deref(), &repo.root)?;
         let mut request = json!({"schema_version":1,"role":"plan","context":args.context,
             "principles":spec::principles_or_note(&repo.root)?});
         let mut spec_ref = None;
@@ -693,6 +694,7 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
     let spec_body = checked_spec(&plan, repo)?;
     let profile = contract::profile(args.roles.as_deref())?;
     let agent = adapter::select(args.agent.as_deref(), &repo.root)?;
+    adapter::check_sandbox(agent.as_deref(), &repo.root)?;
     agent_check::warn_if_unchecked(&repo.data, agent.as_deref());
     let mode = match args.builder_handoff {
         Some(Handoff::Commit) => "commit",
