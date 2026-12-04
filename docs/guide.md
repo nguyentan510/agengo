@@ -161,7 +161,7 @@ The mode is stored with the run, so `resume` uses the same one. Runs started bef
 
 ## Running in a container
 
-For untrusted code or agents, or on Windows where Claude Code has no sandbox of its own, run agengo inside a container or VM. The container is then the boundary: it holds the repository, the agents' logins and nothing else from your machine, and a firewall limits where it can send data. That covers every agent, including Codex and `agy`, and the plan commands, which `--sandbox` does not confine.
+For untrusted code or agents, or on Windows where Claude Code has no sandbox of its own, run agengo inside a container or VM. The container is then the boundary: it holds the repository, the agents' logins and nothing else from your machine, and a firewall limits where it can send data. That covers every agent, including Codex and `agy`, and the plan commands on systems where `--sandbox` cannot confine them (macOS, native Windows).
 
 [docs/devcontainer](devcontainer/README.md) holds a sample: a `Dockerfile`, a `devcontainer.json` and a firewall script that allows only GitHub and a short list of hosts. Copy it to `.devcontainer/` and add your toolchain. Inside it, `--sandbox auto` is still worth using for the short environment it passes to agents and plan commands; Claude Code's own sandbox does not start in an unprivileged container, so `auto` says so once. A container does not make a hostile repository safe: anything inside it, including the agent logins in its volumes, is still reachable by the agent.
 
