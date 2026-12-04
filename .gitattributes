@@ -1,3 +1,5 @@
 assets/src/** linguist-vendored
 specs/skill/** text eol=lf
 specs/principles-template.md text eol=lf
+*.sh text eol=lf
+docs/devcontainer/** text eol=lf
