@@ -54,8 +54,6 @@ pub struct Template {
     #[serde(default)]
     effort_map: BTreeMap<String, String>,
     reply: String,
-    #[allow(dead_code)]
-    login: String,
     #[serde(default)]
     pub experimental: bool,
 }
