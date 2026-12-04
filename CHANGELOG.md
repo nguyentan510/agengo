@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- **`run --jobs auto`** runs as many tasks at once as the plan allows (by `depends` and `owns`), the machine has cores for, and at most 4, and prints what it chose. Without `--jobs` the default stays 1, and a plan that allows more says so and names `--jobs auto`.
+
 ### Changed
 - **Plan commands in the sandbox can write the package caches of the project's own tools.** On top of `~/.cargo`, `~/.npm` and `~/.cache`, a project with `go.mod`, `pnpm-lock.yaml`, `yarn.lock`, `pom.xml`, a Gradle file or a `Gemfile` also gets `~/go`, `~/.local/share/pnpm`, `~/.yarn`, `~/.m2`, `~/.gradle` or `~/.bundle` when that folder exists, so `setup` and `verify` no longer fail with "permission denied" there. Nothing outside these caches is added; `sandbox_write:` is still the way to add more.
 
