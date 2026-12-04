@@ -9,7 +9,7 @@ How to use agengo: install it, run it the first time, turn an idea into a spec, 
 - Linux (including WSL2 and dev containers), macOS, or, experimentally, Windows 10/11; see [Platforms](platforms.md). On native Windows, Claude Code needs [Git for Windows](https://git-scm.com/downloads/win), and deep checkouts such as `node_modules` work best with `git config --global core.longpaths true` (agengo sets it for its own Git commands, not for the agents').
 - To build from source only: Rust/Cargo 1.90+ and a C compiler (for the bundled SQLite).
 - Git 2.31+ with `user.name` and `user.email` configured.
-- Under WSL, keep repositories in your Linux home directory rather than `/tmp`: WSL shuts down when it has been idle for a while and may clear `/tmp`, taking the run state in `.git/agent-flow/` with it.
+- Under WSL, keep repositories in your Linux home directory rather than `/tmp`: WSL shuts down when it has been idle for a while and may clear `/tmp`, taking the run state in `.git/agent-flow/` with it. Do not use `/mnt/c` either: in a trial of this repository `git status` took about 0.5 s there against 0.01 s in the Linux home, and `cargo test` two to six times longer. Put the Linux agent binaries first on `PATH`: WSL appends the Windows `PATH`, so `claude`, `codex` or `agy` can resolve to a Windows build (`agy` has no Linux build).
 - One of:
   - [Claude Code](https://claude.com/claude-code), Codex or Antigravity on `PATH` and logged in (see [Choosing the agent](reference.md#choosing-the-agent)); or
   - your own adapter passed with `--agent <executable>` (see [Adapter protocol](reference.md#adapter-protocol)).

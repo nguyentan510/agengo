@@ -19,7 +19,7 @@ Requirements: Rust 1.90 or newer (`rust-version` in `Cargo.toml`), Git 2.31+, an
 ## How a change goes in
 
 - Branch from `main` and open a pull request. `main` is protected: changes arrive through a pull request and only squash merges are allowed.
-- The required check is `ci-ok`. It collects the Linux and Windows jobs (formatting, clippy, tests, MSRV, dependency audit). macOS runs on pushes to `main`, weekly and on demand, not on pull requests.
+- The required check is `ci-ok`. It collects the jobs (formatting, clippy, tests, MSRV, dependency audit, and a Linux job that starts bubblewrap for real). Linux is the reference environment and runs on every pull request. macOS and Windows run on pushes to `main`, weekly, on demand, and on a pull request that touches code that differs per operating system (processes, executable lookup, integrity, the sandbox, drivers, tests, `Cargo.*` or this workflow). See [Platforms](docs/platforms.md).
 - The pull request template asks what changed, how it was checked and whether an agengo run produced it. Add the `agengo:auto-merge` label only for changes that are safe to merge as soon as `ci-ok` passes (docs, plans, patch updates), never for `src/`, `.github/`, `deny.toml` or `dist-workspace.toml`.
 - Add a line to the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md) for anything a user can notice.
 
