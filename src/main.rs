@@ -1,5 +1,6 @@
 mod adapter;
 mod agent;
+mod agent_check;
 mod config;
 mod context;
 mod contract;
@@ -164,6 +165,8 @@ enum ConfigAction {
 enum AgentAction {
     /// Use NAME (claude, codex, agy or the path of a custom adapter) in this repository; `auto` uses the only agent installed again.
     Use { name: String },
+    /// Ask the agent (NAME, or the one chosen) to write a file and run a command in a scratch repository, the way a run needs it, and say what it could not do.
+    Check { name: Option<String> },
 }
 
 #[derive(Args)]
@@ -647,6 +650,7 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
     let spec_body = checked_spec(&plan, repo)?;
     let profile = contract::profile(args.roles.as_deref())?;
     let agent = adapter::select(args.agent.as_deref(), &repo.root)?;
+    agent_check::warn_if_unchecked(&repo.data, agent.as_deref());
     let mode = match args.builder_handoff {
         Some(Handoff::Commit) => "commit",
         Some(Handoff::Worktree) => "worktree",
@@ -795,6 +799,10 @@ fn execution(cli: Cli) -> Result<i32> {
         let repo = Repo::open(&cli.repo)?;
         match action {
             None => driver::show(&repo.root)?,
+            Some(AgentAction::Check { name }) => {
+                let passed = agent_check::run_check(&repo.root, &repo.data, name.as_deref())?;
+                return Ok(i32::from(!passed));
+            }
             Some(AgentAction::Use { name }) => {
                 driver::use_agent(&repo.root, &name)?;
                 if name != "auto" && repo.data.join("state.sqlite3").exists() {
