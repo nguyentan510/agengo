@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.7 - 2026-12-04
+
 ### Changed
 - **A check that runs out of time asks you instead of the Builder.** A `setup` or `verify` command that exceeds `--timeout` blocks the task with an `action` request (raise `--timeout` or shorten the check) instead of counting as a failed check for the Builder to fix, and no new build is spent. The timeout is a typed error, not message text.
 - **Slow checks are visible.** `context.host_checks` carries each check's `duration_ms`, and a check that passes after using 80% or more of `--timeout` is reported as an event while it still passes.
