@@ -14,103 +14,148 @@ fn has(root: &Path, name: &str) -> bool {
     root.join(name).is_file()
 }
 
-pub fn guess(root: &Path) -> Guess {
-    let mut found = Guess::default();
-    let mut add = |stack: &str, commands: &[&str]| {
-        found.stack.push(stack.to_owned());
-        found
-            .commands
-            .extend(commands.iter().map(|c| (*c).to_owned()));
-    };
-    if has(root, "Cargo.toml") {
-        add(
-            "Rust (Cargo)",
-            &["cargo build", "cargo test", "cargo clippy --all-targets"],
-        );
-    }
-    if let Ok(text) = fs::read_to_string(root.join("package.json")) {
-        let manager = if has(root, "pnpm-lock.yaml") {
-            "pnpm"
-        } else if has(root, "yarn.lock") {
-            "yarn"
-        } else {
-            "npm"
-        };
-        let scripts = serde_json::from_str::<serde_json::Value>(&text)
-            .ok()
-            .and_then(|json| json.get("scripts").cloned());
-        let mut commands = vec![format!("{manager} install")];
-        for name in ["build", "test", "lint"] {
-            if scripts.as_ref().is_some_and(|s| s.get(name).is_some()) {
-                commands.push(format!("{manager} run {name}"));
-            }
-        }
-        let refs: Vec<&str> = commands.iter().map(String::as_str).collect();
-        add(&format!("Node.js ({manager})"), &refs);
-    }
-    if has(root, "pyproject.toml") || has(root, "requirements.txt") {
-        let pytest = ["pyproject.toml", "requirements.txt"]
+/// A stack found in a project and the commands it suggests.
+type Detected = (String, Vec<String>);
+
+fn detected(stack: &str, commands: &[&str]) -> Option<Detected> {
+    Some((
+        stack.to_owned(),
+        commands
             .iter()
-            .any(|f| fs::read_to_string(root.join(f)).is_ok_and(|t| t.contains("pytest")));
-        add(
-            "Python 3",
-            &[if pytest {
-                "python3 -m pytest"
-            } else {
-                "python3 -m unittest discover"
-            }],
-        );
+            .map(|command| (*command).to_owned())
+            .collect(),
+    ))
+}
+
+/// Read a JSON file in the project root; `None` when it is missing, and
+/// `Some(Null)` when it is not valid JSON.
+fn read_json(root: &Path, name: &str) -> Option<serde_json::Value> {
+    let text = fs::read_to_string(root.join(name)).ok()?;
+    Some(serde_json::from_str(&text).unwrap_or(serde_json::Value::Null))
+}
+
+pub fn guess(root: &Path) -> Guess {
+    let stacks: [fn(&Path) -> Option<Detected>; 9] = [
+        rust, node, python, go, maven, gradle, bundler, composer, dotnet,
+    ];
+    let mut found = Guess::default();
+    let detected = stacks
+        .iter()
+        .filter_map(|detect| detect(root))
+        .chain(build_files(root));
+    for (stack, commands) in detected {
+        found.stack.push(stack);
+        found.commands.extend(commands);
     }
-    if has(root, "go.mod") {
-        add("Go", &["go build ./...", "go test ./..."]);
+    found
+}
+
+fn rust(root: &Path) -> Option<Detected> {
+    has(root, "Cargo.toml").then_some(())?;
+    detected(
+        "Rust (Cargo)",
+        &["cargo build", "cargo test", "cargo clippy --all-targets"],
+    )
+}
+
+fn node(root: &Path) -> Option<Detected> {
+    let package = read_json(root, "package.json")?;
+    let manager = if has(root, "pnpm-lock.yaml") {
+        "pnpm"
+    } else if has(root, "yarn.lock") {
+        "yarn"
+    } else {
+        "npm"
+    };
+    let mut commands = vec![format!("{manager} install")];
+    for name in ["build", "test", "lint"] {
+        if package["scripts"].get(name).is_some() {
+            commands.push(format!("{manager} run {name}"));
+        }
     }
-    if has(root, "pom.xml") {
-        let maven = if has(root, "mvnw") { "./mvnw" } else { "mvn" };
-        add("Java (Maven)", &[&format!("{maven} -q test")]);
+    Some((format!("Node.js ({manager})"), commands))
+}
+
+fn python(root: &Path) -> Option<Detected> {
+    if !has(root, "pyproject.toml") && !has(root, "requirements.txt") {
+        return None;
     }
-    if ["build.gradle", "build.gradle.kts"]
+    let pytest = ["pyproject.toml", "requirements.txt"]
+        .iter()
+        .any(|f| fs::read_to_string(root.join(f)).is_ok_and(|t| t.contains("pytest")));
+    detected(
+        "Python 3",
+        &[if pytest {
+            "python3 -m pytest"
+        } else {
+            "python3 -m unittest discover"
+        }],
+    )
+}
+
+fn go(root: &Path) -> Option<Detected> {
+    has(root, "go.mod").then_some(())?;
+    detected("Go", &["go build ./...", "go test ./..."])
+}
+
+fn maven(root: &Path) -> Option<Detected> {
+    has(root, "pom.xml").then_some(())?;
+    let maven = if has(root, "mvnw") { "./mvnw" } else { "mvn" };
+    detected("Java (Maven)", &[&format!("{maven} -q test")])
+}
+
+fn gradle(root: &Path) -> Option<Detected> {
+    if !["build.gradle", "build.gradle.kts"]
         .iter()
         .any(|name| has(root, name))
     {
-        let gradle = if has(root, "gradlew") {
-            "./gradlew"
-        } else {
-            "gradle"
-        };
-        add("Java/Kotlin (Gradle)", &[&format!("{gradle} build")]);
+        return None;
     }
-    if has(root, "Gemfile") {
-        let test = if has(root, ".rspec") {
-            "bundle exec rspec"
-        } else {
-            "bundle exec rake test"
-        };
-        add("Ruby (Bundler)", &["bundle install", test]);
+    let gradle = if has(root, "gradlew") {
+        "./gradlew"
+    } else {
+        "gradle"
+    };
+    detected("Java/Kotlin (Gradle)", &[&format!("{gradle} build")])
+}
+
+fn bundler(root: &Path) -> Option<Detected> {
+    has(root, "Gemfile").then_some(())?;
+    let test = if has(root, ".rspec") {
+        "bundle exec rspec"
+    } else {
+        "bundle exec rake test"
+    };
+    detected("Ruby (Bundler)", &["bundle install", test])
+}
+
+fn composer(root: &Path) -> Option<Detected> {
+    let package = read_json(root, "composer.json")?;
+    let mut commands = vec!["composer install"];
+    if package["scripts"].get("test").is_some() {
+        commands.push("composer test");
     }
-    if let Ok(text) = fs::read_to_string(root.join("composer.json")) {
-        let has_test = serde_json::from_str::<serde_json::Value>(&text)
-            .ok()
-            .is_some_and(|json| json["scripts"].get("test").is_some());
-        let mut commands = vec!["composer install"];
-        if has_test {
-            commands.push("composer test");
-        }
-        add("PHP (Composer)", &commands);
-    }
-    let dotnet = fs::read_dir(root).is_ok_and(|entries| {
+    detected("PHP (Composer)", &commands)
+}
+
+fn dotnet(root: &Path) -> Option<Detected> {
+    let found = fs::read_dir(root).is_ok_and(|entries| {
         entries.filter_map(Result::ok).any(|entry| {
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
             name.ends_with(".sln") || name.ends_with(".csproj")
         })
     });
-    if dotnet {
-        add(".NET", &["dotnet build", "dotnet test"]);
-    }
-    // A Makefile or justfile says how the project is built better than a
-    // guess from the language: offer its `build`, `test` and `lint` targets.
-    // On a case-insensitive file system `Makefile` and `makefile` are one
-    // file, so each runner is offered once.
+    found.then_some(())?;
+    detected(".NET", &["dotnet build", "dotnet test"])
+}
+
+/// A Makefile or justfile says how the project is built better than a
+/// guess from the language: offer its `build`, `test` and `lint` targets.
+/// On a case-insensitive file system `Makefile` and `makefile` are one
+/// file, so each runner is offered once.
+fn build_files(root: &Path) -> Vec<Detected> {
     let mut offered: Vec<&str> = Vec::new();
+    let mut found = Vec::new();
     for (file, runner) in [
         ("Makefile", "make"),
         ("makefile", "make"),
@@ -135,8 +180,7 @@ pub fn guess(root: &Path) -> Guess {
             continue;
         }
         offered.push(runner);
-        let refs: Vec<&str> = targets.iter().map(String::as_str).collect();
-        add(file, &refs);
+        found.push((file.to_owned(), targets));
     }
     found
 }

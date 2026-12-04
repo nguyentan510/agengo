@@ -63,4 +63,8 @@ def main():
         print(f"{lines:4} lines  depth {depth}  {path}:{line}  {name}")
 
 
-main()
+try:
+    main()
+except BrokenPipeError:
+    # Output piped into `head` closed early; that is not an error.
+    pass
