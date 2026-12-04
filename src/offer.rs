@@ -34,15 +34,27 @@ pub fn is_home_or_root(dir: &Path, home: Option<&Path>) -> bool {
 /// Whether a file name looks like a secret that `git add -A` should not
 /// sweep into a first commit without the user looking.
 pub fn looks_secret(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
-    (name.starts_with(".env") && !name.ends_with(".example") && !name.ends_with(".sample"))
-        || name.ends_with(".pem")
-        || name.ends_with(".key")
-        || name.starts_with("id_rsa")
-        || name.starts_with("id_ed25519")
-        || name == ".npmrc"
-        || name == ".netrc"
-        || name == "credentials.json"
+    let lower = path.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().unwrap_or(&lower);
+    let env_file =
+        name.starts_with(".env") && !name.ends_with(".example") && !name.ends_with(".sample");
+    let exact = [
+        ".npmrc",
+        ".pypirc",
+        ".netrc",
+        ".git-credentials",
+        ".dockercfg",
+        ".pgpass",
+        "credentials.json",
+    ];
+    let extensions = [".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx"];
+    let prefixes = ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"];
+    let aws = lower.ends_with(".aws/credentials");
+    env_file
+        || aws
+        || exact.contains(&name)
+        || extensions.iter().any(|ext| name.ends_with(ext))
+        || prefixes.iter().any(|prefix| name.starts_with(prefix))
 }
 
 /// Offer the first commit of a repository that has none, which `agengo run`
@@ -121,10 +133,23 @@ mod tests {
             "certs/site.pem",
             ".npmrc",
             "a/credentials.json",
+            ".pypirc",
+            "certs/client.P12",
+            "deploy.pfx",
+            "release.jks",
+            ".aws/credentials",
+            "home/.aws/credentials",
+            ".git-credentials",
         ] {
             assert!(looks_secret(secret), "{secret}");
         }
-        for fine in [".env.example", "src/main.rs", "README.md", "environment.md"] {
+        for fine in [
+            ".env.example",
+            "src/main.rs",
+            "README.md",
+            "environment.md",
+            "docs/aws/credentials-guide.md",
+        ] {
             assert!(!looks_secret(fine), "{fine}");
         }
     }

@@ -65,7 +65,8 @@ pub fn guess(root: &Path) -> Guess {
         add("Go", &["go build ./...", "go test ./..."]);
     }
     if has(root, "pom.xml") {
-        add("Java (Maven)", &["mvn -q test"]);
+        let maven = if has(root, "mvnw") { "./mvnw" } else { "mvn" };
+        add("Java (Maven)", &[&format!("{maven} -q test")]);
     }
     if ["build.gradle", "build.gradle.kts"]
         .iter()
@@ -107,21 +108,35 @@ pub fn guess(root: &Path) -> Guess {
     }
     // A Makefile or justfile says how the project is built better than a
     // guess from the language: offer its `build`, `test` and `lint` targets.
-    for (file, runner) in [("Makefile", "make"), ("justfile", "just")] {
-        if let Ok(text) = fs::read_to_string(root.join(file)) {
-            let targets: Vec<String> = ["build", "test", "lint"]
-                .into_iter()
-                .filter(|target| {
-                    text.lines()
-                        .any(|line| line.starts_with(&format!("{target}:")))
-                })
-                .map(|target| format!("{runner} {target}"))
-                .collect();
-            if !targets.is_empty() {
-                let refs: Vec<&str> = targets.iter().map(String::as_str).collect();
-                add(file, &refs);
-            }
+    // On a case-insensitive file system `Makefile` and `makefile` are one
+    // file, so each runner is offered once.
+    let mut offered: Vec<&str> = Vec::new();
+    for (file, runner) in [
+        ("Makefile", "make"),
+        ("makefile", "make"),
+        ("justfile", "just"),
+        ("Justfile", "just"),
+    ] {
+        let Ok(text) = fs::read_to_string(root.join(file)) else {
+            continue;
+        };
+        if offered.contains(&runner) {
+            continue;
         }
+        let targets: Vec<String> = ["build", "test", "lint"]
+            .into_iter()
+            .filter(|target| {
+                text.lines()
+                    .any(|line| line.starts_with(&format!("{target}:")))
+            })
+            .map(|target| format!("{runner} {target}"))
+            .collect();
+        if targets.is_empty() {
+            continue;
+        }
+        offered.push(runner);
+        let refs: Vec<&str> = targets.iter().map(String::as_str).collect();
+        add(file, &refs);
     }
     found
 }
@@ -243,6 +258,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let write = |name: &str, text: &str| fs::write(dir.path().join(name), text).unwrap();
         write("pom.xml", "");
+        write("mvnw", "");
         write("build.gradle", "");
         write("gradlew", "");
         write("Gemfile", "");
@@ -265,7 +281,7 @@ mod tests {
             ]
         );
         for command in [
-            "mvn -q test",
+            "./mvnw -q test",
             "./gradlew build",
             "bundle exec rspec",
             "composer test",
@@ -277,6 +293,15 @@ mod tests {
             assert!(found.commands.iter().any(|c| c == command), "{command}");
         }
         assert!(!found.commands.iter().any(|c| c == "make clean"));
+    }
+
+    #[test]
+    fn a_capitalised_justfile_and_a_maven_wrapper_are_recognised() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("Justfile"), "test:\n  true\n").unwrap();
+        let found = guess(dir.path());
+        assert_eq!(found.commands, ["just test"]);
+        assert_eq!(found.stack.len(), 1);
     }
 
     #[test]
