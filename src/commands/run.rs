@@ -46,84 +46,16 @@ pub(crate) fn start(repo: &Repo, args: Run) -> Result<bool> {
     let named = args.id.is_none();
     let id = args
         .id
+        .clone()
         .or_else(|| run_id_from(&args.plan_file))
         .unwrap_or_else(|| engine::id()[..12].to_owned());
     identifier(&id, "run id")?;
     let _lock = store::lock(&repo.data, &id)?;
     let store = Store::open(&repo.data)?;
-    if store
-        .one("SELECT 1 FROM runs WHERE id=?", &[&id])?
-        .is_some()
-    {
-        if named {
-            bail!(
-                "run already exists: {id} (named after the plan file); use agengo resume {id}, or pass --id for a new run"
-            );
-        }
-        bail!("run already exists: {id}; use resume");
-    }
-    if repo.current(&engine::reference(&id))?.is_some() {
-        if named {
-            bail!(
-                "integration branch already exists: agengo/{id} (the run is named after the plan file); pass --id for another name"
-            );
-        }
-        bail!("integration branch already exists: agengo/{id}");
-    }
-    if repo.current("HEAD")?.is_none() {
-        bail!("this repository has no commits yet; run `git add -A && git commit -m \"Initial commit\"` so agengo has a base to build on");
-    }
-    let base = repo.sha(&args.base)?;
-    if matches!(args.auth, AuthMode::Subscription)
-        && std::env::var_os("ANTHROPIC_API_KEY").is_some()
-    {
-        eprintln!("agengo: note: ANTHROPIC_API_KEY is set but agengo removes it for agents (--auth subscription); pass --auth api to bill the key instead.");
-    }
-    let pending = repo.git(&["status", "--porcelain"])?;
-    if !pending.is_empty() {
-        eprintln!(
-            "agengo: warning: {} file(s) are not committed. Agents build from {}, so they will not see those changes; commit them first if the run needs them.",
-            pending.lines().count(),
-            args.base
-        );
-    }
-    if agent.is_none() && adapter::claude_logged_out(&repo.root) {
-        bail!("Claude Code is not logged in, so the run would stop at its first step; run `claude`, then `/login` (`agengo agent check` confirms it)");
-    }
-    let preflight = plan.preflight(&repo.root, &platform::detect(), &|program, base| {
-        process::resolve(program, base)
-    });
-    for warning in &preflight.warnings {
-        eprintln!("agengo: warning: {warning}");
-    }
-    for warning in
-        plan.ignored_program_warnings(&|path| repo.git(&["check-ignore", "-q", "--", path]).is_ok())
-    {
-        eprintln!("agengo: warning: {warning}");
-    }
-    if !preflight.errors.is_empty() {
-        bail!(
-            "the plan cannot run here:\n- {}",
-            preflight.errors.join("\n- ")
-        );
-    }
-    // SQLite integers are signed 64-bit.
-    let width = u64::try_from(plan.parallel_width()).unwrap_or(1);
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
-    let requested = match args.jobs {
-        Some(0) => {
-            let chosen = width.min(cores).clamp(1, AUTO_JOBS_CAP);
-            eprintln!("agengo: --jobs auto: {chosen} at once (the plan allows {width} in parallel, this machine has {cores} cores, at most {AUTO_JOBS_CAP})");
-            chosen
-        }
-        Some(number) => number,
-        None => {
-            if width > 1 {
-                eprintln!("agengo: the plan allows up to {width} tasks in parallel; `--jobs auto` (or `--jobs {width}`) runs them together instead of one at a time");
-            }
-            1
-        }
-    };
+    refuse_existing_run(repo, &store, &id, named)?;
+    let base = check_start_point(repo, &args, agent.as_deref())?;
+    check_plan_runs_here(&plan, repo)?;
+    let requested = choose_jobs(&plan, args.jobs);
     let jobs = i64::try_from(requested).context("--jobs is too large")?;
     let timeout = i64::try_from(args.timeout).context("--timeout is too large")?;
     let review_limit = i64::try_from(args.review_limit).context("--review-limit is too large")?;
@@ -167,6 +99,100 @@ pub(crate) fn start(repo: &Repo, args: Run) -> Result<bool> {
         show(&notice)?;
     }
     engine::Engine::new(repo, &store, &id)?.execute()
+}
+
+/// A run or integration branch with this ID must not exist yet.
+fn refuse_existing_run(repo: &Repo, store: &Store, id: &str, named: bool) -> Result<()> {
+    if store
+        .one("SELECT 1 FROM runs WHERE id=?", &[&id])?
+        .is_some()
+    {
+        if named {
+            bail!(
+                "run already exists: {id} (named after the plan file); use agengo resume {id}, or pass --id for a new run"
+            );
+        }
+        bail!("run already exists: {id}; use resume");
+    }
+    if repo.current(&engine::reference(id))?.is_some() {
+        if named {
+            bail!(
+                "integration branch already exists: agengo/{id} (the run is named after the plan file); pass --id for another name"
+            );
+        }
+        bail!("integration branch already exists: agengo/{id}");
+    }
+    Ok(())
+}
+
+/// Check that the repository has something to build on, say what the agents
+/// will not see, and return the commit the run starts from.
+fn check_start_point(repo: &Repo, args: &Run, agent: Option<&str>) -> Result<String> {
+    if repo.current("HEAD")?.is_none() {
+        bail!("this repository has no commits yet; run `git add -A && git commit -m \"Initial commit\"` so agengo has a base to build on");
+    }
+    let base = repo.sha(&args.base)?;
+    if matches!(args.auth, AuthMode::Subscription)
+        && std::env::var_os("ANTHROPIC_API_KEY").is_some()
+    {
+        eprintln!("agengo: note: ANTHROPIC_API_KEY is set but agengo removes it for agents (--auth subscription); pass --auth api to bill the key instead.");
+    }
+    let pending = repo.git(&["status", "--porcelain"])?;
+    if !pending.is_empty() {
+        eprintln!(
+            "agengo: warning: {} file(s) are not committed. Agents build from {}, so they will not see those changes; commit them first if the run needs them.",
+            pending.lines().count(),
+            args.base
+        );
+    }
+    if agent.is_none() && adapter::claude_logged_out(&repo.root) {
+        bail!("Claude Code is not logged in, so the run would stop at its first step; run `claude`, then `/login` (`agengo agent check` confirms it)");
+    }
+    Ok(base)
+}
+
+/// Warn about what the plan needs that is missing or ignored, and stop when
+/// the plan cannot run on this machine.
+fn check_plan_runs_here(plan: &plan::Plan, repo: &Repo) -> Result<()> {
+    let preflight = plan.preflight(&repo.root, &platform::detect(), &|program, base| {
+        process::resolve(program, base)
+    });
+    for warning in &preflight.warnings {
+        eprintln!("agengo: warning: {warning}");
+    }
+    for warning in
+        plan.ignored_program_warnings(&|path| repo.git(&["check-ignore", "-q", "--", path]).is_ok())
+    {
+        eprintln!("agengo: warning: {warning}");
+    }
+    if !preflight.errors.is_empty() {
+        bail!(
+            "the plan cannot run here:\n- {}",
+            preflight.errors.join("\n- ")
+        );
+    }
+    Ok(())
+}
+
+/// How many tasks to run at once: `--jobs N`, `--jobs auto` (0), or one.
+fn choose_jobs(plan: &plan::Plan, jobs: Option<u64>) -> u64 {
+    // SQLite integers are signed 64-bit.
+    let width = u64::try_from(plan.parallel_width()).unwrap_or(1);
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+    match jobs {
+        Some(0) => {
+            let chosen = width.min(cores).clamp(1, AUTO_JOBS_CAP);
+            eprintln!("agengo: --jobs auto: {chosen} at once (the plan allows {width} in parallel, this machine has {cores} cores, at most {AUTO_JOBS_CAP})");
+            chosen
+        }
+        Some(number) => number,
+        None => {
+            if width > 1 {
+                eprintln!("agengo: the plan allows up to {width} tasks in parallel; `--jobs auto` (or `--jobs {width}`) runs them together instead of one at a time");
+            }
+            1
+        }
+    }
 }
 
 #[cfg(test)]
