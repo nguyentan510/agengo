@@ -338,3 +338,79 @@ fn settle_acceptance(draft: &mut Value, with_spec: bool) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn criteria_without_a_spec_become_plain_text() {
+        let mut draft = json!({"tasks":[{"acceptance":[
+            {"id":"AC-1","text":"File exists","refs":[]},
+            {"id":"AC-2","text":"Builds","refs":["US-1"]},
+            {"id":"X","text":"Kept as an object"}
+        ]}]});
+        settle_acceptance(&mut draft, false);
+        assert_eq!(
+            draft["tasks"][0]["acceptance"],
+            json!(["File exists", "Builds", {"id":"X","text":"Kept as an object"}])
+        );
+    }
+
+    #[test]
+    fn criteria_with_a_spec_keep_only_non_empty_refs() {
+        let mut draft = json!({"tasks":[{"acceptance":[
+            {"id":"AC-1","text":"File exists","refs":[]},
+            {"id":"AC-2","text":"Builds","refs":["US-1"]}
+        ]}]});
+        settle_acceptance(&mut draft, true);
+        assert_eq!(
+            draft["tasks"][0]["acceptance"],
+            json!([
+                {"id":"AC-1","text":"File exists"},
+                {"id":"AC-2","text":"Builds","refs":["US-1"]}
+            ])
+        );
+        // A draft with no tasks is left alone (it gains a null `tasks`, which
+        // validation reports).
+        let mut empty = json!({"goal":"g"});
+        settle_acceptance(&mut empty, true);
+        assert!(empty["tasks"].is_null());
+    }
+
+    #[test]
+    fn only_high_and_medium_assumptions_are_notable_and_high_comes_first() {
+        let plan = json!({"assumptions":[
+            {"impact":"low","text":"a"},
+            {"impact":"medium","text":"b"},
+            {"impact":"high","text":"c"}
+        ]});
+        let texts: Vec<&str> = notable_assumptions(&plan)
+            .iter()
+            .map(|item| string_or_empty(&item["text"]))
+            .collect();
+        assert_eq!(texts, ["c", "b"]);
+        assert!(notable_assumptions(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn spec_questions_number_the_questions_and_name_the_commands() {
+        let questions = [json!("Which database?"), json!("Who may export?")];
+        let text = spec_questions(
+            &questions,
+            std::path::Path::new("spec.yaml"),
+            Some("US-1,US-2"),
+        );
+        assert!(text.contains("needs 2 answers"), "{text}");
+        assert!(text.contains("  1. Which database?"), "{text}");
+        assert!(text.contains("  2. Who may export?"), "{text}");
+        assert!(text.contains("agengo spec spec.yaml --decision"), "{text}");
+        assert!(
+            text.contains("agengo plan --spec spec.yaml --stories US-1,US-2 --approve-spec <code>"),
+            "{text}"
+        );
+        let plain = spec_questions(&questions[..1], std::path::Path::new("spec.yaml"), None);
+        assert!(plain.contains("needs 1 answer "), "{plain}");
+        assert!(!plain.contains("--stories"), "{plain}");
+    }
+}
