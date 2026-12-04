@@ -130,7 +130,7 @@ impl Driver for Claude {
             // Deny rules win over the allow rule above, so Bash stays usable
             // for building and checking while the riskiest commands are refused.
             let sandboxed =
-                pick.sandbox != crate::config::Sandbox::Off && self.sandbox_support().is_enforced();
+                pick.sandbox != crate::config::Sandbox::Off && self.sandbox_support().switches_on();
             command.args(["--settings", &settings(sandboxed)]);
         }
         let prompt = super::role_prompt(request, profile);

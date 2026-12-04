@@ -19,18 +19,99 @@ pub enum Support {
     Unchecked(String),
     /// agengo cannot sandbox this agent here.
     Unavailable(String),
+    /// agengo does not sandbox the agent itself, because the whole run is
+    /// inside a container the user set up as the boundary
+    /// (`AGENGO_BOUNDARY=container`, which the sample dev container sets).
+    Boundary(String),
 }
 
 impl Support {
+    /// Whether `--sandbox strict` accepts this agent.
     pub fn is_enforced(&self) -> bool {
+        matches!(self, Self::Enforced | Self::Boundary(_))
+    }
+
+    /// Whether agengo asks the agent to switch its own sandbox on. Inside a
+    /// container boundary it does not: the agent's sandbox may not start
+    /// there, and the container already confines it.
+    pub fn switches_on(&self) -> bool {
         matches!(self, Self::Enforced)
     }
 
     fn reason(&self) -> &str {
         match self {
             Self::Enforced => "",
-            Self::Unchecked(reason) | Self::Unavailable(reason) => reason,
+            Self::Unchecked(reason) | Self::Unavailable(reason) | Self::Boundary(reason) => reason,
         }
+    }
+}
+
+/// What a real attempt to start bubblewrap showed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Bwrap {
+    /// `bwrap` is not on PATH.
+    Missing,
+    /// `bwrap` is on PATH but could not run a command; the text says why.
+    Broken(String),
+    Works,
+}
+
+impl Bwrap {
+    fn works(&self) -> bool {
+        matches!(self, Self::Works)
+    }
+}
+
+/// Run `true` inside bubblewrap the way agengo and the agents use it (read-only
+/// root, every namespace unshared). Finding `bwrap` on PATH is not enough: on
+/// a system that restricts unprivileged user namespaces it is there and fails.
+/// The result is remembered for the rest of the process.
+pub fn probe_bwrap(cwd: &Path) -> Bwrap {
+    use std::sync::OnceLock;
+    static RESULT: OnceLock<Bwrap> = OnceLock::new();
+    RESULT
+        .get_or_init(|| {
+            let Some(path) = crate::process::resolve(OsStr::new("bwrap"), cwd) else {
+                return Bwrap::Missing;
+            };
+            let output = crate::process::run(
+                Command::new(path).current_dir(cwd).args([
+                    "--ro-bind",
+                    "/",
+                    "/",
+                    "--unshare-all",
+                    "--die-with-parent",
+                    "true",
+                ]),
+                None,
+                Some(10),
+            );
+            match output {
+                Ok(output) if output.status.success() => Bwrap::Works,
+                Ok(output) => {
+                    let text = String::from_utf8_lossy(&output.stderr);
+                    Bwrap::Broken(
+                        text.lines()
+                            .next()
+                            .unwrap_or("it exited with an error")
+                            .trim()
+                            .to_owned(),
+                    )
+                }
+                Err(error) => Bwrap::Broken(format!("{error:#}")),
+            }
+        })
+        .clone()
+}
+
+/// Why bubblewrap cannot be used, for a message; empty when it works.
+fn bwrap_problem(bwrap: &Bwrap) -> String {
+    match bwrap {
+        Bwrap::Works => String::new(),
+        Bwrap::Missing => "bubblewrap (bwrap) is not on PATH".into(),
+        Bwrap::Broken(detail) => format!(
+            "bubblewrap is installed but cannot start here ({detail}); if this is Ubuntu 24.04, an AppArmor rule may be blocking unprivileged user namespaces"
+        ),
     }
 }
 
@@ -38,8 +119,13 @@ impl Support {
 /// on Linux and WSL2, uses Seatbelt on macOS, and does not exist on native
 /// Windows.
 pub fn claude_support(cwd: &Path) -> Support {
-    let has = |program: &str| crate::process::resolve(OsStr::new(program), cwd).is_some();
-    claude_support_for(std::env::consts::OS, has("bwrap"), has("socat"))
+    let socat = crate::process::resolve(OsStr::new("socat"), cwd).is_some();
+    claude_support_for(
+        std::env::consts::OS,
+        &probe_bwrap(cwd),
+        socat,
+        crate::platform::boundary_is_container(),
+    )
 }
 
 /// Whether Codex's sandbox can run here. It is built in on macOS and Windows;
@@ -47,34 +133,48 @@ pub fn claude_support(cwd: &Path) -> Support {
 /// back to a bundled helper that needs unprivileged user namespaces, which
 /// agengo cannot check.
 pub fn codex_support(cwd: &Path) -> Support {
-    let bubblewrap = crate::process::resolve(OsStr::new("bwrap"), cwd).is_some();
-    codex_support_for(std::env::consts::OS, bubblewrap)
+    codex_support_for(
+        std::env::consts::OS,
+        &probe_bwrap(cwd),
+        crate::platform::boundary_is_container(),
+    )
 }
 
-fn codex_support_for(os: &str, bubblewrap: bool) -> Support {
+fn container_boundary() -> Support {
+    Support::Boundary(
+        "the run is inside a container that is the boundary (AGENGO_BOUNDARY=container)".into(),
+    )
+}
+
+fn codex_support_for(os: &str, bwrap: &Bwrap, container: bool) -> Support {
     match os {
         "macos" | "windows" => Support::Enforced,
-        "linux" if bubblewrap => Support::Enforced,
-        "linux" => Support::Unchecked(
-            "Codex's sandbox on Linux uses bubblewrap (`sudo apt-get install bubblewrap`); without it Codex falls back to a helper that needs user namespaces, which agengo cannot check".into(),
-        ),
+        "linux" if bwrap.works() => Support::Enforced,
+        "linux" if container => container_boundary(),
+        "linux" => Support::Unchecked(format!(
+            "{}; Codex's sandbox on Linux uses bubblewrap (`sudo apt-get install bubblewrap`) and without it falls back to a helper that needs user namespaces, which agengo cannot check",
+            bwrap_problem(bwrap)
+        )),
         other => Support::Unchecked(format!("agengo does not know whether Codex's sandbox works on {other}")),
     }
 }
 
-fn claude_support_for(os: &str, bubblewrap: bool, socat: bool) -> Support {
+fn claude_support_for(os: &str, bwrap: &Bwrap, socat: bool, container: bool) -> Support {
     match os {
         "macos" => Support::Enforced,
-        "linux" if bubblewrap && socat => Support::Enforced,
+        "linux" if bwrap.works() && socat => Support::Enforced,
+        "linux" if container => container_boundary(),
         "linux" => {
-            let missing: Vec<&str> = [(bubblewrap, "bubblewrap (bwrap)"), (socat, "socat")]
-                .iter()
-                .filter(|(found, _)| !found)
-                .map(|(_, name)| *name)
-                .collect();
+            let mut problems = Vec::new();
+            if !bwrap.works() {
+                problems.push(bwrap_problem(bwrap));
+            }
+            if !socat {
+                problems.push("socat is not on PATH".into());
+            }
             Support::Unavailable(format!(
-                "Claude Code's sandbox needs {} on PATH (for example `sudo apt-get install bubblewrap socat`)",
-                missing.join(" and ")
+                "Claude Code's sandbox cannot run here: {} (for example `sudo apt-get install bubblewrap socat`)",
+                problems.join("; ")
             ))
         }
         "windows" => Support::Unavailable(
@@ -232,17 +332,16 @@ const CACHE_PATHS: &[&str] = &[".cargo", ".npm", ".cache"];
 /// Whether commands from the plan can be put in a sandbox here: Linux with
 /// bubblewrap. (macOS and Windows have no wrapper yet.)
 fn plan_sandbox_unavailable(cwd: &Path) -> Option<String> {
-    let has_bwrap = crate::process::resolve(OsStr::new("bwrap"), cwd).is_some();
-    plan_sandbox_unavailable_for(std::env::consts::OS, has_bwrap)
+    plan_sandbox_unavailable_for(std::env::consts::OS, &probe_bwrap(cwd))
 }
 
-fn plan_sandbox_unavailable_for(os: &str, bubblewrap: bool) -> Option<String> {
-    match (os, bubblewrap) {
-        ("linux", true) => None,
-        ("linux", false) => Some(
-            "plan commands need bubblewrap to be sandboxed (`sudo apt-get install bubblewrap`)"
-                .into(),
-        ),
+fn plan_sandbox_unavailable_for(os: &str, bwrap: &Bwrap) -> Option<String> {
+    match (os, bwrap) {
+        ("linux", Bwrap::Works) => None,
+        ("linux", other) => Some(format!(
+            "plan commands cannot be sandboxed: {} (`sudo apt-get install bubblewrap`)",
+            bwrap_problem(other)
+        )),
         (other, _) => Some(format!(
             "plan commands cannot be sandboxed on {other} yet; run agengo on Linux or WSL2, or in a container"
         )),
@@ -347,6 +446,14 @@ pub fn plan_command(
     } else {
         plan_sandbox_unavailable(cwd)
     };
+    if unavailable.is_some() && crate::platform::boundary_is_container() {
+        // The container is the boundary: run the command as it is, with only
+        // the environment variables an agent would get.
+        let mut result = crate::process::argv(command, cwd)?;
+        let vars = kept(std::env::vars(), &config.sandbox_env, false);
+        result.env_clear().envs(vars);
+        return Ok(result);
+    }
     plan_command_with(command, cwd, config, phase, unavailable)
 }
 
@@ -472,25 +579,68 @@ mod tests {
         assert!(no_keys.contains(&"PATH".to_owned()));
     }
 
+    fn broken() -> Bwrap {
+        Bwrap::Broken("bwrap: No permissions to create new namespace".into())
+    }
+
     #[test]
     fn claude_sandbox_support_by_platform() {
-        assert!(claude_support_for("macos", false, false).is_enforced());
-        assert!(claude_support_for("linux", true, true).is_enforced());
-        let missing = claude_support_for("linux", true, false);
-        assert!(missing.reason().contains("socat"), "{missing:?}");
-        assert!(missing.reason().contains("needs socat on PATH"));
-        assert!(claude_support_for("windows", true, true)
+        let works = Bwrap::Works;
+        assert!(claude_support_for("macos", &Bwrap::Missing, false, false).is_enforced());
+        assert!(claude_support_for("linux", &works, true, false).is_enforced());
+        let missing = claude_support_for("linux", &works, false, false);
+        assert!(
+            missing.reason().contains("socat is not on PATH"),
+            "{missing:?}"
+        );
+        assert!(claude_support_for("windows", &works, true, false)
             .reason()
             .contains("WSL2"));
     }
 
     #[test]
+    fn a_bwrap_that_is_installed_but_cannot_start_is_not_a_sandbox() {
+        let support = claude_support_for("linux", &broken(), true, false);
+        assert!(!support.is_enforced(), "{support:?}");
+        assert!(
+            support.reason().contains("cannot start here"),
+            "{support:?}"
+        );
+        assert!(support
+            .reason()
+            .contains("No permissions to create new namespace"));
+        assert!(support.reason().contains("AppArmor"));
+        let codex = codex_support_for("linux", &broken(), false);
+        assert!(!codex.is_enforced(), "{codex:?}");
+        let plan = plan_sandbox_unavailable_for("linux", &broken()).unwrap();
+        assert!(plan.contains("cannot start here"), "{plan}");
+    }
+
+    #[test]
+    fn a_container_boundary_satisfies_strict_without_switching_the_agent_sandbox_on() {
+        for bwrap in [Bwrap::Missing, broken()] {
+            let claude = claude_support_for("linux", &bwrap, false, true);
+            assert!(matches!(claude, Support::Boundary(_)), "{claude:?}");
+            assert!(claude.is_enforced());
+            assert!(!claude.switches_on());
+            assert!(check(Sandbox::Strict, "claude", &claude).is_ok());
+            let codex = codex_support_for("linux", &bwrap, true);
+            assert!(matches!(codex, Support::Boundary(_)), "{codex:?}");
+        }
+        // Where the agent's own sandbox does work it is still used.
+        let both = claude_support_for("linux", &Bwrap::Works, true, true);
+        assert!(both.switches_on());
+        // A container flag changes nothing on other systems.
+        assert!(!claude_support_for("windows", &Bwrap::Missing, false, true).is_enforced());
+    }
+
+    #[test]
     fn codex_sandbox_support_by_platform() {
-        assert!(codex_support_for("windows", false).is_enforced());
-        assert!(codex_support_for("macos", false).is_enforced());
-        assert!(codex_support_for("linux", true).is_enforced());
-        assert!(!codex_support_for("linux", false).is_enforced());
-        assert!(codex_support_for("linux", false)
+        assert!(codex_support_for("windows", &Bwrap::Missing, false).is_enforced());
+        assert!(codex_support_for("macos", &Bwrap::Missing, false).is_enforced());
+        assert!(codex_support_for("linux", &Bwrap::Works, false).is_enforced());
+        assert!(!codex_support_for("linux", &Bwrap::Missing, false).is_enforced());
+        assert!(codex_support_for("linux", &Bwrap::Missing, false)
             .reason()
             .contains("bubblewrap"));
     }
@@ -634,11 +784,11 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("no bwrap"), "{error}");
-        assert!(plan_sandbox_unavailable_for("linux", true).is_none());
-        assert!(plan_sandbox_unavailable_for("linux", false)
+        assert!(plan_sandbox_unavailable_for("linux", &Bwrap::Works).is_none());
+        assert!(plan_sandbox_unavailable_for("linux", &Bwrap::Missing)
             .unwrap()
             .contains("bubblewrap"));
-        assert!(plan_sandbox_unavailable_for("windows", true)
+        assert!(plan_sandbox_unavailable_for("windows", &Bwrap::Works)
             .unwrap()
             .contains("windows"));
         Ok(())
