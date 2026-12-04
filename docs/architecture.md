@@ -2,7 +2,7 @@
 
 A map of the source code for people and coding agents who change agengo. It says which module does what and how a run flows through them. It does not repeat user-facing behaviour: for that see the [reference](reference.md). The rules every change must respect are the invariants D1–D8 in [CONTRIBUTING](../CONTRIBUTING.md#the-invariants).
 
-agengo is one Rust binary (`src/main.rs` and 19 modules, about 11,700 lines) with no daemon. Every command reads and writes a SQLite database inside the repository's `.git/` folder, so a run survives a crash and any later command can pick it up.
+agengo is one Rust binary (`src/main.rs` and the modules below) with no daemon. Every command reads and writes a SQLite database inside the repository's `.git/` folder, so a run survives a crash and any later command can pick it up.
 
 ## Modules
 
@@ -31,6 +31,14 @@ agengo is one Rust binary (`src/main.rs` and 19 modules, about 11,700 lines) wit
 | `metrics.rs` | `metrics ID` and `metrics --all`, including the reliability figures |
 | `usage.rs` | Token and cost accounting for attempts, from Claude Code or from an adapter |
 | `init.rs` | `agengo init`: installs the skill, the `AGENTS.md` section, `.agengo/principles.md` and `.agengo/plans/` |
+| `detect.rs` | Guesses the project's stack and commands from files in its root, for the starting `principles.md` that `init` writes (suggestions, never facts) |
+| `offer.rs` | The yes/no questions `init` asks on a terminal (first commit, sandbox tools), and the check that holds back files that look like secrets |
+| `sandbox.rs` | Confining the agents: which agents have an OS sandbox agengo can switch on, the environment variables an agent is given, and wrapping a plan's own commands in bubblewrap (`--sandbox`, `sandbox:` in the config) |
+| `platform.rs` | Which environment agengo runs in (Linux, WSL2, container, macOS, Windows), how well it is supported and what to tell the user about it |
+| `preflight.rs` | What `init` checks before it writes anything: blocks and warnings, each with the command that fixes it |
+| `setup.rs` | `agengo setup`: what a Linux or WSL2 machine still needs; prints the commands, and with `--apply` installs packages |
+| `doctor.rs` | `agengo doctor`: one `ok`/`warn`/`fail` line per check that this machine and repository are ready for a run |
+| `agent_check.rs` | `agengo agent check`: one cheap real attempt in a scratch repository to show an agent can reply in the agreed format, write files and run commands |
 
 ## Data that is not code
 

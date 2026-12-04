@@ -166,3 +166,28 @@ fn relative_links_and_anchors_resolve() {
     }
     assert!(broken.is_empty(), "broken links: {broken:#?}");
 }
+
+/// Every module under `src/` is named in the module table of
+/// `docs/architecture.md`, so the map cannot fall behind the code.
+#[test]
+fn every_source_module_is_in_the_architecture_map() {
+    let text = fs::read_to_string(root().join("docs/architecture.md")).unwrap();
+    let mut missing = Vec::new();
+    for entry in fs::read_dir(root().join("src")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let module = name.trim_end_matches(".rs");
+        let named = if path.is_dir() {
+            format!("`{module}/`")
+        } else {
+            format!("`{module}.rs`")
+        };
+        if !text.contains(&named) {
+            missing.push(named);
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "modules missing from docs/architecture.md: {missing:?}"
+    );
+}
