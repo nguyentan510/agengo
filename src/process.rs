@@ -486,6 +486,9 @@ pub fn checked(output: Output, label: &str) -> Result<String> {
     String::from_utf8(output.stdout).with_context(|| format!("{label}: invalid UTF-8 output"))
 }
 
+/// Serialises Git's worktree writes within this process (see `Repo::worktree`).
+static WORKTREE_TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[derive(Clone)]
 pub struct Repo {
     pub root: PathBuf,
@@ -681,6 +684,10 @@ impl Repo {
         Ok(())
     }
     pub fn worktree(&self, path: &Path, sha: &str, branch: Option<&str>) -> Result<()> {
+        // Git reads every registered worktree while it adds one, so two `git
+        // worktree add` at once can read the other's half-written entry and
+        // fail ("failed to read .../commondir"). Take turns within this process.
+        let _turn = WORKTREE_TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         fs::create_dir_all(path.parent().unwrap())?;
         let path = path
             .to_str()
@@ -703,6 +710,7 @@ impl Repo {
         let text = path
             .to_str()
             .ok_or_else(|| anyhow!("invalid worktree path"))?;
+        let _turn = WORKTREE_TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Err(error) = self.git(&["worktree", "remove", "--force", "--force", text]) {
             // Git unregisters the worktree before deleting its files. On
             // Windows a file that another program holds open (an editor, a
@@ -1099,6 +1107,56 @@ mod tests {
         git(&["worktree", "add", "-q", "--detach", "wt", "HEAD"])?;
         assert!(temp.path().join("wt").exists());
         assert!(!marker.exists(), "agengo must not run repository hooks");
+        Ok(())
+    }
+
+    /// Several tasks start at once under `--jobs`, so Git is asked for many
+    /// worktrees in the same repository at the same moment.
+    #[test]
+    fn worktrees_can_be_created_at_the_same_time() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("repo");
+        fs::create_dir(&root)?;
+        let git = |args: &[&str]| -> Result<String> {
+            checked(
+                run(
+                    git_command()
+                        .current_dir(&root)
+                        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                        .args(args),
+                    None,
+                    Some(30),
+                )?,
+                "git",
+            )
+        };
+        git(&["init", "-q", "-b", "main"])?;
+        git(&["commit", "-q", "--allow-empty", "-m", "base"])?;
+        let head = git(&["rev-parse", "HEAD"])?.trim().to_owned();
+        let repo = Repo {
+            root: root.clone(),
+            data: root.join(".git/agengo"),
+            worktrees: temp.path().join("worktrees"),
+        };
+        for round in 0..5 {
+            let results: Vec<Result<()>> = std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..12)
+                    .map(|n| {
+                        let (repo, head) = (&repo, &head);
+                        let path = repo.worktrees.join(format!("r{round}-{n}"));
+                        scope.spawn(move || {
+                            repo.worktree(&path, head, Some(&format!("agengo-work/r{round}/{n}")))
+                        })
+                    })
+                    .collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            for result in results {
+                result?;
+            }
+        }
         Ok(())
     }
 
