@@ -516,7 +516,13 @@ pub fn adapter() -> Result<()> {
     let head = &request["head"];
     // Stand in for a long build while the test kills the coordinator; a
     // build started without the marker (by `resume`) runs normally.
-    if let Some(marker) = env::var_os(FIXTURE_MARKER).filter(|_| request["role"] == "build") {
+    // `hang-review` hangs the review instead, with the same marker protocol.
+    let hung_role = if scenario == "hang-review" {
+        "review"
+    } else {
+        "build"
+    };
+    if let Some(marker) = env::var_os(FIXTURE_MARKER).filter(|_| request["role"] == hung_role) {
         let marker = PathBuf::from(marker);
         let release = with_suffix(&marker, ".release");
         if !release.exists() {
