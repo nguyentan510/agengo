@@ -386,8 +386,8 @@ pub fn reliability(store: &Store, run: &str) -> Result<Value> {
             .entry(json!(severity).as_str().unwrap_or_default().to_owned())
             .or_default() += 1;
     }
-    report["findings"] =
-        json!({"total":findings.len(),"by_state":by_state,"by_severity":by_severity});
+    report["findings"] = json!({"total":findings.len(),"by_state":by_state,"by_severity":by_severity,
+        "repeated":repeated_findings(store, run)?});
 
     let mut by_model = Vec::new();
     for row in store.rows(
@@ -416,6 +416,21 @@ pub fn reliability(store: &Store, run: &str) -> Result<Value> {
     }
     report["by_model"] = json!(by_model);
     Ok(report)
+}
+
+/// Criteria flagged as blocking at the same place at least twice for the
+/// same task: a sign that more attempts do not help and the plan's checks
+/// measure the wrong thing. Counted as (task, criterion, location) groups.
+fn repeated_findings(store: &Store, run: &str) -> Result<i64> {
+    Ok(store.0.query_row(
+        "SELECT COUNT(*) FROM (SELECT 1 FROM review_findings
+        WHERE run_id=? AND state IN ('open','resolved')
+        AND COALESCE(json_extract(detail,'$.severity'),'high') IN ('critical','high')
+        GROUP BY task_id, json_extract(detail,'$.acceptance_id'), json_extract(detail,'$.location')
+        HAVING COUNT(*) >= 2)",
+        [run],
+        |row| row.get(0),
+    )?)
 }
 
 fn percent(value: &Value) -> String {
@@ -474,10 +489,11 @@ fn print_reliability(report: &Value) {
     );
     let findings = &report["findings"];
     println!(
-        "- Findings · {} · by state: {} · by severity: {}",
+        "- Findings · {} · by state: {} · by severity: {} · repeated: {}",
         findings["total"],
         counts(&findings["by_state"]),
-        counts(&findings["by_severity"])
+        counts(&findings["by_severity"]),
+        findings["repeated"]
     );
     for row in report["by_model"].as_array().into_iter().flatten() {
         let model = row["model"].as_str().unwrap_or("unknown model");
@@ -555,6 +571,24 @@ mod tests {
     }
 
     #[test]
+    fn a_criterion_flagged_twice_at_one_place_counts_as_repeated() -> Result<()> {
+        let store = store()?;
+        store.0.execute_batch(
+            "INSERT INTO review_findings VALUES ('r','a','F-01','resolved','{\"acceptance_id\":\"AC-1\",\"location\":\"x.rs:1\",\"severity\":\"high\"}','v1','s',1,NULL);
+            INSERT INTO review_findings VALUES ('r','a','F-02','open','{\"acceptance_id\":\"AC-1\",\"location\":\"x.rs:1\",\"severity\":\"critical\"}','v2','s',1,NULL);
+            INSERT INTO review_findings VALUES ('r','a','F-03','open','{\"acceptance_id\":\"AC-1\",\"location\":\"y.rs:9\",\"severity\":\"high\"}','v2','s',1,NULL);
+            INSERT INTO review_findings VALUES ('r','b','F-01','open','{\"acceptance_id\":\"AC-1\",\"location\":\"x.rs:1\",\"severity\":\"high\"}','v3','s',1,NULL);
+            INSERT INTO review_findings VALUES ('r','b','F-02','advisory','{\"acceptance_id\":\"AC-1\",\"location\":\"x.rs:1\",\"severity\":\"low\"}','v3','s',1,NULL);",
+        )?;
+        let report = reliability(&store, "r")?;
+        assert_eq!(
+            report["findings"]["repeated"], 1,
+            "only task a repeats a blocking finding at one place"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn cost_suffix_matches_the_usage_format() {
         assert_eq!(cost_suffix(&json!(0.5)), " · $0.5000");
         assert_eq!(cost_suffix(&Value::Null), "");
@@ -589,7 +623,7 @@ mod tests {
         assert_eq!(
             report["findings"],
             json!({"total":2,"by_state":{"advisory":1,"resolved":1},
-                "by_severity":{"high":1,"low":1}})
+                "by_severity":{"high":1,"low":1},"repeated":0})
         );
         Ok(())
     }

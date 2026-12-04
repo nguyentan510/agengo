@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- **`metrics` counts repeated findings.** `findings.repeated` is the number of (task, criterion, location) groups flagged as blocking at least twice, shown as `repeated: N` on the Findings line.
 - **Reviewers see the size of the change.** A review request carries `context.diff_stats` (files, lines added and removed, and up to 20 deleted paths), and the review prompt asks for a finding when a task deletes or weakens its own tests to turn a check green. The data is advisory; nothing is decided from it.
 - **Builder and reviewer prompts point to `.agengo/principles.md`.** Both read the project's own stack, commands and conventions from the worktree (the file is committed) before they start, instead of inferring them.
 - **Reviewers are told what a null exit means.** In `context.host_checks` an exit of `null` means the check did not finish (for example a timeout); the review prompt says it shows nothing about the behavior. No output text is parsed for this.
