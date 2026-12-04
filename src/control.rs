@@ -90,75 +90,142 @@ pub fn undriven(data: &std::path::Path, run: &Value, id: &str) -> Result<Option<
     Ok(Some(format!("agengo resume {id}")))
 }
 
-pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()> {
-    let mut run = store.run(id)?;
-    let resume = undriven(&repo.data, &run, id)?;
-    run["builder_handoff"] = json!(store.handoff_mode(id)?);
-    let plan = store.plan(&run)?;
-    let tasks = rows(store, id)?;
-    let notices = store.rows(&format!("{NOTICES} ORDER BY n.id"), &[&id])?;
-    let held = holds(store, id)?;
-    let branch = repo.current(&reference(id))?;
-    let spec = store.one(
-        "SELECT path, digest, stories FROM run_specs WHERE run_id=?",
-        &[&id],
-    )?;
-    if machine {
-        let notices = notices
-            .into_iter()
-            .map(notice_json)
-            .collect::<Result<Vec<_>>>()?;
-        let handoffs = store
-            .rows(&format!("{HANDOFFS} ORDER BY a.rowid"), &[&id])?
-            .into_iter()
-            .map(|mut row| {
-                row["paths"] = parse(&row["paths"])?;
-                row["parents"] = parse(&row["parents"])?;
-                let object = row.as_object_mut().unwrap();
-                object.remove("request");
-                object.remove("result");
-                Ok(row)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let attempts = store
-            .rows(
-                "SELECT a.*, t.duration_ms, u.attempt_id AS usage_attempt, u.input_tokens, u.output_tokens,
-                 u.cache_read_tokens, u.cache_write_tokens, u.cost_usd, u.model
-                 FROM attempts a LEFT JOIN attempt_timings t ON t.attempt_id=a.id
-                 LEFT JOIN attempt_usage u ON u.attempt_id=a.id
-                 WHERE a.run_id=? ORDER BY a.rowid",
+/// Everything `status` reads from the state database, once.
+struct Snapshot {
+    run: Value,
+    plan: Plan,
+    tasks: BTreeMap<String, Value>,
+    notices: Vec<Value>,
+    held: BTreeSet<String>,
+    branch: Option<String>,
+    spec: Option<Value>,
+    resume: Option<String>,
+}
+
+impl Snapshot {
+    fn read(repo: &Repo, store: &Store, id: &str) -> Result<Self> {
+        let mut run = store.run(id)?;
+        let resume = undriven(&repo.data, &run, id)?;
+        run["builder_handoff"] = json!(store.handoff_mode(id)?);
+        Ok(Self {
+            plan: store.plan(&run)?,
+            tasks: rows(store, id)?,
+            notices: store.rows(&format!("{NOTICES} ORDER BY n.id"), &[&id])?,
+            held: holds(store, id)?,
+            branch: repo.current(&reference(id))?,
+            spec: store.one(
+                "SELECT path, digest, stories FROM run_specs WHERE run_id=?",
                 &[&id],
-            )?
-            .into_iter()
-            .map(|mut row| {
-                row["request"] = parse(&row["request"])?;
-                row["result"] = parse(&row["result"])?;
-                if row["duration_ms"].is_null() {
-                    row.as_object_mut().unwrap().remove("duration_ms");
-                }
-                // Fold usage columns into one object; absent means "not reported".
-                let object = row.as_object_mut().unwrap();
-                let metered = !object.remove("usage_attempt").unwrap_or(Value::Null).is_null();
-                let mut usage = serde_json::Map::new();
-                for field in crate::usage::TOKEN_FIELDS.iter().chain(&["cost_usd", "model"]) {
-                    if let Some(value) = object.remove(*field).filter(|value| !value.is_null()) {
-                        usage.insert((*field).into(), value);
-                    }
-                }
-                if metered {
-                    object.insert("usage".into(), Value::Object(usage));
-                }
-                Ok(row)
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let state = json!({"run":run,"plan":plan,"spec":spec,"tasks":plan.tasks.iter().map(|task| &tasks[task.id.as_str()]).collect::<Vec<_>>(),
-            "branch_tip":branch,"notices":notices,"requests":notices.iter().filter(|row| request_kind(row)).collect::<Vec<_>>(),
-            "paused_tasks":held,"findings":store.findings(id,None)?,"build_handoffs":handoffs,"attempts":attempts,
-            "decisions":store.rows("SELECT * FROM decisions WHERE run_id=? ORDER BY id",&[&id])?,
-            "driven":resume.is_none() && run["state"] == "running","resume_command":resume});
-        println!("{}", serde_json::to_string_pretty(&state)?);
+            )?,
+            resume,
+            run,
+        })
+    }
+}
+
+pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()> {
+    let snapshot = Snapshot::read(repo, store, id)?;
+    if machine {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&status_json(store, id, snapshot)?)?
+        );
         return Ok(());
     }
+    print_status(store, id, &snapshot)
+}
+
+/// The run as `status --json` reports it.
+fn status_json(store: &Store, id: &str, snapshot: Snapshot) -> Result<Value> {
+    let Snapshot {
+        run,
+        plan,
+        tasks,
+        notices,
+        held,
+        branch,
+        spec,
+        resume,
+    } = snapshot;
+    let notices = notices
+        .into_iter()
+        .map(notice_json)
+        .collect::<Result<Vec<_>>>()?;
+    let handoffs = store
+        .rows(&format!("{HANDOFFS} ORDER BY a.rowid"), &[&id])?
+        .into_iter()
+        .map(handoff_json)
+        .collect::<Result<Vec<_>>>()?;
+    let attempts = store
+        .rows(
+            "SELECT a.*, t.duration_ms, u.attempt_id AS usage_attempt, u.input_tokens, u.output_tokens,
+             u.cache_read_tokens, u.cache_write_tokens, u.cost_usd, u.model
+             FROM attempts a LEFT JOIN attempt_timings t ON t.attempt_id=a.id
+             LEFT JOIN attempt_usage u ON u.attempt_id=a.id
+             WHERE a.run_id=? ORDER BY a.rowid",
+            &[&id],
+        )?
+        .into_iter()
+        .map(attempt_json)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(
+        json!({"run":run,"plan":plan,"spec":spec,"tasks":plan.tasks.iter().map(|task| &tasks[task.id.as_str()]).collect::<Vec<_>>(),
+        "branch_tip":branch,"notices":notices,"requests":notices.iter().filter(|row| request_kind(row)).collect::<Vec<_>>(),
+        "paused_tasks":held,"findings":store.findings(id,None)?,"build_handoffs":handoffs,"attempts":attempts,
+        "decisions":store.rows("SELECT * FROM decisions WHERE run_id=? ORDER BY id",&[&id])?,
+        "driven":resume.is_none() && run["state"] == "running","resume_command":resume}),
+    )
+}
+
+fn handoff_json(mut row: Value) -> Result<Value> {
+    row["paths"] = parse(&row["paths"])?;
+    row["parents"] = parse(&row["parents"])?;
+    let object = row.as_object_mut().unwrap();
+    object.remove("request");
+    object.remove("result");
+    Ok(row)
+}
+
+/// An attempt row with its JSON columns parsed and its usage columns folded
+/// into one `usage` object (absent means "not reported").
+fn attempt_json(mut row: Value) -> Result<Value> {
+    row["request"] = parse(&row["request"])?;
+    row["result"] = parse(&row["result"])?;
+    if row["duration_ms"].is_null() {
+        row.as_object_mut().unwrap().remove("duration_ms");
+    }
+    let object = row.as_object_mut().unwrap();
+    let metered = !object
+        .remove("usage_attempt")
+        .unwrap_or(Value::Null)
+        .is_null();
+    let mut usage = serde_json::Map::new();
+    for field in crate::usage::TOKEN_FIELDS
+        .iter()
+        .chain(&["cost_usd", "model"])
+    {
+        if let Some(value) = object.remove(*field).filter(|value| !value.is_null()) {
+            usage.insert((*field).into(), value);
+        }
+    }
+    if metered {
+        object.insert("usage".into(), Value::Object(usage));
+    }
+    Ok(row)
+}
+
+/// The run as `status` prints it for a person.
+fn print_status(store: &Store, id: &str, snapshot: &Snapshot) -> Result<()> {
+    let Snapshot {
+        run,
+        plan,
+        tasks,
+        notices,
+        held,
+        branch,
+        spec,
+        resume,
+    } = snapshot;
     if run["state"] == "done" && branch.as_deref() == run["tip"].as_str() {
         let persisted = notices
             .iter()
@@ -172,36 +239,17 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
         let situation = if run["state"] == "awaiting_approval" {
             "Waiting for plan approval before dispatching work.".into()
         } else {
-            progress(&plan, &tasks, &held)
+            progress(plan, tasks, held)
         };
         show(
             &json!({"kind":"progress","run_id":id,"title":plan.goal,"detail":json!({
             "situation":format!("Plan v{}. {situation}",run["revision"])}).to_string()}),
         )?;
     }
-    if let Some(command) = &resume {
-        let waiting = notices.iter().any(|row| row["state"] == "open");
-        println!(
-            "- No agengo process drives this run{}. Continue it with {command}.",
-            if waiting {
-                "; answer the requests below first if you want them applied"
-            } else {
-                ", so it is not making progress"
-            }
-        );
-        for attempt in store.rows(
-            "SELECT id, task_id, role FROM attempts WHERE run_id=? AND state='active' ORDER BY rowid",
-            &[&id],
-        )? {
-            println!(
-                "- Stalled: {} attempt {} for {} is marked active, but nothing runs it.",
-                string_or_empty(&attempt["role"]),
-                string_or_empty(&attempt["id"]),
-                attempt["task_id"].as_str().unwrap_or("the whole branch")
-            );
-        }
+    if let Some(command) = resume {
+        print_undriven(store, id, command, notices)?;
     }
-    if let Some(spec) = &spec {
+    if let Some(spec) = spec {
         let stories: Vec<String> =
             serde_json::from_str(string_or_empty(&spec["stories"])).unwrap_or_default();
         println!(
@@ -220,6 +268,41 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
     if run["state"] == "approval_rejected" {
         println!("- The plan was rejected. Use amend to approve a revised plan.");
     }
+    print_pending(plan, run, tasks, notices)
+}
+
+/// Tell the person that nothing drives the run, and which attempts are stalled.
+fn print_undriven(store: &Store, id: &str, command: &str, notices: &[Value]) -> Result<()> {
+    let waiting = notices.iter().any(|row| row["state"] == "open");
+    println!(
+        "- No agengo process drives this run{}. Continue it with {command}.",
+        if waiting {
+            "; answer the requests below first if you want them applied"
+        } else {
+            ", so it is not making progress"
+        }
+    );
+    for attempt in store.rows(
+        "SELECT id, task_id, role FROM attempts WHERE run_id=? AND state='active' ORDER BY rowid",
+        &[&id],
+    )? {
+        println!(
+            "- Stalled: {} attempt {} for {} is marked active, but nothing runs it.",
+            string_or_empty(&attempt["role"]),
+            string_or_empty(&attempt["id"]),
+            attempt["task_id"].as_str().unwrap_or("the whole branch")
+        );
+    }
+    Ok(())
+}
+
+/// The run's message, its open requests, and the blocked tasks no request covers.
+fn print_pending(
+    plan: &Plan,
+    run: &Value,
+    tasks: &BTreeMap<String, Value>,
+    notices: &[Value],
+) -> Result<()> {
     let pending: Vec<_> = notices
         .iter()
         .filter(|row| matches!(string_or_empty(&row["state"]), "open" | "received"))
