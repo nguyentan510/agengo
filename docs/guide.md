@@ -127,7 +127,7 @@ Every request has a `Y-xx` code. `status`, `inbox` and notices print a `Command 
 | Kind | When | How to answer |
 |---|---|---|
 | `approval` | `run --await-approval` | `respond ID Y-xx --choice approve` (or `reject`) |
-| `decision` | Review or integration limit reached; the Builder needs a choice; **an agent incident** (crash, timeout, reply that breaks the contract); final checks failed | `--choice A --note "guidance"` to retry under the current plan, or `--choice B --note "reason" --plan new-plan.yaml` to approve a new plan |
+| `decision` | Review or integration limit reached; the Builder needs a choice; **an agent incident** (crash, timeout, reply that breaks the contract); final checks failed | `--choice A --note "guidance"` to retry once more under the current plan (one more review or integration attempt, not a new allowance), or `--choice B --note "reason" --plan new-plan.yaml` to approve a new plan |
 | `action` | A missing external prerequisite, for example an uninstalled check command or Claude Code not logged in | Do it, then `respond ID Y-xx --note "installed ..."` |
 | `information` | The agent needs more information | `respond ID Y-xx --note "answer"` |
 

@@ -5,6 +5,7 @@
 ### Fixed
 - **`--sandbox strict` refuses at the start of `plan` and `run`**, before any planning or run state exists, when the chosen agent's sandbox cannot be enforced here. It used to stop only at the first agent attempt.
 - **`agengo init` knows more secret files and build wrappers.** The first-commit offer now also holds back `.pypirc`, `.p12`/`.pfx`/`.jks`/`.keystore`/`.kdbx` files, `.aws/credentials`, `.git-credentials`, `.pgpass` and more key names; `init` suggests `./mvnw` when a Maven wrapper exists and reads `Justfile` and `makefile` too.
+- **"One more attempt" now means one.** Choosing A on a review or integration limit gives exactly one more attempt instead of refilling the whole limit, and an `amend` that only rewords a task no longer resets its counters; changing a task's `verify` or `acceptance` still does.
 
 ## 0.5.6 - 2026-12-04
 

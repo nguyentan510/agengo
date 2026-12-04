@@ -83,6 +83,10 @@ fn main() -> Result<()> {
             refuted_findings_let_the_review_pass,
         ),
         (
+            "one_more_attempt_grants_exactly_one_review",
+            one_more_attempt_grants_exactly_one_review,
+        ),
+        (
             "unsure_verifier_keeps_findings_blocking",
             unsure_verifier_keeps_findings_blocking,
         ),
@@ -980,6 +984,39 @@ fn refuted_findings_let_the_review_pass() -> Result<()> {
         json!({"input_tokens":7, "cost_usd":0.5}),
         "the verifier's usage is billed to the review attempt"
     );
+    Ok(())
+}
+
+/// Choosing "one more attempt" after the review limit gives the builder one
+/// more review, not a whole new allowance: the next failed review blocks again.
+fn one_more_attempt_grants_exactly_one_review() -> Result<()> {
+    let repo = RepoFixture::new("review-never-passes")?;
+    repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 2, "commit", &[])?;
+    let status = repo.status()?;
+    assert_eq!(attempts(&status, "review")?.len(), 3, "{status:#}");
+    let open = status["requests"]
+        .as_array()
+        .context("missing requests")?
+        .iter()
+        .find(|request| request["state"] == "open")
+        .context("missing decision")?;
+    let code = open["code"].as_str().context("missing code")?;
+    repo.cli(
+        0,
+        &[
+            "respond",
+            "demo",
+            code,
+            "--choice",
+            "A",
+            "--note",
+            "Once more",
+        ],
+    )?;
+    repo.cli(2, &["resume", "demo"])?;
+    let status = repo.status()?;
+    assert_eq!(attempts(&status, "review")?.len(), 4, "{status:#}");
+    assert_eq!(status["tasks"][0]["state"], "blocked", "{status:#}");
     Ok(())
 }
 

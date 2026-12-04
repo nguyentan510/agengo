@@ -309,8 +309,14 @@ pub fn resolve(
         request,
         run["revision"].as_i64().unwrap_or(1),
     )?;
-    store.0.execute("UPDATE tasks SET state=retry_state,retry_state=NULL,review_failures=0,gate_failures=0,message=? WHERE run_id=? AND id=?",
-        params![format!("{}\nDecision: {note}",string_or_empty(&row["message"])),id,task])?;
+    // One more attempt means one: a counter that has reached its limit drops
+    // to just under it, so the next failure blocks the task again.
+    let (review_limit, gate_limit) = (
+        run["review_limit"].as_i64().unwrap_or(3),
+        run["gate_limit"].as_i64().unwrap_or(2),
+    );
+    store.0.execute("UPDATE tasks SET state=retry_state,retry_state=NULL,review_failures=MIN(review_failures,MAX(?,0)),gate_failures=MIN(gate_failures,MAX(?,0)),message=? WHERE run_id=? AND id=?",
+        params![review_limit - 1,gate_limit - 1,format!("{}\nDecision: {note}",string_or_empty(&row["message"])),id,task])?;
     Ok(())
 }
 
@@ -362,8 +368,20 @@ pub fn amend(
             }
             let restart =
                 set(&old.depends) != set(&next.depends) || set(&old.owns) != set(&next.owns);
-            store.0.execute("UPDATE tasks SET state='pending',review_failures=0,gate_failures=0,retry_state=NULL,message=?,head=?,review_base=?
-                WHERE run_id=? AND id=?",params![format!("Plan v{revision} decision: {note}"),
+            // New checks or criteria earn a fresh budget. A rewording does not:
+            // the failures so far still count against the task.
+            let rechecked = old.verify != next.verify || old.acceptance != next.acceptance;
+            let (review_limit, gate_limit) = (
+                run["review_limit"].as_i64().unwrap_or(3),
+                run["gate_limit"].as_i64().unwrap_or(2),
+            );
+            let (review_cap, gate_cap) = if rechecked || restart {
+                (0, 0)
+            } else {
+                (review_limit - 1, gate_limit - 1)
+            };
+            store.0.execute("UPDATE tasks SET state='pending',review_failures=MIN(review_failures,MAX(?,0)),gate_failures=MIN(gate_failures,MAX(?,0)),retry_state=NULL,message=?,head=?,review_base=?
+                WHERE run_id=? AND id=?",params![review_cap,gate_cap,format!("Plan v{revision} decision: {note}"),
                     (!restart).then(|| row["head"].as_str()).flatten(),(!restart).then(|| row["review_base"].as_str()).flatten(),id,task])?;
         } else {
             store.0.execute(
