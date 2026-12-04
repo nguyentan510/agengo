@@ -676,6 +676,22 @@ impl Repo {
             .trim()
             .into())
     }
+    /// The tree (file contents) that `rev` points at in the repository at
+    /// `cwd`. Commits with the same tree hold exactly the same files.
+    pub fn tree_at(&self, rev: &str, cwd: &Path) -> Result<String> {
+        Ok(self
+            .git_at(
+                &[
+                    "rev-parse",
+                    "--verify",
+                    "--end-of-options",
+                    &format!("{rev}^{{tree}}"),
+                ],
+                cwd,
+            )?
+            .trim()
+            .into())
+    }
     pub fn sha(&self, rev: &str) -> Result<String> {
         self.sha_at(rev, &self.root)
     }
@@ -1122,6 +1138,43 @@ mod tests {
         git(&["worktree", "add", "-q", "--detach", "wt", "HEAD"])?;
         assert!(temp.path().join("wt").exists());
         assert!(!marker.exists(), "agengo must not run repository hooks");
+        Ok(())
+    }
+
+    #[test]
+    fn commits_with_the_same_files_share_a_tree() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let git = |args: &[&str]| -> Result<String> {
+            checked(
+                run(
+                    git_command()
+                        .current_dir(temp.path())
+                        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                        .env("GIT_CONFIG_NOSYSTEM", "1")
+                        .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                        .args(args),
+                    None,
+                    Some(30),
+                )?,
+                "git",
+            )
+        };
+        git(&["init", "-q", "-b", "main"])?;
+        fs::write(temp.path().join("a.txt"), "one")?;
+        git(&["add", "a.txt"])?;
+        git(&["commit", "-q", "-m", "first"])?;
+        git(&["commit", "-q", "--allow-empty", "-m", "same files"])?;
+        fs::write(temp.path().join("a.txt"), "two")?;
+        git(&["commit", "-q", "-a", "-m", "other files"])?;
+        let repo = Repo::open(temp.path())?;
+        let (first, same, other) = (
+            repo.tree_at("HEAD~2", temp.path())?,
+            repo.tree_at("HEAD~1", temp.path())?,
+            repo.tree_at("HEAD", temp.path())?,
+        );
+        assert_ne!(repo.sha("HEAD~2")?, repo.sha("HEAD~1")?);
+        assert_eq!(first, same);
+        assert_ne!(first, other);
         Ok(())
     }
 

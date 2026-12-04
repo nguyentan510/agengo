@@ -553,11 +553,12 @@ impl<'a> Engine<'a> {
         for command in commands {
             let key = id();
             let head = self.repo.sha_at("HEAD", path)?;
+            let tree = self.repo.tree_at("HEAD", path)?;
             self.attempt(
                 &key,
                 task,
                 role,
-                &json!({"command":command,"worktree":path,"head":head}),
+                &json!({"command":command,"worktree":path,"head":head,"tree":tree}),
             )?;
             let started = Instant::now();
             // Setup commands keep the network (they install dependencies), also
