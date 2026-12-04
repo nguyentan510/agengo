@@ -292,6 +292,27 @@ impl<'a> Engine<'a> {
         ))
     }
 
+    /// A blocking finding that came back on the same acceptance criterion and
+    /// location at least twice, described for the decision card.
+    fn repeated_finding(&self, task_id: &str) -> Result<Option<String>> {
+        let rows = self.store.rows(
+            "SELECT json_extract(detail,'$.acceptance_id') AS criterion, \
+                    json_extract(detail,'$.location') AS location, COUNT(*) AS times \
+             FROM review_findings WHERE run_id=? AND task_id=? AND state IN ('open','resolved') \
+               AND COALESCE(json_extract(detail,'$.severity'),'high') IN ('critical','high') \
+             GROUP BY criterion, location HAVING times >= 2 ORDER BY times DESC LIMIT 1",
+            &[&self.id, &task_id],
+        )?;
+        Ok(rows.first().map(|row| {
+            format!(
+                "{} at {} was flagged as blocking {} times; another attempt is likely to repeat it, so revise the plan or how it is measured.",
+                string_or_empty(&row["criterion"]),
+                string_or_empty(&row["location"]),
+                row["times"]
+            )
+        }))
+    }
+
     fn record_attempt(
         &self,
         request: &Assignment,
@@ -340,10 +361,20 @@ impl<'a> Engine<'a> {
             self.result(key,status,&output)?;
             // The counters only hold the rounds since the task last reopened, so
             // the card also states the whole history for the person deciding.
-            let message = if role == Role::Review && blocker.is_some() && status == "changes_requested" {
+            let at_limit = role == Role::Review && blocker.is_some() && status == "changes_requested";
+            let message = if at_limit {
                 format!("{message} ({})", self.review_history(task_id)?)
             } else {
                 message.clone()
+            };
+            // The same criterion flagged at the same place again and again
+            // means more attempts will not help: point to the plan instead.
+            let blocker = match (at_limit, blocker.clone()) {
+                (true, Some(blocker)) => Some(match self.repeated_finding(task_id)? {
+                    Some(repeat) => blocker.recommend_b().reason(repeat),
+                    None => blocker,
+                }),
+                (_, blocker) => blocker,
             };
             self.store.0.execute("UPDATE tasks SET state=?,head=?,review_base=?,message=?,attempt=NULL,review_failures=?,retry_state=? WHERE run_id=? AND id=?",
                 params![state,head.as_str(),base.as_str(),message,failures,(state=="blocked").then_some(retry),self.id,task_id])?;

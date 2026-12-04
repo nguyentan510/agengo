@@ -1028,6 +1028,12 @@ fn one_more_attempt_grants_exactly_one_review() -> Result<()> {
             .contains("3 reviews have asked for changes in all; plan v1: 3"),
         "the card states the whole history: {open:#}"
     );
+    assert!(
+        open.to_string()
+            .contains("AC-1 at out/a.txt was flagged as blocking 3 times")
+            && open.to_string().contains("\"recommended_choice\":\"B\""),
+        "a finding that keeps coming back points to the plan: {open:#}"
+    );
     let code = open["code"].as_str().context("missing code")?;
     repo.cli(
         0,
