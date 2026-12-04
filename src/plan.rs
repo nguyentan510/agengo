@@ -226,6 +226,51 @@ impl Plan {
     }
 }
 
+impl Plan {
+    /// Warnings for commands that start a program by a relative path that Git
+    /// ignores (`.venv/bin/pytest`, `node_modules/.bin/jest`). A clean
+    /// worktree does not contain such files, so the command fails there unless
+    /// a `setup` command creates them. `ignored` says whether a path is
+    /// ignored by Git.
+    pub fn ignored_program_warnings(&self, ignored: &dyn Fn(&str) -> bool) -> Vec<String> {
+        let has_setup =
+            !self.setup.is_empty() || self.tasks.iter().any(|task| !task.setup.is_empty());
+        if has_setup {
+            return Vec::new();
+        }
+        let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut add = |phase: &str, commands: &[Argv]| {
+            for argv in commands {
+                let Some(program) = argv.first() else {
+                    continue;
+                };
+                let path = program.strip_prefix("./").unwrap_or(program);
+                let relative = path.contains('/') && !path.starts_with('/');
+                if relative && !path.starts_with("..") && ignored(path) {
+                    let phases = found.entry(program.clone()).or_default();
+                    if !phases.iter().any(|known| known == phase) {
+                        phases.push(phase.to_owned());
+                    }
+                }
+            }
+        };
+        for task in &self.tasks {
+            add(&format!("{} verify", task.id), &task.verify);
+        }
+        add("integration_verify", &self.integration_verify);
+        add("final_verify", &self.final_verify);
+        found
+            .into_iter()
+            .map(|(program, phases)| {
+                format!(
+                    "`{program}` (used by {}) is ignored by Git, so a clean worktree will not have it and the plan has no setup command that creates it; add a setup command (for example one that creates the virtual environment) or the run will stop there",
+                    phases.join(", ")
+                )
+            })
+            .collect()
+    }
+}
+
 /// What looking up the programs of a plan's commands found.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Preflight {
@@ -482,6 +527,25 @@ mod tests {
             risk(&["sudo".into(), "make".into()]),
             Some("runs with elevated rights")
         );
+        Ok(())
+    }
+
+    #[test]
+    fn warns_about_ignored_programs_without_setup() -> Result<()> {
+        let plan = |setup: Value| {
+            Plan::from_value(json!({"goal":"g","setup":setup,
+                "final_verify":[[".venv/bin/pytest"],["cargo","test"],["./run.sh"]],
+                "tasks":[{"id":"a","goal":"A","owns":["x"],"acceptance":["ok"],
+                    "verify":[["node_modules/.bin/jest"]]}]}))
+        };
+        let ignored = |path: &str| path.starts_with(".venv/") || path.starts_with("node_modules/");
+        let found = plan(json!([]))?.ignored_program_warnings(&ignored);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().any(|w| w.contains(".venv/bin/pytest")));
+        assert!(found.iter().all(|w| !w.contains("run.sh")));
+        assert!(plan(json!([["python3", "-m", "venv", ".venv"]]))?
+            .ignored_program_warnings(&ignored)
+            .is_empty());
         Ok(())
     }
 

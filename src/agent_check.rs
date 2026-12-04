@@ -96,6 +96,22 @@ fn request(head: &str, worktree: &Path) -> Value {
     })
 }
 
+/// How long the check waits for the agent before it gives up.
+const CHECK_TIMEOUT: u64 = 300;
+
+/// Advice for an agent that did not answer in time. On WSL2 the usual cause
+/// for `agy` is DNS tunneling, which breaks the resolver of Go programs.
+fn timeout_hint(name: &str, error: &str) -> Option<String> {
+    if !error.contains("exceeded the timeout") {
+        return None;
+    }
+    let mut hint = format!("{name} did not answer within {CHECK_TIMEOUT} seconds; check that it is logged in and can reach the network");
+    if name == "agy" {
+        hint.push_str(". On WSL2 this is usually DNS tunneling breaking agy's resolver: set `GODEBUG=netdns=cgo` in `~/.profile`, or set `dnsTunneling=false` under `[wsl2]` in `.wslconfig` and run `wsl --shutdown` (docs/platforms.md)");
+    }
+    Some(hint)
+}
+
 /// What to do about each thing that went wrong.
 fn advice(findings: &Findings, name: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -131,13 +147,13 @@ pub fn run_check(repo_root: &Path, data: &Path, name: Option<&str>) -> Result<bo
 
     let config = config::load(repo_root)?;
     let profile = contract::profile(None)?;
-    println!("[AGENT CHECK] {label}: asking it to write a file and run a command in a scratch repository");
+    println!("[AGENT CHECK] {label}: asking it to write a file and run a command in a scratch repository (gives up after {CHECK_TIMEOUT} seconds)");
     let invocation = adapter::invoke_measured(
         agent.as_deref(),
         adapter::Auth::Subscription,
         &request(&head, &repo),
         &repo,
-        300,
+        CHECK_TIMEOUT,
         &profile,
         &config,
     );
@@ -147,6 +163,9 @@ pub fn run_check(repo_root: &Path, data: &Path, name: Option<&str>) -> Result<bo
     };
     if let Some(error) = &error {
         println!("- [fail] {label} could not complete the request: {error}");
+        if let Some(hint) = timeout_hint(&label, error) {
+            println!("- {hint}");
+        }
     }
     let report = |ok: bool, text: &str| {
         if ok {
@@ -239,6 +258,14 @@ mod tests {
         assert!(judge(&ready, dir.path()).passed());
         fs::write(dir.path().join(FILE), "ok\nI could not run it\n").unwrap();
         assert!(!judge(&ready, dir.path()).passed());
+    }
+
+    #[test]
+    fn timeouts_get_a_hint() {
+        let error = "\"agy\" exceeded the timeout";
+        assert!(timeout_hint("agy", error).unwrap().contains("netdns=cgo"));
+        assert!(!timeout_hint("codex", error).unwrap().contains("netdns"));
+        assert!(timeout_hint("agy", "other").is_none());
     }
 
     #[test]

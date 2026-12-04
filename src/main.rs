@@ -719,6 +719,11 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
     for warning in &preflight.warnings {
         eprintln!("agengo: warning: {warning}");
     }
+    for warning in
+        plan.ignored_program_warnings(&|path| repo.git(&["check-ignore", "-q", "--", path]).is_ok())
+    {
+        eprintln!("agengo: warning: {warning}");
+    }
     if !preflight.errors.is_empty() {
         bail!(
             "the plan cannot run here:\n- {}",

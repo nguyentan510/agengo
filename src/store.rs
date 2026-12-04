@@ -413,7 +413,7 @@ pub fn show(row: &Value) -> Result<()> {
     let commands = crate::contract::array_or_empty(&detail["commands"]);
     if !commands.is_empty() {
         println!(
-            "- Commands — {} run on this machine with your permissions and are not sandboxed; a leading ! marks one to read twice:",
+            "- Commands — {} run on this machine with your permissions; with `--sandbox auto` on Linux with bubblewrap (WSL2 included) they run confined (read-only file system apart from the worktree and package caches, no network except `setup`), anywhere else they are not sandboxed; a leading ! marks one to read twice:",
             commands.len()
         );
         for command in commands {

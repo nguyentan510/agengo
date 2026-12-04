@@ -6,7 +6,13 @@
 - **The last pieces of the old name `agent-flow` are gone.** The result branch is now `agengo/<run-id>` (was `af/<run-id>`), a step's temporary branches are `agengo-work/…` (was `af-work/…`), and run state lives in `.git/agengo/` (was `.git/agent-flow/`). The state folder is moved automatically the first time agengo opens the repository, so runs in progress keep their history. Branches named `af/*` and `af-work/*` are not renamed or recognised any more: a run started by an earlier version finishes on its old branch only if you merge or rename it yourself. Re-run `agengo init` to refresh the skill.
 - Platforms page (English and Vietnamese): the WSL2 problem where `agy` cannot reach Google because of DNS tunneling, with the `GODEBUG=netdns=cgo` fix, and how Antigravity's Remote-WSL window runs a Linux `agy`.
 
+- **The "not sandboxed" note in plan approvals now matches what happens.** With `--sandbox auto` on Linux or WSL2 with bubblewrap, plan commands do run confined; the note says so and says when they would not be.
+
+### Added
+- **`run` warns when a plan command starts a program that Git ignores** (`.venv/bin/pytest`, `node_modules/.bin/jest`) and the plan has no `setup` command. A clean worktree does not have that file, so the run would stop there.
+
 ### Fixed
+- **`agengo agent check` says how long it waits (300 seconds) and explains a timeout.** For `agy` on WSL2 it points to DNS tunneling and the `GODEBUG=netdns=cgo` and `dnsTunneling=false` fixes.
 - Shell scripts and the sample dev container files are always checked out with LF line endings. With Git's CRLF conversion on Windows, `init-firewall.sh` failed to start ("No such file or directory" from its shebang) and the firewall never ran.
 
 ## 0.5.3 - 2026-12-04
