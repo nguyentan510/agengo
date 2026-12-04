@@ -141,6 +141,9 @@ enum Command {
         /// Do not stop for problems that can be worked around (old git, bare repository) and print no warnings. A missing git still stops init.
         #[arg(long)]
         skip_checks: bool,
+        /// Print the result as one JSON object (never asks a question), for a coding agent to read.
+        #[arg(long)]
+        json: bool,
     },
     /// Check that git, the repository and a coding agent are ready for a run.
     Doctor {
@@ -720,6 +723,9 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
             args.base
         );
     }
+    if agent.is_none() && adapter::claude_logged_out(&repo.root) {
+        bail!("Claude Code is not logged in, so the run would stop at its first step; run `claude`, then `/login` (`agengo agent check` confirms it)");
+    }
     let preflight = plan.preflight(&repo.root, &platform::detect(), &|program, base| {
         process::resolve(program, base)
     });
@@ -879,9 +885,10 @@ fn execution(cli: Cli) -> Result<i32> {
         no_agents_md,
         git_init,
         skip_checks,
+        json,
     } = cli.command
     {
-        return init_command(&cli.repo, !no_agents_md, git_init, skip_checks);
+        return init_command(&cli.repo, !no_agents_md, git_init, skip_checks, json);
     }
     if let Command::Roles { file } = cli.command {
         let roles = contract::profile(file.as_deref())?;
@@ -1139,18 +1146,42 @@ fn top_level(cwd: &std::path::Path) -> Result<Option<PathBuf>> {
 }
 
 /// `agengo init`: check what init needs, then write the files and say what
-/// is still missing before a run.
+/// is still missing before a run. With `json` it prints one JSON object and
+/// never asks a question.
 fn init_command(
     cwd: &std::path::Path,
     agents_md: bool,
     git_init: bool,
     skip_checks: bool,
+    json: bool,
 ) -> Result<i32> {
     use preflight::Severity;
     let environment = platform::detect();
+    let emit = |ok: bool,
+                findings: &[preflight::Finding],
+                changes: &[(String, init::Change)],
+                steps: &[String]| {
+        let severity = |f: &preflight::Finding| match f.severity {
+            Severity::Warn => "warn",
+            _ => "stop",
+        };
+        println!(
+            "{}",
+            json!({
+                "ok": ok,
+                "findings": findings.iter().map(|f| json!({"level": severity(f), "code": f.code, "text": f.text})).collect::<Vec<_>>(),
+                "changes": changes.iter().map(|(path, change)| json!({"path": path, "change": change.label()})).collect::<Vec<_>>(),
+                "next_steps": steps,
+            })
+        );
+    };
     let stop = |findings: &[preflight::Finding]| {
-        for found in findings.iter().filter(|f| f.severity != Severity::Warn) {
-            eprintln!("agengo: {}", found.text);
+        if json {
+            emit(false, findings, &[], &[]);
+        } else {
+            for found in findings.iter().filter(|f| f.severity != Severity::Warn) {
+                eprintln!("agengo: {}", found.text);
+            }
         }
     };
     let mut findings = preflight::machine(cwd, &environment);
@@ -1162,7 +1193,7 @@ fn init_command(
         Some(root) => root,
         None => {
             let create = git_init
-                || (interactive() && {
+                || (!json && interactive() && {
                     eprint!(
                         "{} is not a Git repository. Create one here with `git init`? [y/N] ",
                         cwd.display()
@@ -1172,9 +1203,12 @@ fn init_command(
                     matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
                 });
             if !create {
-                eprintln!(
-                    "agengo: this folder is not a Git repository. Run `git init` (or `agengo init --git-init`), or `cd` into an existing repository, then run `agengo init` again."
-                );
+                findings.push(preflight::Finding {
+                    severity: Severity::Block,
+                    code: "not-a-repository",
+                    text: "this folder is not a Git repository. Run `git init` (or `agengo init --git-init`), or `cd` into an existing repository, then run `agengo init` again.".into(),
+                });
+                stop(&findings);
                 return Ok(1);
             }
             let output = process::run(
@@ -1188,28 +1222,36 @@ fn init_command(
                     String::from_utf8_lossy(&output.stderr).trim()
                 );
             }
-            println!("[INIT] created a Git repository in {}", cwd.display());
+            if !json {
+                println!("[INIT] created a Git repository in {}", cwd.display());
+            }
             top_level(cwd)?.context("git init did not create a repository")?
         }
     };
     findings.extend(preflight::repository(&root, &environment));
-    if !skip_checks {
-        if findings.iter().any(|f| f.severity == Severity::Block) {
-            stop(&findings);
+    if skip_checks {
+        findings.clear();
+    } else if findings.iter().any(|f| f.severity == Severity::Block) {
+        stop(&findings);
+        if !json {
             eprintln!(
                 "agengo: fix this and run `agengo init` again (`--skip-checks` goes ahead anyway)."
             );
-            return Ok(1);
         }
-        if !findings.is_empty() {
-            println!("[PREFLIGHT] things that will matter later (init goes ahead):");
-            for found in &findings {
-                println!("- {}", found.text);
-            }
+        return Ok(1);
+    } else if !json && !findings.is_empty() {
+        println!("[PREFLIGHT] things that will matter later (init goes ahead):");
+        for found in &findings {
+            println!("- {}", found.text);
         }
     }
-    init::report(&root, &init::install(&root, agents_md)?);
+    let changes = init::install(&root, agents_md)?;
     let steps = preflight::next_steps(&root, &environment);
+    if json {
+        emit(true, &findings, &changes, &steps);
+        return Ok(0);
+    }
+    init::report(&root, &changes);
     if !steps.is_empty() {
         println!("[READY?] init is done; before the first run:");
         for (number, step) in steps.iter().enumerate() {

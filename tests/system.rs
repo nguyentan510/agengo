@@ -99,6 +99,10 @@ fn main() -> Result<()> {
         ("metrics_all_aggregates_runs", metrics_all_aggregates_runs),
         ("init_checks_before_it_writes", init_checks_before_it_writes),
         (
+            "run_stops_when_claude_is_logged_out",
+            run_stops_when_claude_is_logged_out,
+        ),
+        (
             "init_installs_skill_and_runs_record_auth",
             init_installs_skill_and_runs_record_auth,
         ),
@@ -1120,6 +1124,17 @@ fn init_checks_before_it_writes() -> Result<()> {
         "{text}"
     );
     assert!(!dir.path().join(".agengo").exists());
+    // `--json` answers with one object, never a question.
+    let out = run(dir.path(), None, &["--json"])?;
+    assert_eq!(out.status.code(), Some(1));
+    let reply: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(reply["ok"], false);
+    assert!(
+        reply["findings"]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|f| f["code"] == "not-a-repository")),
+        "{reply}"
+    );
     // `--git-init` creates the repository, installs, and warns about the missing commit.
     let out = run(dir.path(), None, &["--git-init"])?;
     assert_eq!(
@@ -1131,6 +1146,10 @@ fn init_checks_before_it_writes() -> Result<()> {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("no commits yet"), "{text}");
     assert!(dir.path().join(".agengo/plans/.gitkeep").is_file());
+    let out = run(dir.path(), None, &["--json"])?;
+    let reply: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert!(reply["changes"].as_array().is_some_and(|c| !c.is_empty()));
     // Without git on PATH init stops, even with --skip-checks.
     let empty = tempfile::tempdir()?;
     let out = run(empty.path(), Some(""), &["--skip-checks"])?;
@@ -1867,6 +1886,33 @@ fn install_agents(directory: &std::path::Path, names: &[&str]) -> Result<()> {
             "@echo off\r\necho %~f0 1.0\r\n",
         )?;
     }
+    Ok(())
+}
+
+/// A Claude Code that says it is logged out stops `run` before any step,
+/// with the command that fixes it.
+#[cfg(unix)]
+fn run_stops_when_claude_is_logged_out() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let bin = repo.path("bin");
+    fs::create_dir_all(&bin)?;
+    let claude = bin.join("claude");
+    fs::write(&claude, "#!/bin/sh\necho '{\"loggedIn\": false}'\n")?;
+    fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    let plan = repo.write_plan("plan.json", &plan(vec![task("a", "out/a.txt", &[])]))?;
+    let refused = repo.cli_with_agents(&bin, &["run", &plan, "--id", "demo"])?;
+    let message = text_of(&refused);
+    assert_eq!(refused.status.code(), Some(1), "{message}");
+    assert!(
+        message.contains("not logged in") && message.contains("/login"),
+        "{message}"
+    );
+    assert!(repo.status().is_err(), "no run was created");
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn run_stops_when_claude_is_logged_out() -> Result<()> {
     Ok(())
 }
 

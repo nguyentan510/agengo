@@ -22,12 +22,15 @@ pub enum Severity {
 #[derive(Debug, Clone)]
 pub struct Finding {
     pub severity: Severity,
+    /// Stable name for a coding agent reading `agengo init --json`.
+    pub code: &'static str,
     pub text: String,
 }
 
-fn finding(severity: Severity, text: impl Into<String>) -> Finding {
+fn finding(severity: Severity, code: &'static str, text: impl Into<String>) -> Finding {
     Finding {
         severity,
+        code,
         text: text.into(),
     }
 }
@@ -77,6 +80,7 @@ pub fn machine(cwd: &Path, environment: &Environment) -> Vec<Finding> {
     let Some(path) = process::resolve(OsStr::new("git"), cwd) else {
         out.push(finding(
             Severity::Hard,
+            "git",
             format!(
                 "git is not installed; install it with {}, then run `agengo init` again",
                 git_install_hint(environment)
@@ -87,6 +91,7 @@ pub fn machine(cwd: &Path, environment: &Environment) -> Vec<Finding> {
     match git(cwd, &["--version"]).as_deref().and_then(git_version) {
         Some(found) if found < (2, 31) => out.push(finding(
             Severity::Block,
+            "git",
             format!(
                 "git {}.{} is too old; agengo needs 2.31 or newer. Upgrade with {}",
                 found.0,
@@ -98,7 +103,7 @@ pub fn machine(cwd: &Path, environment: &Environment) -> Vec<Finding> {
     }
     if platform::is_windows_program_in_wsl(environment, &path) {
         out.push(finding(
-            Severity::Warn,
+            Severity::Warn, "git-is-windows-program",
             format!(
                 "git: {} is the Windows git, started through WSL interop; it is slow and mishandles Linux paths. Install the Linux one with {} and open a new terminal",
                 path.display(),
@@ -108,7 +113,7 @@ pub fn machine(cwd: &Path, environment: &Environment) -> Vec<Finding> {
     }
     if environment.tier() == 3 {
         out.push(finding(
-            Severity::Warn,
+            Severity::Warn, "environment",
             format!(
                 "{} is experimental: Claude Code has no sandbox here and some tools behave differently. Use WSL2 (`wsl --install -d Ubuntu-24.04` in PowerShell) or a dev container; see docs/platforms.md",
                 environment.describe()
@@ -116,7 +121,7 @@ pub fn machine(cwd: &Path, environment: &Environment) -> Vec<Finding> {
         ));
     } else if *environment == Environment::MacOs {
         out.push(finding(
-            Severity::Warn,
+            Severity::Warn, "environment",
             "macOS is supported, but plan commands are not confined by a sandbox here (docs/platforms.md)",
         ));
     }
@@ -132,15 +137,15 @@ fn python(cwd: &Path, environment: &Environment) -> Option<Finding> {
     };
     match process::resolve(OsStr::new(program), cwd) {
         None if matches!(environment, Environment::Windows) => Some(finding(
-            Severity::Warn,
+            Severity::Warn, "python",
             "python is not installed; plans for Python projects will stop. Install it with `winget install Python.Python.3.12`",
         )),
         None => Some(finding(
-            Severity::Warn,
+            Severity::Warn, "python",
             "python3 is not installed; plans that run Python will stop. Install it with `sudo apt-get install -y python3 python3-venv`",
         )),
         Some(path) if is_store_alias(&path) => Some(finding(
-            Severity::Warn,
+            Severity::Warn, "python",
             format!(
                 "python: {} is the Microsoft Store shortcut, not Python. Install Python (`winget install Python.Python.3.12`) or turn off the alias in Settings > Apps > Advanced app settings > App execution aliases",
                 path.display()
@@ -164,13 +169,13 @@ pub fn repository(root: &Path, environment: &Environment) -> Vec<Finding> {
     let mut out = Vec::new();
     if git(root, &["rev-parse", "--is-bare-repository"]).as_deref() == Some("true") {
         out.push(finding(
-            Severity::Block,
+            Severity::Block, "repository",
             "this is a bare repository; run `agengo init` inside a working tree (`git clone` it, then `cd` in)",
         ));
     }
     if matches!(environment, Environment::Wsl2(_)) && platform::on_windows_mount(root) {
         out.push(finding(
-            Severity::Warn,
+            Severity::Warn, "repository",
             format!(
                 "{} is on a Windows drive; Git and builds are 2 to 7 times slower there. Clone it into your Linux home instead: `git clone <url> ~/code/<name>`",
                 root.display()
@@ -180,19 +185,19 @@ pub fn repository(root: &Path, environment: &Environment) -> Vec<Finding> {
     let named = |key: &str| git(root, &["config", key]).is_some_and(|value| !value.is_empty());
     if !(named("user.name") && named("user.email")) {
         out.push(finding(
-            Severity::Warn,
+            Severity::Warn, "git-identity",
             "git does not know who you are, so the first commit will fail; run `git config --global user.name \"Your Name\"` and `git config --global user.email you@example.com`",
         ));
     }
     if git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_none() {
         out.push(finding(
-            Severity::Warn,
+            Severity::Warn, "repository",
             "no commits yet; `agengo run` needs one. After init: `git add -A && git commit -m \"Initial commit\"`",
         ));
     }
     if root.join(".git").is_file() {
         out.push(finding(
-            Severity::Warn,
+            Severity::Warn, "repository",
             "this is a linked worktree or a submodule; agengo keeps its state in the main repository's `.git`, shared with the other checkouts",
         ));
     }
