@@ -783,7 +783,25 @@ fn execution(cli: Cli) -> Result<i32> {
         let repo = Repo::open(&cli.repo)?;
         match action {
             None => driver::show(&repo.root)?,
-            Some(AgentAction::Use { name }) => driver::use_agent(&repo.root, &name)?,
+            Some(AgentAction::Use { name }) => {
+                driver::use_agent(&repo.root, &name)?;
+                if name != "auto" && repo.data.join("state.sqlite3").exists() {
+                    let store = store::Store::open(&repo.data)?;
+                    let runs: Vec<(String, Option<String>)> = store
+                        .rows("SELECT id, agent FROM runs WHERE state <> 'done'", &[])?
+                        .iter()
+                        .filter_map(|run| {
+                            Some((
+                                run["id"].as_str()?.to_owned(),
+                                run["agent"].as_str().map(str::to_owned),
+                            ))
+                        })
+                        .collect();
+                    if let Some(note) = driver::pinned_runs_note(&runs, &name) {
+                        eprintln!("{note}");
+                    }
+                }
+            }
         }
         return Ok(0);
     }
@@ -909,6 +927,12 @@ fn execution(cli: Cli) -> Result<i32> {
                 );
             } else if let Err(error) = adapter::executable(stored.as_deref()) {
                 bail!("{error:#}\nThis run started with an agent that is not available now; continue with another one: agengo resume {id} --agent NAME (see `agengo agent`)");
+            } else if let Ok(driver::Selection::Chosen { name, .. }) =
+                driver::selection(None, &repo.root)
+            {
+                if let Some(note) = driver::resume_note(id, stored.as_deref(), &name) {
+                    eprintln!("{note}");
+                }
             }
             return Ok(if engine::Engine::new(&repo, &store, id)?.execute()? {
                 0
