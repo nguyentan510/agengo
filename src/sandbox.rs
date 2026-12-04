@@ -69,39 +69,34 @@ impl Bwrap {
 pub fn probe_bwrap(cwd: &Path) -> Bwrap {
     use std::sync::OnceLock;
     static RESULT: OnceLock<Bwrap> = OnceLock::new();
-    RESULT
-        .get_or_init(|| {
-            let Some(path) = crate::process::resolve(OsStr::new("bwrap"), cwd) else {
-                return Bwrap::Missing;
-            };
-            let output = crate::process::run(
-                Command::new(path).current_dir(cwd).args([
-                    "--ro-bind",
-                    "/",
-                    "/",
-                    "--unshare-all",
-                    "--die-with-parent",
-                    "true",
-                ]),
-                None,
-                Some(10),
-            );
-            match output {
-                Ok(output) if output.status.success() => Bwrap::Works,
-                Ok(output) => {
-                    let text = String::from_utf8_lossy(&output.stderr);
-                    Bwrap::Broken(
-                        text.lines()
-                            .next()
-                            .unwrap_or("it exited with an error")
-                            .trim()
-                            .to_owned(),
-                    )
-                }
-                Err(error) => Bwrap::Broken(format!("{error:#}")),
-            }
-        })
-        .clone()
+    RESULT.get_or_init(|| run_bwrap_probe(cwd)).clone()
+}
+
+fn run_bwrap_probe(cwd: &Path) -> Bwrap {
+    let Some(path) = crate::process::resolve(OsStr::new("bwrap"), cwd) else {
+        return Bwrap::Missing;
+    };
+    let output = crate::process::run(
+        Command::new(path).current_dir(cwd).args([
+            "--ro-bind",
+            "/",
+            "/",
+            "--unshare-all",
+            "--die-with-parent",
+            "true",
+        ]),
+        None,
+        Some(10),
+    );
+    match output {
+        Ok(output) if output.status.success() => Bwrap::Works,
+        Ok(output) => {
+            let text = String::from_utf8_lossy(&output.stderr);
+            let first = text.lines().next().unwrap_or("it exited with an error");
+            Bwrap::Broken(first.trim().to_owned())
+        }
+        Err(error) => Bwrap::Broken(format!("{error:#}")),
+    }
 }
 
 /// Why bubblewrap cannot be used, for a message; empty when it works.
