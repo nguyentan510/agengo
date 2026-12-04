@@ -9,6 +9,11 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    path::{Path, PathBuf},
+};
 
 /// A command and its arguments, run without a shell.
 pub type Argv = Vec<String>;
@@ -221,6 +226,85 @@ impl Plan {
     }
 }
 
+/// What looking up the programs of a plan's commands found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Preflight {
+    /// Problems that make the run pointless: nothing in the plan can supply
+    /// the program.
+    pub errors: Vec<String>,
+    /// Programs that may be missing or may not be what they seem.
+    pub warnings: Vec<String>,
+}
+
+impl Plan {
+    /// Check, before any agent starts, that the programs the plan's commands
+    /// name (bare names only; `./script` and `node_modules/.bin/x` may be
+    /// created during the run) can be found. This only looks them up and never
+    /// runs them, because the plan may not be approved yet. A missing program
+    /// is an error when no `setup` command could provide it, a warning when
+    /// one might. A program that is a Microsoft Store alias, or a Windows
+    /// program reached from WSL2, is a warning.
+    pub fn preflight(
+        &self,
+        base: &Path,
+        environment: &crate::platform::Environment,
+        find: &dyn Fn(&OsStr, &Path) -> Option<PathBuf>,
+    ) -> Preflight {
+        let mut uses: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut add = |phase: &str, commands: &[Argv]| {
+            for argv in commands {
+                if let Some(program) = argv.first() {
+                    if !program.is_empty() && !program.contains(['/', '\\']) {
+                        let phases = uses.entry(program.clone()).or_default();
+                        if !phases.iter().any(|known| known == phase) {
+                            phases.push(phase.to_owned());
+                        }
+                    }
+                }
+            }
+        };
+        add("setup", &self.setup);
+        for task in &self.tasks {
+            add(&format!("{} setup", task.id), &task.setup);
+            add(&format!("{} verify", task.id), &task.verify);
+        }
+        add("integration_verify", &self.integration_verify);
+        add("final_verify", &self.final_verify);
+        if let Some(quality) = &self.quality {
+            add("quality check", &quality.checks);
+        }
+        let has_setup =
+            !self.setup.is_empty() || self.tasks.iter().any(|task| !task.setup.is_empty());
+        let mut result = Preflight::default();
+        for (program, phases) in uses {
+            let used = phases.join(", ");
+            match find(OsStr::new(&program), base) {
+                None if has_setup => result.warnings.push(format!(
+                    "`{program}` (used by {used}) is not on PATH; a setup command may provide it, otherwise install it first"
+                )),
+                None => result.errors.push(format!(
+                    "`{program}` (used by {used}) is not on PATH and the plan has no setup command that could provide it; install it, or fix the command in the plan"
+                )),
+                Some(path) => {
+                    let text = path.to_string_lossy().to_ascii_lowercase();
+                    if text.contains("\\windowsapps\\") || text.contains("/windowsapps/") {
+                        result.warnings.push(format!(
+                            "`{program}` (used by {used}) resolves to {}, a Microsoft Store alias that starts the Store instead of a program; install the real one and put it before WindowsApps in PATH",
+                            path.display()
+                        ));
+                    } else if crate::platform::is_windows_program_in_wsl(environment, &path) {
+                        result.warnings.push(format!(
+                            "`{program}` (used by {used}) resolves to {}, a Windows program run through WSL2; install the Linux one inside WSL and put it first in PATH",
+                            path.display()
+                        ));
+                    }
+                }
+            }
+        }
+        result
+    }
+}
+
 /// Why a plan command deserves a closer look before approval, if it does.
 /// This is a reading aid, not a security boundary: a command that passes can
 /// still do harm, and plan commands are not sandboxed.
@@ -397,6 +481,67 @@ mod tests {
         assert_eq!(
             risk(&["sudo".into(), "make".into()]),
             Some("runs with elevated rights")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn preflight_finds_missing_programs_and_misleading_ones() -> Result<()> {
+        use crate::platform::Environment;
+        let plan = |setup: Value| {
+            Plan::from_value(json!({"goal":"g","setup":setup,
+                "final_verify":[["python","-m","pytest"],["./run-checks.sh"]],
+                "tasks":[{"id":"a","goal":"A","owns":["x"],"acceptance":["ok"],
+                    "verify":[["python","-c","1"],["cargo","test"]]}]}))
+        };
+        let known = |program: &OsStr, _: &Path| {
+            let name = program.to_string_lossy();
+            match name.as_ref() {
+                "cargo" => Some(PathBuf::from("/usr/bin/cargo")),
+                _ => None,
+            }
+        };
+        let base = Path::new("/repo");
+        // Nothing can install python, so the run would fail after spending tokens.
+        let found = plan(json!([]))?.preflight(base, &Environment::Linux, &known);
+        assert_eq!(found.errors.len(), 1, "{found:?}");
+        assert!(
+            found.errors[0].contains("`python`")
+                && found.errors[0].contains("a verify, final_verify")
+        );
+        // `./run-checks.sh` is not looked up: the run may create it.
+        assert!(!found.errors[0].contains("run-checks"));
+        // With a setup command the program might appear, so it only warns.
+        let found = plan(json!([["pip", "install", "pytest"]]))?.preflight(
+            base,
+            &Environment::Linux,
+            &known,
+        );
+        assert!(found.errors.is_empty(), "{found:?}");
+        assert!(found.warnings.iter().any(|w| w.contains("`python`")));
+        // The Microsoft Store alias and a Windows program in WSL2.
+        let alias = |_: &OsStr, _: &Path| {
+            Some(PathBuf::from(
+                "C:/Users/me/AppData/Local/Microsoft/WindowsApps/python.exe",
+            ))
+        };
+        let found = plan(json!([]))?.preflight(base, &Environment::Windows, &alias);
+        assert!(found.errors.is_empty());
+        assert!(
+            found
+                .warnings
+                .iter()
+                .any(|w| w.contains("Microsoft Store alias")),
+            "{found:?}"
+        );
+        let interop = |_: &OsStr, _: &Path| Some(PathBuf::from("/mnt/c/Python/python.exe"));
+        let found = plan(json!([]))?.preflight(base, &Environment::Wsl2(None), &interop);
+        assert!(
+            found
+                .warnings
+                .iter()
+                .any(|w| w.contains("through WSL2") || w.contains("run through WSL2")),
+            "{found:?}"
         );
         Ok(())
     }

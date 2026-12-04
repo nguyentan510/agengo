@@ -698,6 +698,18 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
             args.base
         );
     }
+    let preflight = plan.preflight(&repo.root, &platform::detect(), &|program, base| {
+        process::resolve(program, base)
+    });
+    for warning in &preflight.warnings {
+        eprintln!("agengo: warning: {warning}");
+    }
+    if !preflight.errors.is_empty() {
+        bail!(
+            "the plan cannot run here:\n- {}",
+            preflight.errors.join("\n- ")
+        );
+    }
     // SQLite integers are signed 64-bit.
     let jobs = i64::try_from(args.jobs).context("--jobs is too large")?;
     let timeout = i64::try_from(args.timeout).context("--timeout is too large")?;
