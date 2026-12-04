@@ -145,12 +145,18 @@ enum Command {
         /// Print the result as one JSON object (never asks a question), for a coding agent to read.
         #[arg(long)]
         json: bool,
+        /// List every file and step instead of a short status.
+        #[arg(long)]
+        verbose: bool,
     },
     /// Check that git, the repository and a coding agent are ready for a run.
     Doctor {
         /// Print the checks as JSON (level, code and text of each), for a coding agent to read.
         #[arg(long)]
         json: bool,
+        /// List every check, including those that passed.
+        #[arg(long)]
+        verbose: bool,
     },
     /// Print what this Linux or WSL2 machine still needs (packages, agents on PATH, logins); with --apply, install the missing packages.
     Setup {
@@ -853,8 +859,8 @@ fn execution(cli: Cli) -> Result<i32> {
     if let Command::Plan(args) = cli.command {
         return plan(args, &cli.repo);
     }
-    if let Command::Doctor { json } = cli.command {
-        return Ok(if doctor::report(&cli.repo, json)? {
+    if let Command::Doctor { json, verbose } = cli.command {
+        return Ok(if doctor::report(&cli.repo, json, verbose)? {
             0
         } else {
             1
@@ -918,9 +924,17 @@ fn execution(cli: Cli) -> Result<i32> {
         git_init,
         skip_checks,
         json,
+        verbose,
     } = cli.command
     {
-        return init_command(&cli.repo, !no_agents_md, git_init, skip_checks, json);
+        return init_command(
+            &cli.repo,
+            !no_agents_md,
+            git_init,
+            skip_checks,
+            json,
+            verbose,
+        );
     }
     if let Command::Roles { file } = cli.command {
         let roles = contract::profile(file.as_deref())?;
@@ -1208,8 +1222,11 @@ fn init_command(
     git_init: bool,
     skip_checks: bool,
     json: bool,
+    verbose: bool,
 ) -> Result<i32> {
     use preflight::Severity;
+    // The short form collects `✓` and `!` lines and prints them together.
+    let mut status: Vec<(&str, String)> = Vec::new();
     let environment = platform::detect();
     let emit = |ok: bool,
                 findings: &[preflight::Finding],
@@ -1286,7 +1303,11 @@ fn init_command(
                 );
             }
             if !json {
-                println!("[INIT] created a Git repository in {}", cwd.display());
+                if verbose {
+                    println!("[INIT] created a Git repository in {}", cwd.display());
+                } else {
+                    status.push(("✓", "Git        created a repository here".to_owned()));
+                }
             }
             top_level(cwd)?.context("git init did not create a repository")?
         }
@@ -1303,35 +1324,32 @@ fn init_command(
         }
         return Ok(1);
     } else if !json && !findings.is_empty() {
-        println!("[PREFLIGHT] things that will matter later (init goes ahead):");
-        for found in &findings {
-            println!("- {}", found.text);
+        if verbose {
+            println!("[PREFLIGHT] things that will matter later (init goes ahead):");
+            for found in &findings {
+                println!("- {}", found.text);
+            }
+        } else {
+            for found in &findings {
+                status.push(("!", found.text.clone()));
+            }
         }
     }
-    let mut changes = init::install(&root, agents_md)?;
-    // Run from inside Claude Code or Codex, keep that agent for this
-    // repository so later commands need no choice. Anything the user already
-    // chose (flag, AGENGO_AGENT, config) is left alone.
-    if let Ok(driver::Selection::Chosen {
-        name,
-        source: driver::Source::Host,
-    }) = driver::selection(None, &root)
-    {
-        let existed = root.join(config::PATH).exists();
-        config::set_agent(&root, Some(&name))?;
-        changes.push((
-            config::PATH.to_owned(),
-            if existed {
-                init::Change::Updated
+    let changes = init::install(&root, agents_md)?;
+    // Nothing is written for the agent: `.agengo/config.yaml` is committed and
+    // shared, so one person's host must not choose for the whole team. The
+    // agent running the command is picked again each time (driver::selection).
+    let agent = match driver::selection(None, &root) {
+        Ok(driver::Selection::Chosen { name, source }) => Some((name, source)),
+        _ => None,
+    };
+    if !json {
+        if let Some((name, source)) = &agent {
+            if verbose {
+                println!("[AGENT] commands here will use {name} ({}); `agengo agent use NAME` changes it", source.describe());
             } else {
-                init::Change::Created
-            },
-        ));
-        if !json {
-            println!(
-                "[AGENT] init runs inside {name}, so this repository now uses {name} ({}); `agengo agent use NAME` changes it",
-                config::PATH
-            );
+                status.push(("✓", format!("Agent      {name} ({})", source.describe())));
+            }
         }
     }
     let steps = preflight::next_steps(&root, &environment);
@@ -1339,16 +1357,36 @@ fn init_command(
         emit(true, &findings, &changes, &steps);
         return Ok(0);
     }
-    init::report(&root, &changes);
+    let mut next = Vec::new();
+    if verbose {
+        init::report(&root, &changes);
+    } else {
+        let (lines, todo) = init::summary(&root, &changes);
+        status.extend(lines);
+        next = todo;
+        status.sort_by_key(|(mark, _)| *mark != "✓");
+        println!("agengo init · {}", root.display());
+        for (mark, text) in &status {
+            println!("  {mark} {text}");
+        }
+    }
     if interactive() {
         offer::first_commit(&root)?;
         offer_sandbox_tools(&root, &environment)?;
     }
     let steps = preflight::next_steps(&root, &environment);
-    if !steps.is_empty() {
-        println!("[READY?] init is done; before the first run:");
-        for (number, step) in steps.iter().enumerate() {
-            println!("{}. {step}", number + 1);
+    if verbose {
+        if !steps.is_empty() {
+            println!("[READY?] init is done; before the first run:");
+            for (number, step) in steps.iter().enumerate() {
+                println!("{}. {step}", number + 1);
+            }
+        }
+    } else {
+        next.extend(steps);
+        println!("Next:");
+        for (number, step) in next.iter().enumerate() {
+            println!("  {}. {step}", number + 1);
         }
     }
     Ok(0)

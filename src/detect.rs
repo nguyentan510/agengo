@@ -128,7 +128,9 @@ pub fn guess(root: &Path) -> Guess {
 
 /// Folders under the home folder that the build tools of this project write
 /// to, beyond the usual `~/.cargo`, `~/.npm` and `~/.cache`, as `~/…` paths
-/// for `sandbox_write`. Only package caches, from files that name the tool.
+/// for `sandbox_write`. Only package caches, from files that name the tool;
+/// never `~/go/bin` and the like, which are on PATH and would let a command
+/// plant a program that runs outside the sandbox later.
 pub fn cache_dirs(root: &Path) -> Vec<String> {
     let mut found: Vec<&str> = Vec::new();
     let mut add = |dir: &'static str| {
@@ -137,7 +139,7 @@ pub fn cache_dirs(root: &Path) -> Vec<String> {
         }
     };
     if has(root, "go.mod") {
-        add("go");
+        add("go/pkg");
     }
     if has(root, "pnpm-lock.yaml") {
         add(".local/share/pnpm");
@@ -227,7 +229,7 @@ mod tests {
         assert_eq!(
             cache_dirs(dir.path()),
             [
-                "~/go",
+                "~/go/pkg",
                 "~/.local/share/pnpm",
                 "~/.m2",
                 "~/.gradle",

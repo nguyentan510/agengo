@@ -442,10 +442,16 @@ fn bwrap_args(
 }
 
 /// The folders plan commands may write besides the worktree: those the user
-/// listed, then the package caches of the tools the project files name.
-fn write_folders(listed: &[String], worktree: &Path) -> Vec<String> {
+/// listed, then the package caches of the tools the project files name. The
+/// files are read from the repository's own checkout, never from the task's
+/// worktree: an agent edits the worktree, and must not be able to widen what
+/// the sandbox lets a command write by adding a `go.mod` or `pom.xml` there.
+fn write_folders(listed: &[String], git_common_dir: Option<&Path>) -> Vec<String> {
     let mut folders = listed.to_vec();
-    for detected in crate::detect::cache_dirs(worktree) {
+    let checkout = git_common_dir
+        .filter(|dir| dir.file_name().is_some_and(|name| name == ".git"))
+        .and_then(Path::parent);
+    for detected in checkout.map(crate::detect::cache_dirs).unwrap_or_default() {
         if !folders.contains(&detected) {
             folders.push(detected);
         }
@@ -537,7 +543,7 @@ fn plan_command_with(
             home.as_deref(),
             &|path| path.exists(),
             network,
-            &write_folders(&config.sandbox_write, &worktree),
+            &write_folders(&config.sandbox_write, git_common_dir.as_deref()),
         ))
         .arg(result.get_program())
         .args(result.get_args())
@@ -549,6 +555,22 @@ fn plan_command_with(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cache_folders_come_from_the_checkout_not_the_worktree() {
+        let checkout = tempfile::tempdir().unwrap();
+        let git_dir = checkout.path().join(".git");
+        std::fs::create_dir(&git_dir).unwrap();
+        // The agent's worktree may hold any file; only the checkout counts.
+        assert!(write_folders(&[], Some(&git_dir)).is_empty());
+        std::fs::write(checkout.path().join("go.mod"), "").unwrap();
+        assert_eq!(
+            write_folders(&["~/x".into()], Some(&git_dir)),
+            ["~/x", "~/go/pkg"]
+        );
+        // Without a usable Git folder nothing is added.
+        assert!(write_folders(&[], None).is_empty());
+    }
+
     use super::*;
 
     fn vars(names: &[&str]) -> Vec<(String, String)> {
