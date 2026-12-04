@@ -165,7 +165,7 @@ pub fn status(repo: &Repo, store: &Store, id: &str, machine: bool) -> Result<()>
             .rev()
             .find(|notice| notice["kind"] == "delivery");
         let fallback = json!({"kind":"delivery","run_id":id,"title":plan.goal,"detail":json!({
-            "situation":format!("Branch af/{id}, commit {}. Final checks passed.",string_or_empty(&run["tip"])),
+            "situation":format!("Branch agengo/{id}, commit {}. Final checks passed.",string_or_empty(&run["tip"])),
             "response":"Review the result and decide whether to merge."}).to_string()});
         show(persisted.unwrap_or(&fallback))?;
     } else {

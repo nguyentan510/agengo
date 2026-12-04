@@ -45,7 +45,7 @@ These rules define agengo. A change that weakens one of them is not an improveme
 
 | # | Invariant | What it means in practice |
 |---|---|---|
-| **D1** | **Your branches are never touched.** | Work lands only on `af/<run-id>`. agengo never merges into `main` and never pushes. Merging is your decision. |
+| **D1** | **Your branches are never touched.** | Work lands only on `agengo/<run-id>`. agengo never merges into `main` and never pushes. Merging is your decision. |
 | **D2** | **Done means checked.** | A task passes only when its `verify` commands pass in a clean worktree; a run is delivered only when `final_verify` passes on the final branch. |
 | **D3** | **Nobody reviews their own work.** | A separate Reviewer, in a fresh read-only session of its own, checks the exact commit SHA against the acceptance criteria. Independence comes from that separate session and the exact SHA, not from a different model: the Reviewer may use the same model family and the same agent as the Builder. Review can be made lighter (fewer rounds, no whole-branch review); it cannot be switched off. |
 | **D4** | **Scope is enforced, not requested.** | A task may change only the paths in its `owns`. Changes outside it are rejected. Tasks whose scopes overlap never run at the same time. |

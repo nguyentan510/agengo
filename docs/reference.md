@@ -33,7 +33,7 @@ Commands are always argv arrays (`["cmd", "arg"]`) and never go through a shell.
 |---|---|
 | `spec --idea I` / `spec FILE` | Turn an idea into a spec by answering questions (`--answer Q-n=…`, `--decision`, `--proceed`, `--approve`, `--depth`, `--json`, `-o`, `--force` to replace an existing spec file). Exit `2` while questions are open |
 | `plan --file F` / `--goal G` / `--from F` / `--spec S` | Validate a plan, or have the agent draft one (`--brief`, `--format yaml`, `--context`; `--stories` and `--approve-spec CODE` with `--spec`). Exit `2` when a `--spec` draft has questions |
-| `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run. Without `--id`, a plan kept in `.agengo/plans/` whose file name is a valid run ID names the run (`.agengo/plans/p1-admin.yaml` → `p1-admin`); otherwise agengo generates one, so rerunning a reused `plan.yaml` still works. If that run or its branch `af/<id>` already exists, pass `--id` (or `agengo resume <id>`). Before any agent starts, it prints the agent, how it logs in, the handoff mode, jobs, limits and timeout. Other options: `--review-limit` (default 3), `--gate-limit` (default 2), `--timeout` seconds per agent attempt (default 900), `--builder-handoff worktree\|commit`, `--agent`, `--auth subscription\|api` (default `subscription`, see [Authentication](guide.md#authentication)), `--roles`, `--await-approval` |
+| `run PLAN [--id ID] [--jobs N] [--base REV]` | Start a run. Without `--id`, a plan kept in `.agengo/plans/` whose file name is a valid run ID names the run (`.agengo/plans/p1-admin.yaml` → `p1-admin`); otherwise agengo generates one, so rerunning a reused `plan.yaml` still works. If that run or its branch `agengo/<id>` already exists, pass `--id` (or `agengo resume <id>`). Before any agent starts, it prints the agent, how it logs in, the handoff mode, jobs, limits and timeout. Other options: `--review-limit` (default 3), `--gate-limit` (default 2), `--timeout` seconds per agent attempt (default 900), `--builder-handoff worktree\|commit`, `--agent`, `--auth subscription\|api` (default `subscription`, see [Authentication](guide.md#authentication)), `--roles`, `--await-approval` |
 | `resume ID [--agent A]` | Continue or recover a run. `--agent` continues it with another agent (`claude`, `codex`, `agy` or a custom adapter path) and stores that choice, for when the one it started with is unavailable. Without it the run keeps its agent, and the command says so when that agent is not installed |
 | `resume ID --task T` / `pause ID --task T` | Unpause / pause one task |
 | `status ID [--json]` | Plan, task states, requests and evidence (`--json` includes every attempt's request and result). When a run is marked `running` but no agengo process drives it (its coordinator was killed or the machine restarted), it says so, lists attempts left marked active as stalled, and prints `agengo resume ID`; `--json` adds `driven` and `resume_command`. Read-only: it never resumes the run itself |
@@ -62,12 +62,12 @@ pending → building → [verifying] → ready_review → reviewing → passed �
               ↘───────────────── blocked (waiting for you) ─────────────────↙
 ```
 
-1. **Build.** The Builder works in a fresh worktree on branch `af-work/<run>/<task>/<attempt>`. There are two handoff modes:
+1. **Build.** The Builder works in a fresh worktree on branch `agengo-work/<run>/<task>/<attempt>`. There are two handoff modes:
    - `worktree` (default with Claude Code and Codex): the Builder only edits files. agengo captures the changes as a commit and pins it at `refs/agengo/builds/...`.
    - `commit` (default with a custom adapter or `--agent agy`): the Builder commits to its assigned branch. `--agent codex` defaults to `worktree` (see [Sandbox](#sandbox)).
 2. **Verify.** The task's `setup` and `verify` commands run on the candidate commit in a clean worktree. The Reviewer only sees commits that pass.
 3. **Review.** The Reviewer must report on exactly the SHA it was given. Requested changes become findings (`F-01`, …) that the next Builder attempt receives. Each finding has a severity: `critical` and `high` findings block the task, while `medium` and `low` findings are recorded with state `advisory` in `status --json` and do not go back to the Builder. A review can pass with advisory findings. After `--review-limit` rounds, the run asks you.
-4. **Integrate.** agengo runs `merge --no-ff` into `af/<run>`, then the task's `verify` and `integration_verify`. Integration failures go back to the Builder; after `--gate-limit` failures, the run asks you.
+4. **Integrate.** agengo runs `merge --no-ff` into `agengo/<run>`, then the task's `verify` and `integration_verify`. Integration failures go back to the Builder; after `--gate-limit` failures, the run asks you.
 5. **Final checks.** `setup`, `final_verify`, `quality.checks`, the duplicate gate and the optional whole-branch review run on the final branch. If they pass, agengo delivers and cleans up.
 
 All state lives in SQLite. If agengo is interrupted at any point, even in the middle of an integration, `resume` continues from exactly there. A file lock ensures only one coordinator runs per run.
@@ -107,7 +107,7 @@ Only task build and review attempts count here: attempts with role `build` or `r
 | `first_review_pass_rate` | `first_review_pass / tasks_reviewed`, from 0 to 1. **Omitted** when `tasks_reviewed` is 0 |
 | `review_rounds` | `{"mean", "max"}`: review attempts with a verdict per reviewed task, averaged over `tasks_reviewed`, and the largest count. **Omitted** when `tasks_reviewed` is 0 |
 | `build_attempts` | Build attempts of every task, in any state, including active ones |
-| `integrated_tasks` | Tasks merged into `af/<run-id>` |
+| `integrated_tasks` | Tasks merged into `agengo/<run-id>` |
 | `build_attempts_per_integrated_task` | `build_attempts / integrated_tasks`. **Omitted** when `integrated_tasks` is 0 |
 | `gate_failures` | Sum over tasks of the integration failures counted toward `--gate-limit`. A failure that needs an `action` (a missing prerequisite) is not counted |
 | `review_failures` | Sum over tasks of the `changes_requested` reviews counted toward `--review-limit` |
@@ -155,10 +155,10 @@ These figures compare agents and models only as well as the runs allow: tasks di
 | Data | Location |
 |---|---|
 | Project principles, spec and plans | `.agengo/principles.md`, `.agengo/spec.yaml`, `.agengo/plans/<run-id>.yaml`. Commit them; they record what was decided and planned |
-| State and evidence | `.git/agent-flow/state.sqlite3` (shared by all worktrees of the repository) |
-| Agent worktrees | `~/.cache/agengo/worktrees/<repo>-<id>/<run>/<step>/<attempt>`. Precedence: `$AGENGO_WORKTREES`, then `$XDG_CACHE_HOME/agengo/worktrees`, then on Windows `%LOCALAPPDATA%\agengo\worktrees`. The location chosen first is recorded in `.git/agent-flow/worktree-root` |
-| Result branch | `refs/heads/af/<run>` |
-| Temporary refs | `refs/heads/af-work/<run>/…`, `refs/agengo/builds/<run>/…` |
+| State and evidence | `.git/agengo/state.sqlite3` (shared by all worktrees of the repository) |
+| Agent worktrees | `~/.cache/agengo/worktrees/<repo>-<id>/<run>/<step>/<attempt>`. Precedence: `$AGENGO_WORKTREES`, then `$XDG_CACHE_HOME/agengo/worktrees`, then on Windows `%LOCALAPPDATA%\agengo\worktrees`. The location chosen first is recorded in `.git/agengo/worktree-root` |
+| Result branch | `refs/heads/agengo/<run>` |
+| Temporary refs | `refs/heads/agengo-work/<run>/…`, `refs/agengo/builds/<run>/…` |
 
 Worktrees live **outside `.git`**, because Claude Code refuses to write below `.git/`. Each step's worktree is removed as soon as the step finishes, except a blocked Builder's worktree, which is kept for inspection. On delivery, agengo removes all of the run's worktrees and temporary refs. `agengo clean ID` cleans up manually; for a run that is not delivered it keeps the temporary refs, because unfinished tasks still need those commits.
 

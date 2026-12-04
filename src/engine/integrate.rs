@@ -180,7 +180,7 @@ impl<'a> Engine<'a> {
             _ => String::new(),
         };
         let situation = self.report_retries(format!(
-            "Integrated {}/{} tasks ({}). Branch af/{}, commit {commit}. Final checks passed ({}).{quality_note}{duplicate_note}",
+            "Integrated {}/{} tasks ({}). Branch agengo/{}, commit {commit}. Final checks passed ({}).{quality_note}{duplicate_note}",
             tasks.len(), tasks.len(), tasks.join(", "), self.id, crate::contract::count(self.plan.final_verify.iter().len(), "command"),
         ))?;
         Ok(

@@ -97,7 +97,7 @@ impl<'a> Engine<'a> {
                     if status != Status::Done {
                         bail!("builder must return done or blocked");
                     }
-                    let branch = format!("af-work/{}/{task_id}/{key}", self.id);
+                    let branch = format!("agengo-work/{}/{task_id}/{key}", self.id);
                     if self
                         .repo
                         .git_at(&["branch", "--show-current"], path)?

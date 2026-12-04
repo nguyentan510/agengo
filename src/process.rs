@@ -567,7 +567,15 @@ impl Repo {
         };
         let root = PathBuf::from(query(&["rev-parse", "--show-toplevel"])?.trim_end_matches('\n'));
         let common = query(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
-        let data = Path::new(common.trim_end_matches('\n')).join("agent-flow");
+        let common_dir = Path::new(common.trim_end_matches('\n'));
+        let data = common_dir.join("agengo");
+        // Run state used to live in `agent-flow`; move it once so that runs
+        // started before the rename keep their history.
+        let legacy = common_dir.join("agent-flow");
+        if !data.exists() && legacy.is_dir() {
+            fs::rename(&legacy, &data)
+                .with_context(|| format!("moving {} to {}", legacy.display(), data.display()))?;
+        }
         let worktrees = worktree_root(&data, &root)?;
         Ok(Self {
             root,
@@ -932,7 +940,7 @@ mod tests {
         assert_eq!(fs::read(root.join("a.txt"))?, b"one\r\ntwo\r\n");
         let repo = Repo {
             root: root.clone(),
-            data: root.join(".git/agent-flow"),
+            data: root.join(".git/agengo"),
             worktrees: temp.path().join("worktrees"),
         };
 
@@ -996,7 +1004,7 @@ mod tests {
         ])?;
         let repo = Repo {
             root: root.clone(),
-            data: root.join(".git/agent-flow"),
+            data: root.join(".git/agengo"),
             worktrees: temp.path().join("worktrees"),
         };
 

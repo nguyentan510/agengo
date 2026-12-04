@@ -11,7 +11,7 @@ Bản dịch tiếng Việt của [docs/guide.md](../guide.md). Bản tiếng An
 - Linux (gồm WSL2 và dev container), macOS, hoặc Windows 10/11 ở mức thử nghiệm; xem [Nền tảng](nen-tang.md). Trên Windows gốc, Claude Code cần [Git for Windows](https://git-scm.com/downloads/win). Repo có cây thư mục sâu như `node_modules` nên bật `git config --global core.longpaths true` (agengo chỉ bật cho lệnh Git của chính nó, không cho lệnh của agent).
 - Rust/Cargo 1.90+ và trình biên dịch C (cho SQLite đóng gói sẵn).
 - Git 2.31+ đã cấu hình `user.name` và `user.email`.
-- Khi dùng WSL, đặt repo trong thư mục home của Linux thay vì `/tmp`: WSL tự tắt sau một lúc không dùng và có thể xóa `/tmp`, kéo theo trạng thái run trong `.git/agent-flow/`. Cũng đừng dùng `/mnt/c`: khi thử với repo này, `git status` mất khoảng 0,5 giây ở đó so với 0,01 giây trong home của Linux, còn `cargo test` lâu gấp hai đến sáu lần. Đặt các bản agent của Linux lên đầu `PATH`: WSL nối thêm `PATH` của Windows, nên `claude`, `codex` hay `agy` có thể trỏ vào bản Windows (`agy` không có bản Linux).
+- Khi dùng WSL, đặt repo trong thư mục home của Linux thay vì `/tmp`: WSL tự tắt sau một lúc không dùng và có thể xóa `/tmp`, kéo theo trạng thái run trong `.git/agengo/`. Cũng đừng dùng `/mnt/c`: khi thử với repo này, `git status` mất khoảng 0,5 giây ở đó so với 0,01 giây trong home của Linux, còn `cargo test` lâu gấp hai đến sáu lần. Đặt các bản agent của Linux lên đầu `PATH`: WSL nối thêm `PATH` của Windows, nên `claude`, `codex` hay `agy` có thể trỏ vào bản Windows (`agy` không có bản Linux).
 - Một trong hai:
   - [Claude Code](https://claude.com/claude-code), Codex hoặc Antigravity trên `PATH`, đã đăng nhập (xem [Chọn agent](tra-cuu.md#chọn-agent)); hoặc
   - Một adapter riêng, truyền vào bằng `--agent <executable>` (xem [Giao thức adapter](tra-cuu.md#giao-thức-adapter)).
@@ -53,7 +53,7 @@ final_verify: [["python3", "-m", "pytest", "-q"]]
 2. Kiểm tra kế hoạch mà không chạy agent: `agengo plan --file .agengo/plans/demo.yaml --brief`.
 3. Chạy: `agengo run .agengo/plans/demo.yaml --id demo --jobs 2`. Thêm `--await-approval` nếu muốn duyệt kế hoạch trước khi agent bắt đầu.
 4. Theo dõi bằng `agengo status demo` và `agengo inbox demo`. Mỗi yêu cầu cần bạn trả lời đều kèm sẵn câu lệnh `agengo respond ...`.
-5. Khi run báo `[DELIVERED]`, xem kết quả bằng `git log af/demo`, rồi tự merge.
+5. Khi run báo `[DELIVERED]`, xem kết quả bằng `git log agengo/demo`, rồi tự merge.
 
 Mã thoát: `0` là đã bàn giao, `2` là đang chờ người trả lời (dùng `resume` sau khi trả lời), `1` là lỗi, `130` là bị ngắt bằng Ctrl‑C (dùng `resume` để chạy tiếp).
 
@@ -113,7 +113,7 @@ agengo plan --spec .agengo/spec.yaml --approve-spec 3f9a2c71 --format yaml > .ag
 
 Mã duyệt là phần đầu digest của spec đã sửa. `plan --spec S --approve-spec MÃ` duyệt spec và soạn kế hoạch trong một bước, nhưng chỉ khi spec vẫn đúng là phiên bản đã in ra mã đó; nếu ở giữa có ai sửa file hoặc chạy thêm một vòng, agengo từ chối và yêu cầu xem lại. Cách cũ `agengo spec S --approve` rồi `plan --spec S` vẫn dùng được. Với `--json`, `agengo spec` trả thêm `changes` và `approval_code`.
 
-Khi bản nháp từ spec còn câu hỏi, agengo giữ nó trong `.git/agent-flow/drafts/`. Lần `plan --spec` kế tiếp với cùng spec và story sẽ gửi bản nháp đó cho planner dưới tên `previous_draft`, kèm các quyết định đã ghi từ đó, và yêu cầu sửa bản nháp thay vì làm lại từ đầu: các task không bị quyết định ảnh hưởng giữ nguyên ID, phạm vi và lệnh kiểm tra. Khi có kế hoạch hoàn chỉnh, bản nháp được giữ sẽ bị xoá; bản nháp cũ hơn một tuần hoặc không đọc được thì bị bỏ qua.
+Khi bản nháp từ spec còn câu hỏi, agengo giữ nó trong `.git/agengo/drafts/`. Lần `plan --spec` kế tiếp với cùng spec và story sẽ gửi bản nháp đó cho planner dưới tên `previous_draft`, kèm các quyết định đã ghi từ đó, và yêu cầu sửa bản nháp thay vì làm lại từ đầu: các task không bị quyết định ảnh hưởng giữ nguyên ID, phạm vi và lệnh kiểm tra. Khi có kế hoạch hoàn chỉnh, bản nháp được giữ sẽ bị xoá; bản nháp cũ hơn một tuần hoặc không đọc được thì bị bỏ qua.
 
 Câu trả lời không làm đổi thứ bạn nhận được thì có thể đưa thẳng cho planner bằng `--context "..."`.
 
@@ -149,10 +149,10 @@ Với mã hoặc agent không tin cậy, hoặc trên Windows (Claude Code khôn
 ## Giới hạn bảo mật
 
 - Lệnh trong kế hoạch (`setup`, `verify`, …) chạy với quyền của bạn. Chỉ chạy kế hoạch bạn đã đọc; `--await-approval` giúp bắt buộc bước duyệt.
-- Builder và Reviewer được dùng Bash và, với `--sandbox off`, trên Windows native hoặc với `agy`, **không chạy trong sandbox**. Worktree tách thư mục làm việc nhưng dùng chung `.git` với repo, nên về lý thuyết agent có thể đọc hoặc sửa ref và file trạng thái. Các bước kiểm tra sau mỗi lượt (HEAD, index, phạm vi `owns`, SHA, ref `af/<run>`) bắt được phần lớn sai lệch, nhưng không thay được sandbox. Với mã hoặc agent không tin cậy, hãy chạy agengo trong container hoặc VM.
+- Builder và Reviewer được dùng Bash và, với `--sandbox off`, trên Windows native hoặc với `agy`, **không chạy trong sandbox**. Worktree tách thư mục làm việc nhưng dùng chung `.git` với repo, nên về lý thuyết agent có thể đọc hoặc sửa ref và file trạng thái. Các bước kiểm tra sau mỗi lượt (HEAD, index, phạm vi `owns`, SHA, ref `agengo/<run>`) bắt được phần lớn sai lệch, nhưng không thay được sandbox. Với mã hoặc agent không tin cậy, hãy chạy agengo trong container hoặc VM.
 - `--sandbox auto` (hoặc `strict`) bật sandbox của Claude Code cho Builder và Reviewer khi nó chạy được (bubblewrap và socat trên Linux, Seatbelt trên macOS, không có trên Windows native) và chỉ đưa cho agent một danh sách ngắn biến môi trường thay vì toàn bộ. Đây là mặc định; `--sandbox off` để tắt. Lệnh trong plan cũng nhận danh sách ngắn này (không kèm API key) và trên Linux có `bubblewrap` chạy với hệ thống file chỉ đọc (trừ worktree và cache), thư mục credential bị ẩn, lệnh kiểm tra không có mạng; trên macOS và Windows chưa giam được nên `strict` từ chối chạy chúng; agent khác Claude Code chưa có sandbox từ agengo. Chi tiết: [Sandbox](tra-cuu.md#sandbox).
 - Các lệnh Git của chính agengo chạy với hook và `core.fsmonitor` bị tắt, nên hook do agent cài vào không bao giờ chạy bên trong agengo. Trong lúc chạy, agengo còn theo dõi `config`, `config.worktree`, `hooks/` và `info/attributes` của repo: nếu chúng thay đổi trong một lượt agent hoặc một lệnh kiểm tra, kết quả bị từ chối và task chờ một yêu cầu `action`. Hãy xem lại các file đó, xoá những gì bạn không tự thêm, rồi `respond` và `resume`; trạng thái lúc đó trở thành mốc mới. Lệnh setup tự cài hook (ví dụ husky hoặc pre-commit) sẽ kích hoạt việc này một lần.
-- Nếu một nhánh hoặc tag của bạn (ngoài `af/` và `af-work/`) bị dịch chuyển trong lúc agent đang chạy, agengo in cảnh báo kèm lệnh `git reflog` để kiểm tra. Run không bị dừng, vì có thể chính bạn đang commit trong cùng repo.
+- Nếu một nhánh hoặc tag của bạn (ngoài `agengo/` và `agengo-work/`) bị dịch chuyển trong lúc agent đang chạy, agengo in cảnh báo kèm lệnh `git reflog` để kiểm tra. Run không bị dừng, vì có thể chính bạn đang commit trong cùng repo.
 - Lệnh con nhận đủ biến môi trường của bạn, kể cả token.
 - agengo không bao giờ push và không sửa nhánh hiện tại của bạn.
 
@@ -176,7 +176,7 @@ Với mã hoặc agent không tin cậy, hoặc trên Windows (Claude Code khôn
 
 Ngoài thư mục làm việc:
 
-- `.git/agent-flow/state.sqlite3`: trạng thái run, gồm bản sao mọi phiên bản kế hoạch đã duyệt và spec. Không commit.
+- `.git/agengo/state.sqlite3`: trạng thái run, gồm bản sao mọi phiên bản kế hoạch đã duyệt và spec. Không commit.
 - `~/.cache/agengo/worktrees` (`%LOCALAPPDATA%\agengo\worktrees` trên Windows, hoặc `AGENGO_WORKTREES`): worktree tạm, bị xóa sau khi bàn giao hoặc bằng `agengo clean`.
 
 File kế hoạch chỉ là đầu vào của run. Khi run đã bắt đầu, cơ sở dữ liệu trạng thái giữ bản sao riêng, nên sửa hay ghi đè file không làm thay đổi run đang chạy; muốn đổi thì dùng `agengo amend`.
@@ -189,7 +189,7 @@ Mặc định mỗi repository một spec. Với một dòng sản phẩm thứ 
 |---|---|---|
 | Run ID | `<giai-đoạn>-<phạm-vi>`, chữ thường, ngắn | `p1-admin`, `p2-voucher`, `fix-login` |
 | File kế hoạch | `.agengo/plans/<run-id>.yaml` | `.agengo/plans/p1-admin.yaml` |
-| Nhánh | `af/<run-id>`, do agengo tạo | `af/p1-admin` |
+| Nhánh | `agengo/<run-id>`, do agengo tạo | `agengo/p1-admin` |
 | Task ID | cụm danh từ hoặc động từ ngắn dạng kebab-case, không trùng trong kế hoạch | `admin-login`, `voucher-api` |
 
 Không có `--id`, `agengo run` đặt tên run theo file kế hoạch nằm trong `.agengo/plans/`, để kế hoạch, nhánh và `status`/`inbox`/`metrics` dùng chung một tên. Kế hoạch ở chỗ khác (như `plan.yaml` dùng lại) hoặc tên file không phải run ID hợp lệ thì agengo tự sinh. Nếu đã có run trùng tên, agengo dừng và gợi ý `resume` hoặc `--id`.

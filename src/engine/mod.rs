@@ -47,7 +47,7 @@ pub fn id() -> String {
     Uuid::new_v4().simple().to_string()
 }
 pub fn reference(id: &str) -> String {
-    format!("refs/heads/af/{id}")
+    format!("refs/heads/agengo/{id}")
 }
 
 pub fn rows(store: &Store, id: &str) -> Result<BTreeMap<String, Value>> {
@@ -67,7 +67,7 @@ pub fn cleanup(repo: &Repo, id: &str, refs: bool) -> Result<String> {
     }
     let deleted = if refs {
         repo.delete_refs(&[
-            &format!("refs/heads/af-work/{id}/"),
+            &format!("refs/heads/agengo-work/{id}/"),
             &format!("{}/{id}/", handoff::BUILD_REFS),
         ])?
         .len()
@@ -679,7 +679,7 @@ impl<'a> Engine<'a> {
                                     self.request(Some(task),role.as_str(),if role == Role::Review {&current[task_id]["head"]} else {&Value::Null},
                                         &error.to_string(),Some(&Blocker::decision("Approve a revised plan whose dependencies match the integrated tasks.")
                                             .recommend_b()
-                                            .alternative(format!("Retry after checking branch af/{}.",self.id))
+                                            .alternative(format!("Retry after checking branch agengo/{}.",self.id))
                                             .reason("The task's starting commit lacks an integrated dependency.")))
                                 })?;
                                 self.notify(&notice)?;

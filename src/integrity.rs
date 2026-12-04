@@ -19,7 +19,7 @@ use std::{
 const GUARDED: &[&str] = &["config", "config.worktree", "hooks", "info/attributes"];
 
 /// Branch prefixes that agengo itself creates and moves.
-const OWN_BRANCHES: &[&str] = &["refs/heads/af/", "refs/heads/af-work/"];
+const OWN_BRANCHES: &[&str] = &["refs/heads/agengo/", "refs/heads/agengo-work/"];
 
 pub struct Baseline {
     common: PathBuf,
@@ -199,7 +199,7 @@ mod tests {
         git(&root, &["commit", "-q", "--allow-empty", "-m", "base"]);
         let repo = Repo {
             root: root.clone(),
-            data: root.join(".git/agent-flow"),
+            data: root.join(".git/agengo"),
             worktrees: temp.path().join("worktrees"),
         };
         let baseline = Baseline::capture(&repo)?;
@@ -223,7 +223,7 @@ mod tests {
         git(&root, &["commit", "-q", "--allow-empty", "-m", "base"]);
         let repo = Repo {
             root: root.clone(),
-            data: root.join(".git/agent-flow"),
+            data: root.join(".git/agengo"),
             worktrees: temp.path().join("worktrees"),
         };
         let baseline = Baseline::capture(&repo)?;
@@ -231,7 +231,7 @@ mod tests {
 
         // Branch moves and agengo's own branches never block.
         git(&root, &["commit", "-q", "--allow-empty", "-m", "user work"]);
-        git(&root, &["branch", "af/demo"]);
+        git(&root, &["branch", "agengo/demo"]);
         baseline.check(&repo)?;
 
         let hook = root.join(".git/hooks/post-checkout");
