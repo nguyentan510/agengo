@@ -4,115 +4,16 @@ use crate::*;
 
 /// Exit code 2 means a `--spec` draft holds questions for the user.
 pub(crate) fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
-    let plan = if let Some(file) = args.file {
-        if args.context.is_some() {
-            bail!("--context is only available with --goal, --from or --spec");
-        }
-        contract::load_plan(&file)?.to_value()
-    } else {
-        let repo = Repo::open(cwd)?;
-        let profile = contract::profile(args.roles.as_deref())?;
-        let agent = adapter::select(args.agent.as_deref(), &repo.root)?;
-        adapter::check_sandbox(agent.as_deref(), &repo.root)?;
-        let mut request = json!({"schema_version":1,"role":"plan","context":args.context,
-            "principles":spec::principles_or_note(&repo.root)?});
-        let mut spec_ref = None;
-        let mut memory = None;
-        if let Some(path) = &args.spec {
-            let mut spec = spec::load(path)?;
-            if let Some(code) = &args.approve_spec {
-                spec::approve_shown(path, &mut spec, code)?;
+    let plan = match &args.file {
+        Some(file) => {
+            if args.context.is_some() {
+                bail!("--context is only available with --goal, --from or --spec");
             }
-            if !spec::approved(&spec) {
-                bail!(
-                    "{} is not approved or changed after approval; run agengo spec {} --approve first",
-                    path.display(),
-                    path.display()
-                );
-            }
-            let stories = spec::select_stories(&spec, args.stories.as_deref())?;
-            request["goal"] = json!(format!(
-                "Implement user stories {} of the approved spec in spec.",
-                stories.join(", ")
-            ));
-            request["spec"] = spec::planning_view(&spec, &stories);
-            let stored = spec::stored_path(path, &repo.root)?;
-            let drafts = spec::Drafts::new(&repo, &stored, &stories);
-            if let Some(previous) = drafts.previous(&spec)? {
-                eprintln!("agengo: revising the previous draft with the decisions recorded since");
-                request["previous_draft"] = previous;
-            }
-            memory = Some((drafts, spec["rounds"].clone()));
-            spec_ref = Some(json!({"path":stored,
-                "digest":spec["approved"]["digest"],"stories":stories}));
-        } else if let Some(source) = &args.source_plan {
-            let existing = json!(adapter::existing_source(source)?);
-            request["existing_plan"] = json!(text(&existing, "existing plan")?);
-        } else {
-            let goal = json!(args.goal);
-            request["goal"] = json!(text(&goal, "goal")?);
+            contract::load_plan(file)?.to_value()
         }
-        eprintln!(
-            "agengo: drafting the plan · {} · timeout {}s",
-            adapter::label(agent.as_deref(), args.auth.into()),
-            args.timeout
-        );
-        let invocation = adapter::invoke_measured(
-            agent.as_deref(),
-            args.auth.into(),
-            &request,
-            &repo.root,
-            args.timeout,
-            &profile,
-            &config::load(&repo.root)?,
-        );
-        if let Some(summary) = invocation.usage.as_ref().and_then(usage::describe_call) {
-            eprintln!("agengo: plan drafting used {summary}");
-        }
-        let draft = invocation.reply?;
-        contract::validate_version(&draft)?;
-        if let Some(questions) = draft.get("questions") {
-            if !questions.is_array() {
-                bail!("questions must be a list");
-            }
-            for question in array_or_empty(questions) {
-                text(question, "questions")?;
-            }
-        }
-        let mut draft = draft;
-        settle_acceptance(&mut draft, spec_ref.is_some());
-        if let Some(reference) = spec_ref {
-            draft["spec"] = reference;
-        }
-        // A draft that still asks is kept, so the next draft revises it
-        // instead of starting over; a complete one ends the exchange.
-        let complete = array_or_empty(&draft["questions"]).is_empty();
-        let draft = if complete {
-            contract::validate_plan(draft)?
-        } else {
-            draft
-        };
-        if let Some((drafts, round)) = memory {
-            let kept = if complete {
-                drafts.forget()
-            } else {
-                drafts.remember(&draft, &round)
-            };
-            if let Err(error) = kept {
-                eprintln!("agengo: warning: cannot keep the draft for the next one: {error:#}");
-            }
-        }
-        draft
+        None => draft_with_agent(&args, cwd)?,
     };
-    if array_or_empty(&plan["questions"]).is_empty() && plan.get("spec").is_some() {
-        let typed = plan::Plan::from_value(plan.clone())?;
-        let repo = Repo::open(cwd)?;
-        if let Some((_, warnings)) = spec::coverage(&typed, &repo.root)? {
-            for warning in warnings {
-                eprintln!("agengo: warning: {warning}");
-            }
-        }
-    }
+    warn_about_coverage(&plan, cwd)?;
     let guidance = args
         .spec
         .as_deref()
@@ -125,81 +26,241 @@ pub(crate) fn plan(args: Plan, cwd: &std::path::Path) -> Result<i32> {
             )
         });
     if args.brief {
-        let questions = array_or_empty(&plan["questions"]);
-        let title = plan["goal"]
-            .as_str()
-            .or(args.goal.as_deref())
-            .map(str::to_owned)
-            .or_else(|| {
-                args.source_plan
-                    .as_ref()
-                    .map(|source| source.display().to_string())
-            })
-            .unwrap_or_else(|| "Plan".into());
-        let response = if args.spec.is_some() {
-            "Record each answer in the spec with agengo spec --decision, show the user what it changed, then approve that version and draft the plan again with agengo plan --spec --approve-spec <code>."
-        } else {
-            "Answer the questions and draft the plan again with --context."
-        };
-        let (kind, detail) = if questions.is_empty() {
-            (
-                "approval",
-                json!({"situation":format!("{} with scopes and acceptance checks{}.",count(array_or_empty(&plan["tasks"]).len(),"task"),
-                    match notable_assumptions(&plan).len() {
-                        0 => String::new(),
-                        n => format!("; {} to confirm", count(n, "assumption")),
-                    }),
-                "recommendation":"Approve if the plan matches the goal and scope.",
-                "reason":"agengo run executes the plan's tasks and check commands.",
-                "response":"Approve by passing the YAML or JSON plan to agengo run, or edit the plan first.",
-                "commands":plan::Plan::from_value(plan.clone()).map(|plan| plan.command_lines()).unwrap_or_default()}),
-            )
-        } else {
-            (
-                "information",
-                json!({"situation":format!("Needs clarification: {}",questions.iter().map(string_or_empty).collect::<Vec<_>>().join(" ")),
-                "response":response}),
-            )
-        };
-        let message =
-            json!({"kind":kind,"run_id":"PLAN","title":title,"detail":detail.to_string()});
-        // This draft has no persisted request code.
-        show(&message)?;
-        for task in array_or_empty(&plan["tasks"])
-            .iter()
-            .filter(|_| questions.is_empty())
-        {
-            println!(
-                "- {} · {}",
-                string_or_empty(&task["id"]),
-                task["title"]
-                    .as_str()
-                    .unwrap_or_else(|| string_or_empty(&task["goal"]))
-            );
-        }
-        for assumption in notable_assumptions(&plan) {
-            println!(
-                "- Assumed [{}]: {} (if wrong: {})",
-                string_or_empty(&assumption["impact"]),
-                string_or_empty(&assumption["text"]),
-                string_or_empty(&assumption["if_wrong"])
-            );
-        }
+        show_brief(&plan, &args)?;
     } else {
-        match args.format {
-            Format::Yaml => {
-                let mut document = plan;
-                document["schema_version"] = json!(1);
-                print!("{}", serde_yaml_ng::to_string(&document)?);
-            }
-            Format::Json => println!("{}", serde_json::to_string_pretty(&plan)?),
-        }
+        print_plan(plan, &args.format)?;
     }
     if let Some(guidance) = guidance {
         eprint!("{guidance}");
         return Ok(2);
     }
     Ok(0)
+}
+
+/// What a draft made from a spec needs after the planner replies: the
+/// reference to put in the plan, and where the draft is kept between rounds.
+struct SpecSource {
+    reference: Value,
+    drafts: spec::Drafts,
+    rounds: Value,
+}
+
+/// Ask the planner agent for a plan that implements a goal, a spec or an
+/// existing plan.
+fn draft_with_agent(args: &Plan, cwd: &std::path::Path) -> Result<Value> {
+    let repo = Repo::open(cwd)?;
+    let profile = contract::profile(args.roles.as_deref())?;
+    let agent = adapter::select(args.agent.as_deref(), &repo.root)?;
+    adapter::check_sandbox(agent.as_deref(), &repo.root)?;
+    let mut request = json!({"schema_version":1,"role":"plan","context":args.context,
+        "principles":spec::principles_or_note(&repo.root)?});
+    let from_spec = match &args.spec {
+        Some(path) => Some(request_from_spec(&mut request, path, args, &repo)?),
+        None => {
+            request_from_goal(&mut request, args)?;
+            None
+        }
+    };
+    eprintln!(
+        "agengo: drafting the plan · {} · timeout {}s",
+        adapter::label(agent.as_deref(), args.auth.into()),
+        args.timeout
+    );
+    let invocation = adapter::invoke_measured(
+        agent.as_deref(),
+        args.auth.into(),
+        &request,
+        &repo.root,
+        args.timeout,
+        &profile,
+        &config::load(&repo.root)?,
+    );
+    if let Some(summary) = invocation.usage.as_ref().and_then(usage::describe_call) {
+        eprintln!("agengo: plan drafting used {summary}");
+    }
+    finish_draft(invocation.reply?, from_spec)
+}
+
+/// Plan from an approved spec: add the spec's stories, and any earlier draft
+/// with the decisions recorded since, to the request.
+fn request_from_spec(
+    request: &mut Value,
+    path: &std::path::Path,
+    args: &Plan,
+    repo: &Repo,
+) -> Result<SpecSource> {
+    let mut spec = spec::load(path)?;
+    if let Some(code) = &args.approve_spec {
+        spec::approve_shown(path, &mut spec, code)?;
+    }
+    if !spec::approved(&spec) {
+        bail!(
+            "{} is not approved or changed after approval; run agengo spec {} --approve first",
+            path.display(),
+            path.display()
+        );
+    }
+    let stories = spec::select_stories(&spec, args.stories.as_deref())?;
+    request["goal"] = json!(format!(
+        "Implement user stories {} of the approved spec in spec.",
+        stories.join(", ")
+    ));
+    request["spec"] = spec::planning_view(&spec, &stories);
+    let stored = spec::stored_path(path, &repo.root)?;
+    let drafts = spec::Drafts::new(repo, &stored, &stories);
+    if let Some(previous) = drafts.previous(&spec)? {
+        eprintln!("agengo: revising the previous draft with the decisions recorded since");
+        request["previous_draft"] = previous;
+    }
+    Ok(SpecSource {
+        reference: json!({"path":stored,
+            "digest":spec["approved"]["digest"],"stories":stories}),
+        drafts,
+        rounds: spec["rounds"].clone(),
+    })
+}
+
+/// Plan from an existing plan (`--from`) or a goal (`--goal`).
+fn request_from_goal(request: &mut Value, args: &Plan) -> Result<()> {
+    if let Some(source) = &args.source_plan {
+        let existing = json!(adapter::existing_source(source)?);
+        request["existing_plan"] = json!(text(&existing, "existing plan")?);
+    } else {
+        let goal = json!(args.goal);
+        request["goal"] = json!(text(&goal, "goal")?);
+    }
+    Ok(())
+}
+
+/// Check the planner's reply and make it a plan. A draft that still asks is
+/// kept, so the next draft revises it instead of starting over; a complete
+/// one ends the exchange.
+fn finish_draft(mut draft: Value, from_spec: Option<SpecSource>) -> Result<Value> {
+    contract::validate_version(&draft)?;
+    if let Some(questions) = draft.get("questions") {
+        if !questions.is_array() {
+            bail!("questions must be a list");
+        }
+        for question in array_or_empty(questions) {
+            text(question, "questions")?;
+        }
+    }
+    settle_acceptance(&mut draft, from_spec.is_some());
+    let Some(source) = from_spec else {
+        return finished(draft);
+    };
+    draft["spec"] = source.reference;
+    let complete = array_or_empty(&draft["questions"]).is_empty();
+    let draft = finished(draft)?;
+    let kept = if complete {
+        source.drafts.forget()
+    } else {
+        source.drafts.remember(&draft, &source.rounds)
+    };
+    if let Err(error) = kept {
+        eprintln!("agengo: warning: cannot keep the draft for the next one: {error:#}");
+    }
+    Ok(draft)
+}
+
+/// A complete draft is validated as a plan; one with questions is kept as is.
+fn finished(draft: Value) -> Result<Value> {
+    if array_or_empty(&draft["questions"]).is_empty() {
+        contract::validate_plan(draft)
+    } else {
+        Ok(draft)
+    }
+}
+
+/// Warn about spec requirements the plan does not cover.
+fn warn_about_coverage(plan: &Value, cwd: &std::path::Path) -> Result<()> {
+    if !array_or_empty(&plan["questions"]).is_empty() || plan.get("spec").is_none() {
+        return Ok(());
+    }
+    let typed = plan::Plan::from_value(plan.clone())?;
+    let repo = Repo::open(cwd)?;
+    if let Some((_, warnings)) = spec::coverage(&typed, &repo.root)? {
+        for warning in warnings {
+            eprintln!("agengo: warning: {warning}");
+        }
+    }
+    Ok(())
+}
+
+/// The plan as a request for the user's approval, or as questions to answer.
+fn show_brief(plan: &Value, args: &Plan) -> Result<()> {
+    let questions = array_or_empty(&plan["questions"]);
+    let title = plan["goal"]
+        .as_str()
+        .or(args.goal.as_deref())
+        .map(str::to_owned)
+        .or_else(|| {
+            args.source_plan
+                .as_ref()
+                .map(|source| source.display().to_string())
+        })
+        .unwrap_or_else(|| "Plan".into());
+    let response = if args.spec.is_some() {
+        "Record each answer in the spec with agengo spec --decision, show the user what it changed, then approve that version and draft the plan again with agengo plan --spec --approve-spec <code>."
+    } else {
+        "Answer the questions and draft the plan again with --context."
+    };
+    let (kind, detail) = if questions.is_empty() {
+        (
+            "approval",
+            json!({"situation":format!("{} with scopes and acceptance checks{}.",count(array_or_empty(&plan["tasks"]).len(),"task"),
+                match notable_assumptions(plan).len() {
+                    0 => String::new(),
+                    n => format!("; {} to confirm", count(n, "assumption")),
+                }),
+            "recommendation":"Approve if the plan matches the goal and scope.",
+            "reason":"agengo run executes the plan's tasks and check commands.",
+            "response":"Approve by passing the YAML or JSON plan to agengo run, or edit the plan first.",
+            "commands":plan::Plan::from_value(plan.clone()).map(|plan| plan.command_lines()).unwrap_or_default()}),
+        )
+    } else {
+        (
+            "information",
+            json!({"situation":format!("Needs clarification: {}",questions.iter().map(string_or_empty).collect::<Vec<_>>().join(" ")),
+            "response":response}),
+        )
+    };
+    let message = json!({"kind":kind,"run_id":"PLAN","title":title,"detail":detail.to_string()});
+    // This draft has no persisted request code.
+    show(&message)?;
+    for task in array_or_empty(&plan["tasks"])
+        .iter()
+        .filter(|_| questions.is_empty())
+    {
+        println!(
+            "- {} · {}",
+            string_or_empty(&task["id"]),
+            task["title"]
+                .as_str()
+                .unwrap_or_else(|| string_or_empty(&task["goal"]))
+        );
+    }
+    for assumption in notable_assumptions(plan) {
+        println!(
+            "- Assumed [{}]: {} (if wrong: {})",
+            string_or_empty(&assumption["impact"]),
+            string_or_empty(&assumption["text"]),
+            string_or_empty(&assumption["if_wrong"])
+        );
+    }
+    Ok(())
+}
+
+fn print_plan(plan: Value, format: &Format) -> Result<()> {
+    match format {
+        Format::Yaml => {
+            let mut document = plan;
+            document["schema_version"] = json!(1);
+            print!("{}", serde_yaml_ng::to_string(&document)?);
+        }
+        Format::Json => println!("{}", serde_json::to_string_pretty(&plan)?),
+    }
+    Ok(())
 }
 
 /// What to do with the questions in a draft from a spec: the answers are
