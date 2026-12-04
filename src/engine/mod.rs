@@ -168,6 +168,11 @@ fn incident_blocker(role: Role) -> Blocker {
         .reason("The previous attempt failed for a technical reason (agent error, timeout or a reply that breaks the contract). See status --json for details.")
 }
 
+/// Whether a check that passed used at least 80% of its time limit.
+fn nearly_out_of_time(elapsed: std::time::Duration, timeout: u64) -> bool {
+    elapsed.as_secs_f64() * 5.0 >= timeout as f64 * 4.0
+}
+
 pub fn action_blocker(error: &anyhow::Error) -> Option<Blocker> {
     error
         .downcast_ref::<Action>()
@@ -511,6 +516,33 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// A check that finished but used most of the time limit will time out on
+    /// a slower machine or a busier day; say so while it still passes.
+    fn warn_slow(
+        &self,
+        task: Option<&str>,
+        command: &Argv,
+        elapsed: std::time::Duration,
+    ) -> Result<()> {
+        let title = task
+            .and_then(|id| self.plan.tasks.iter().find(|item| item.id == id))
+            .map_or(self.plan.goal.as_str(), Task::title);
+        let notice = self.store.notice(
+            self.id,
+            task,
+            "event",
+            title,
+            json!({"situation":format!(
+                "The check {} took {} seconds of the {} second limit and may time out next time. Raise --timeout, or shorten it and move slow cases to integration_verify.",
+                json!(command),
+                elapsed.as_secs(),
+                self.timeout()
+            )}),
+            None,
+        )?;
+        self.notify(&notice)
+    }
+
     pub fn checks<'b>(
         &self,
         commands: impl IntoIterator<Item = &'b Argv>,
@@ -558,6 +590,9 @@ impl<'a> Engine<'a> {
             })?;
             // Checks run code the agents wrote.
             self.guard()?;
+            if success && nearly_out_of_time(elapsed, self.timeout()) {
+                self.warn_slow(task, command, elapsed)?;
+            }
             if !success {
                 let message = format!(
                     "check failed ({})\n{}",
@@ -565,6 +600,19 @@ impl<'a> Engine<'a> {
                     context::last_chars(context::failure_text(&report), 1500)
                 );
                 if let Err(error) = result {
+                    // Out of time is a limit of this machine or setting, not
+                    // a defect the Builder can fix, so ask the person instead.
+                    if error.downcast_ref::<crate::process::TimedOut>().is_some() {
+                        return Err(Action {
+                            message,
+                            recommendation: format!(
+                                "Raise --timeout (now {} seconds) or shorten the check, then confirm.",
+                                self.timeout()
+                            ),
+                            reason: "The check ran out of time before it finished.".into(),
+                        }
+                        .into());
+                    }
                     if error.downcast_ref::<std::io::Error>().is_some_and(|error| {
                         matches!(
                             error.kind(),
@@ -840,6 +888,14 @@ impl<'a> Engine<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_check_close_to_its_limit_is_slow() {
+        use std::time::Duration;
+        assert!(!nearly_out_of_time(Duration::from_secs(719), 900));
+        assert!(nearly_out_of_time(Duration::from_secs(720), 900));
+        assert!(nearly_out_of_time(Duration::from_millis(895_600), 900));
+    }
 
     fn two_tasks() -> Plan {
         let plan = json!({"schema_version":1,"goal":"g","final_verify":[["true"]],"tasks":[

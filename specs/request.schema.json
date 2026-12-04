@@ -96,6 +96,7 @@
             "host_checks": {"type": "array", "description": "Review only: what agengo itself recorded when it ran the task's verify commands on exactly this head (latest run per command). Omitted when none ran on this head.", "items": {"type": "object", "required": ["command", "exit"], "properties": {
               "command": {"type": "array", "minItems": 1, "items": {"type": "string"}},
               "exit": {"type": ["integer", "null"], "description": "The exit code; null when the command did not finish (timeout, or it could not run)."},
+              "duration_ms": {"type": "integer", "description": "How long the command ran, in milliseconds. Compare it with the run's timeout: a check close to the limit may time out on a slower machine."},
               "output_tail": {"type": "string", "maxLength": 2000, "description": "Failures only: the last 2000 characters of stderr, or of stdout when stderr is empty."}
             }}}
           }
