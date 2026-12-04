@@ -98,6 +98,31 @@ pub fn on_windows_mount(path: &Path) -> bool {
             .is_some_and(|d| d.len() == 1 && d.chars().all(|c| c.is_ascii_alphabetic()))
 }
 
+/// Whether `program`, found at `path`, is a Windows program that WSL2 started
+/// through interop: WSL puts the Windows folders on `PATH`, so a `claude`,
+/// `codex` or `agy` may be the Windows one, which has its own login and no
+/// Linux sandbox.
+pub fn is_windows_program_in_wsl(environment: &Environment, path: &Path) -> bool {
+    matches!(environment, Environment::Wsl2(_))
+        && (on_windows_mount(path)
+            || path
+                .extension()
+                .and_then(|extension| extension.to_str())
+                .is_some_and(|extension| {
+                    ["exe", "cmd", "bat"]
+                        .iter()
+                        .any(|known| extension.eq_ignore_ascii_case(known))
+                }))
+}
+
+/// The warning for such a program, with the fix.
+pub fn windows_program_warning(name: &str, path: &Path) -> String {
+    format!(
+        "{name}: {} is a Windows program started through WSL interop, with its own login and no Linux sandbox. Install the Linux version inside WSL (for example with npm into `~/.npm-global`) and put its folder first in PATH: `export PATH=\"$HOME/.local/bin:$HOME/.npm-global/bin:$PATH\"` in `~/.bashrc`",
+        path.display()
+    )
+}
+
 /// What `agengo doctor` says first: the environment and its support level,
 /// plus a warning where it applies.
 pub fn doctor_lines(
@@ -196,6 +221,33 @@ mod tests {
         assert!(!on_windows_mount(Path::new("/mnt/wsl/shared")));
         assert!(!on_windows_mount(Path::new("/home/me/repo")));
         assert!(!on_windows_mount(Path::new("/mnt")));
+    }
+
+    #[test]
+    fn spots_windows_programs_that_wsl_runs_through_interop() {
+        let wsl = Environment::Wsl2(None);
+        assert!(is_windows_program_in_wsl(
+            &wsl,
+            Path::new("/mnt/c/Users/me/AppData/Local/agy/bin/agy.exe")
+        ));
+        assert!(is_windows_program_in_wsl(
+            &wsl,
+            Path::new("/mnt/c/Users/me/AppData/Roaming/npm/codex")
+        ));
+        assert!(is_windows_program_in_wsl(
+            &wsl,
+            Path::new("/somewhere/claude.EXE")
+        ));
+        assert!(!is_windows_program_in_wsl(
+            &wsl,
+            Path::new("/home/me/.npm-global/bin/codex")
+        ));
+        // Only WSL2 has this problem.
+        assert!(!is_windows_program_in_wsl(
+            &Environment::Linux,
+            Path::new("/mnt/c/x/codex")
+        ));
+        assert!(windows_program_warning("codex", Path::new("/mnt/c/x/codex")).contains("PATH"));
     }
 
     #[test]
