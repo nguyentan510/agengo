@@ -1,0 +1,131 @@
+//! The yes/no questions `agengo init` asks on a terminal, for the steps that
+//! change the machine or the repository and so are never taken silently:
+//! the first commit, and installing the sandbox tools. Nothing here runs
+//! without a terminal or with `--json`, where `init` only prints the command.
+
+use crate::process;
+use anyhow::Result;
+use std::path::Path;
+
+/// Ask `question` on stderr and read a line from stdin; only `y` or `yes`
+/// means yes.
+pub fn confirm(question: &str) -> Result<bool> {
+    use std::io::Write;
+    eprint!("{question} [y/N] ");
+    std::io::stderr().flush().ok();
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
+}
+
+/// Whether `dir` is the filesystem root or `home`: a folder where creating a
+/// repository is almost never what was meant.
+pub fn is_home_or_root(dir: &Path, home: Option<&Path>) -> bool {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    dir.parent().is_none()
+        || home
+            .and_then(|home| home.canonicalize().ok())
+            .is_some_and(|home| home == dir)
+}
+
+/// Whether a file name looks like a secret that `git add -A` should not
+/// sweep into a first commit without the user looking.
+pub fn looks_secret(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    (name.starts_with(".env") && !name.ends_with(".example") && !name.ends_with(".sample"))
+        || name.ends_with(".pem")
+        || name.ends_with(".key")
+        || name.starts_with("id_rsa")
+        || name.starts_with("id_ed25519")
+        || name == ".npmrc"
+        || name == ".netrc"
+        || name == "credentials.json"
+}
+
+/// Offer the first commit of a repository that has none, which `agengo run`
+/// needs. Skipped, with the reason, when git has no identity or a file that
+/// looks like a secret would be included.
+pub fn first_commit(root: &Path) -> Result<()> {
+    let git = |args: &[&str]| {
+        process::run(
+            process::git_command().current_dir(root).args(args),
+            None,
+            None,
+        )
+        .ok()
+    };
+    let text = |args: &[&str]| {
+        git(args)
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .unwrap_or_default()
+    };
+    if !text(&["rev-parse", "--verify", "--quiet", "HEAD"]).is_empty() {
+        return Ok(());
+    }
+    if text(&["config", "user.name"]).is_empty() || text(&["config", "user.email"]).is_empty() {
+        return Ok(()); // init already told the user how to set an identity
+    }
+    let untracked = text(&["ls-files", "--others", "--exclude-standard"]);
+    if untracked.is_empty() {
+        return Ok(());
+    }
+    let secrets: Vec<&str> = untracked.lines().filter(|p| looks_secret(p)).collect();
+    if !secrets.is_empty() {
+        eprintln!(
+            "agengo: not offering the first commit: {} would be included and may hold secrets. Add them to .gitignore or commit by hand.",
+            secrets.join(", ")
+        );
+        return Ok(());
+    }
+    if !confirm(&format!(
+        "This repository has no commits, and `agengo run` needs one. Commit the {} files here as \"Initial commit\" (git add -A && git commit)?",
+        untracked.lines().count()
+    ))? {
+        return Ok(());
+    }
+    let added = git(&["add", "-A"]);
+    let committed = git(&["commit", "-q", "-m", "Initial commit"]);
+    if added.is_some_and(|o| o.status.success()) && committed.is_some_and(|o| o.status.success()) {
+        println!("[INIT] made the first commit");
+    } else {
+        eprintln!("agengo: the first commit failed; commit by hand with `git add -A && git commit -m \"Initial commit\"`");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn home_and_root_are_not_places_for_a_new_repository() {
+        let home = tempfile::tempdir().unwrap();
+        let inside = home.path().join("project");
+        std::fs::create_dir(&inside).unwrap();
+        assert!(is_home_or_root(home.path(), Some(home.path())));
+        assert!(is_home_or_root(Path::new("/"), None));
+        assert!(!is_home_or_root(&inside, Some(home.path())));
+        assert!(!is_home_or_root(&inside, None));
+    }
+
+    #[test]
+    fn secret_looking_files_are_recognised() {
+        for secret in [
+            ".env",
+            "app/.env.local",
+            "id_rsa",
+            "certs/site.pem",
+            ".npmrc",
+            "a/credentials.json",
+        ] {
+            assert!(looks_secret(secret), "{secret}");
+        }
+        for fine in [".env.example", "src/main.rs", "README.md", "environment.md"] {
+            assert!(!looks_secret(fine), "{fine}");
+        }
+    }
+}

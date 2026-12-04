@@ -15,6 +15,7 @@ mod inbox;
 mod init;
 mod integrity;
 mod metrics;
+mod offer;
 mod plan;
 mod platform;
 mod preflight;
@@ -1179,6 +1180,28 @@ fn top_level(cwd: &std::path::Path) -> Result<Option<PathBuf>> {
 /// `agengo init`: check what init needs, then write the files and say what
 /// is still missing before a run. With `json` it prints one JSON object and
 /// never asks a question.
+/// On Linux and WSL2, offer to install the sandbox tools that are missing.
+fn offer_sandbox_tools(root: &std::path::Path, environment: &platform::Environment) -> Result<()> {
+    use platform::Environment;
+    if !matches!(
+        environment,
+        Environment::Linux | Environment::Wsl2(_) | Environment::Container
+    ) {
+        return Ok(());
+    }
+    let missing = ["bwrap", "socat"]
+        .into_iter()
+        .any(|program| process::resolve(std::ffi::OsStr::new(program), root).is_none());
+    if missing
+        && offer::confirm(
+            "The sandbox tools (bubblewrap, socat) are missing. Install them now with `agengo setup --apply` (uses apt-get, may ask for your password)?",
+        )?
+    {
+        setup::run_setup(root, true)?;
+    }
+    Ok(())
+}
+
 fn init_command(
     cwd: &std::path::Path,
     agents_md: bool,
@@ -1223,21 +1246,30 @@ fn init_command(
     let root = match top_level(cwd)? {
         Some(root) => root,
         None => {
+            let at_home = offer::is_home_or_root(
+                cwd,
+                std::env::var_os("HOME")
+                    .or_else(|| std::env::var_os("USERPROFILE"))
+                    .map(PathBuf::from)
+                    .as_deref(),
+            );
             let create = git_init
-                || (!json && interactive() && {
-                    eprint!(
-                        "{} is not a Git repository. Create one here with `git init`? [y/N] ",
+                || (!json
+                    && interactive()
+                    && !at_home
+                    && offer::confirm(&format!(
+                        "{} is not a Git repository. Create one here with `git init`?",
                         cwd.display()
-                    );
-                    let mut answer = String::new();
-                    std::io::stdin().read_line(&mut answer)?;
-                    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
-                });
+                    ))?);
             if !create {
                 findings.push(preflight::Finding {
                     severity: Severity::Block,
                     code: "not-a-repository",
-                    text: "this folder is not a Git repository. Run `git init` (or `agengo init --git-init`), or `cd` into an existing repository, then run `agengo init` again.".into(),
+                    text: if at_home {
+                        "this is your home folder (or the filesystem root), not a project, so agengo does not offer to create a repository here. `cd` into your project, or run `agengo init --git-init` if you really mean it.".into()
+                    } else {
+                        "this folder is not a Git repository. Run `git init` (or `agengo init --git-init`), or `cd` into an existing repository, then run `agengo init` again.".into()
+                    },
                 });
                 stop(&findings);
                 return Ok(1);
@@ -1308,6 +1340,11 @@ fn init_command(
         return Ok(0);
     }
     init::report(&root, &changes);
+    if interactive() {
+        offer::first_commit(&root)?;
+        offer_sandbox_tools(&root, &environment)?;
+    }
+    let steps = preflight::next_steps(&root, &environment);
     if !steps.is_empty() {
         println!("[READY?] init is done; before the first run:");
         for (number, step) in steps.iter().enumerate() {
