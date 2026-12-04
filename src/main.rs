@@ -15,6 +15,7 @@ mod init;
 mod integrity;
 mod metrics;
 mod plan;
+mod platform;
 mod process;
 mod quality;
 mod sandbox;
