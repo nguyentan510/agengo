@@ -8,7 +8,8 @@ agengo is one Rust binary (`src/main.rs` and the modules below) with no daemon. 
 
 | Module | Responsibility |
 |---|---|
-| `main.rs` | The CLI (clap definitions), the glue for `plan` and `run`, exit codes, closed-pipe handling |
+| `main.rs` | The CLI (clap definitions), the dispatch of every command, exit codes, closed-pipe handling |
+| `commands/` | The commands that are more than a call into another module: `plan.rs` (`agengo plan`), `run.rs` (`agengo run`), `init.rs` (`agengo init`) |
 | `spec/` | `agengo spec`: the interview that turns an idea into a spec, question limits, approval digest and code, `--decision` (`mod.rs`); validation of the spec and its questions (`validate.rs`); saved plan drafts (`drafts.rs`); the C0–C4 coverage checks against a plan and the spec kept with a run (`plan_link.rs`) |
 | `contract.rs` | Validation of plans and role catalogs against the schemas in `specs/`, identifier and scope-path rules, `owns` overlap tests, embeds `specs/state.sql` and built-in prompts |
 | `plan.rs` | Typed view (`Plan`, `Task`, `Quality`, …) of a plan that `contract` has validated |
