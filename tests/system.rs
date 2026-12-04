@@ -19,6 +19,10 @@ fn main() -> Result<()> {
         ),
         ("plan_rejects_unknown_fields", plan_rejects_unknown_fields),
         (
+            "scheduler_respects_dependencies_and_owns_with_two_jobs",
+            scheduler_respects_dependencies_and_owns_with_two_jobs,
+        ),
+        (
             "strict_sandbox_refuses_before_any_agent_starts",
             strict_sandbox_refuses_before_any_agent_starts,
         ),
@@ -324,6 +328,65 @@ fn approval_blocks_dispatch() -> Result<()> {
     repo.cli(0, &["respond", "demo", code, "--choice", "approve"])?;
     repo.cli(0, &["resume", "demo"])?;
     assert_eq!(repo.status()?["run"]["state"], "done");
+    Ok(())
+}
+
+/// Pins what the scheduler promises, so that restructuring `Engine::execute`
+/// can be checked against it: a task starts only after its dependencies are
+/// integrated, tasks whose `owns` overlap (`c` and `d`) still all integrate,
+/// and every task ends with one build and one review. It does not observe
+/// timing, so it cannot show that overlapping tasks never run side by side.
+fn scheduler_respects_dependencies_and_owns_with_two_jobs() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let mut shared = task("c", "out/shared.txt", &["a"]);
+    shared["owns"] = json!(["out/shared.txt", "out/c.txt"]);
+    let mut also_shared = task("d", "out/shared.txt", &["a"]);
+    also_shared["owns"] = json!(["out/shared.txt"]);
+    let document = plan(vec![
+        task("a", "out/a.txt", &[]),
+        task("b", "out/b.txt", &["a"]),
+        shared,
+        also_shared,
+        task("e", "out/e.txt", &["b", "c", "d"]),
+    ]);
+    repo.start(&document, 0, &["--jobs", "2"])?;
+
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done");
+    let tasks = status["tasks"].as_array().context("missing tasks")?;
+    assert_eq!(tasks.len(), 5);
+    assert!(
+        tasks.iter().all(|task| task["state"] == "integrated"),
+        "{tasks:#?}"
+    );
+    let attempts = status["attempts"].as_array().context("missing attempts")?;
+    let builds: Vec<&str> = attempts
+        .iter()
+        .filter(|attempt| attempt["role"] == "build")
+        .filter_map(|attempt| attempt["task_id"].as_str())
+        .collect();
+    for id in ["a", "b", "c", "d", "e"] {
+        let built = builds.iter().filter(|task| **task == id).count();
+        let reviewed = attempts
+            .iter()
+            .filter(|attempt| attempt["role"] == "review" && attempt["task_id"] == id)
+            .count();
+        assert_eq!((built, reviewed), (1, 1), "task {id}");
+    }
+    let position = |id: &str| builds.iter().position(|task| *task == id).unwrap();
+    for (task, after) in [
+        ("b", "a"),
+        ("c", "a"),
+        ("d", "a"),
+        ("e", "b"),
+        ("e", "c"),
+        ("e", "d"),
+    ] {
+        assert!(
+            position(after) < position(task),
+            "{after} before {task}: {builds:?}"
+        );
+    }
     Ok(())
 }
 
