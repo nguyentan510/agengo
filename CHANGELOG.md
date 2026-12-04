@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.5.2 - 2026-12-03
+
+### Added
+- `agengo doctor` checks agy's settings for `command` and `write_file` allow rules and prints what to add. agy cannot ask for approval when agengo starts it, so without them a run stops at the first tool it needs.
+
+### Changed
+- The error for a tool agy was denied now names agy's permission rule (`command`, `write_file`) and the exact entry to add, instead of the tool's name (Bash, Edit).
+
 ## 0.5.1 - 2026-12-03
 
 ### Changed

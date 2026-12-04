@@ -1029,7 +1029,8 @@ mod tests {
             br#"{"status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}"#,
         );
         let error = agent.reported_error(&output).unwrap();
-        assert!(error.contains("not allowed to use Bash"), "{error}");
+        assert!(error.contains("not allowed to use command"), "{error}");
+        assert!(error.contains("\"command(*)\""), "{error}");
     }
 
     #[cfg(unix)]
