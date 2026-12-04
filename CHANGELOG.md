@@ -16,7 +16,7 @@
 - **`agengo agent check [NAME]` tries an agent for real.** It asks the agent to write a file and run `git --version` in a scratch repository, the way a run starts it, and reports whether it replied in the format agengo reads, wrote the file and ran the command, with what to change for each failure. One short request (about 6 seconds with Claude Code). `run` warns when an experimental agent (`agy`) has not passed it.
 - **`agengo doctor --json`** prints every check as `{level, code, text}` with a stable `code` (`git`, `agent-login`, `sandbox`, `agent-is-windows-program`, ...), for a coding agent to read. The skill now tells agents to run it and `agent check` when a run cannot start, and to give the user the printed fix word for word instead of guessing a setting.
 - **`agengo setup` prints what a Linux or WSL2 machine still needs.** Missing packages as one `apt-get` command, agents that are really Windows programs reached through WSL (with the Linux install and the `PATH` line), a login step per Linux agent, and the checks to run next. `--apply` runs only the package installation.
-- **The sample dev container adds Python 3 and a C toolchain, and Rust on request** (`INSTALL_RUST`). Not built or run yet in this revision.
+- **The sample dev container adds Python 3 and a C toolchain, and Rust on request** (`INSTALL_RUST`). Built and checked on Docker Desktop for Windows: the firewall starts and `agengo doctor` accepts the container boundary.
 
 ### Changed
 - `scripts/release.sh VERSION` tags a release after checking the version, the changelog heading and `ci-ok` on the exact commit; see Releasing in CONTRIBUTING.
