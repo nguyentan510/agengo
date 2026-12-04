@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.5.6 - 2026-12-04
+
 ### Added
 - **`agengo init` recognises more projects when it fills `.agengo/principles.md`**: Maven, Gradle (`./gradlew` if present), Bundler (`rspec` or `rake test`), Composer, .NET, and the `build`, `test` and `lint` targets of a `Makefile` or `justfile`. Still marked as detected, for you to check.
 - **`agengo init` on a terminal offers the steps it used to only print.** After its report it asks `[y/N]` whether to make the first commit (skipped when git has no identity or a file that looks like a secret would be included) and, on Linux and WSL2, whether to install the missing sandbox tools with `agengo setup --apply`. It no longer offers `git init` in your home folder or at `/`. Nothing is asked without a terminal or with `--json`.
