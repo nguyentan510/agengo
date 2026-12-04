@@ -1,6 +1,6 @@
 [package]
 name = "agengo"
-version = "0.5.2"
+version = "0.5.3"
 edition = "2021"
 rust-version = "1.90"
 description = "Orchestrate AI coding agents (Claude Code) to build, verify, review and integrate tasks in isolated Git worktrees"
