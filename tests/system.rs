@@ -122,6 +122,7 @@ fn main() -> Result<()> {
             "agent_is_chosen_from_what_is_installed",
             agent_is_chosen_from_what_is_installed,
         ),
+        ("jobs_auto_follows_the_plan", jobs_auto_follows_the_plan),
         (
             "host_agent_is_used_and_kept_by_init",
             host_agent_is_used_and_kept_by_init,
@@ -624,6 +625,47 @@ fn duplicate_gate_blocks_at_integration() -> Result<()> {
         "gate_limit 2 gives the Builder one retry"
     );
     assert_eq!(status["requests"][0]["kind"], "decision");
+    Ok(())
+}
+
+/// `--jobs auto` takes the number from the plan and the machine, and without
+/// `--jobs` a plan that allows parallel work says so.
+fn jobs_auto_follows_the_plan() -> Result<()> {
+    let mut document = plan(vec![
+        task("a", "out/a.txt", &[]),
+        task("b", "out/b.txt", &[]),
+    ]);
+    document["final_verify"] = json!([["test", "-s", "out/a.txt"], ["test", "-s", "out/b.txt"]]);
+    let adapter = std::env::current_exe()?;
+    let adapter = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+    let run = |extra: &[&str]| -> Result<String> {
+        let repo = RepoFixture::new("")?;
+        let path = repo.write_plan("plan.json", &document)?;
+        let mut args = vec![
+            "run",
+            &path,
+            "--id",
+            "demo",
+            "--agent",
+            adapter,
+            "--builder-handoff",
+            "commit",
+        ];
+        args.extend_from_slice(extra);
+        let output = repo.cli_output(&args)?;
+        assert!(output.status.success(), "{}", text_of(&output));
+        Ok(text_of(&output))
+    };
+    let shown = run(&["--jobs", "auto"])?;
+    assert!(shown.contains("--jobs auto:"), "{shown}");
+    assert!(shown.contains("the plan allows 2 in parallel"), "{shown}");
+    let shown = run(&[])?;
+    assert!(
+        shown.contains("the plan allows up to 2 tasks in parallel") && shown.contains("jobs 1"),
+        "{shown}"
+    );
     Ok(())
 }
 

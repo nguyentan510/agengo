@@ -431,6 +431,52 @@ impl Task {
     }
 }
 
+impl Plan {
+    /// The most tasks that could run at the same moment: tasks are grouped by
+    /// how many dependencies deep they are, and within a group a task that
+    /// shares files (`owns`) with one already counted is left out, because
+    /// agengo never runs those together. An upper bound for `--jobs`.
+    pub fn parallel_width(&self) -> usize {
+        let mut depth: std::collections::HashMap<&str, usize> = Default::default();
+        // Bound the passes so a cycle (rejected elsewhere) cannot loop here.
+        for _ in 0..=self.tasks.len() {
+            for task in &self.tasks {
+                let deepest = task
+                    .depends
+                    .iter()
+                    .map(|id| depth.get(id.as_str()).map_or(0, |d| d + 1))
+                    .max()
+                    .unwrap_or(0);
+                depth.insert(task.id.as_str(), deepest);
+            }
+        }
+        let mut layers: std::collections::BTreeMap<usize, Vec<&Task>> = Default::default();
+        for task in &self.tasks {
+            layers
+                .entry(depth[task.id.as_str()])
+                .or_default()
+                .push(task);
+        }
+        layers
+            .values()
+            .map(|tasks| {
+                let mut chosen: Vec<&Task> = Vec::new();
+                for task in tasks {
+                    if !chosen
+                        .iter()
+                        .any(|other| crate::contract::overlaps(&task.owns, &other.owns))
+                    {
+                        chosen.push(task);
+                    }
+                }
+                chosen.len()
+            })
+            .max()
+            .unwrap_or(1)
+            .max(1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,6 +502,19 @@ mod tests {
                  "verify": [["true"]], "related_to": [{"task_id": "a", "reason": "Same style"}]}
             ]
         })
+    }
+
+    #[test]
+    fn parallel_width_counts_tasks_that_can_run_together() -> Result<()> {
+        // a and c are independent, b waits for a: two at once.
+        let plan = Plan::from_value(validate_plan(full_plan())?)?;
+        assert_eq!(plan.parallel_width(), 2);
+        // Tasks that share files never run together.
+        let mut raw = full_plan();
+        raw["tasks"][2]["owns"] = json!(["src/a/sub"]);
+        let plan = Plan::from_value(validate_plan(raw)?)?;
+        assert_eq!(plan.parallel_width(), 1);
+        Ok(())
     }
 
     #[test]

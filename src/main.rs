@@ -335,8 +335,10 @@ struct Run {
     id: Option<String>,
     #[arg(long, default_value = "HEAD")]
     base: String,
-    #[arg(long, default_value = "1", value_parser = positive)]
-    jobs: u64,
+    /// Tasks to run at once: a number, or `auto` (as many as the plan and this
+    /// machine allow, at most 4). Default 1.
+    #[arg(long, value_parser = jobs_value)]
+    jobs: Option<u64>,
     #[arg(long, default_value = "3", value_parser = positive)]
     review_limit: u64,
     #[arg(long, default_value = "2", value_parser = positive)]
@@ -355,6 +357,19 @@ struct Run {
     #[arg(long)]
     roles: Option<PathBuf>,
 }
+
+/// `--jobs`: a positive number, or `auto`, which is 0 here and is resolved
+/// from the plan and the machine when the run starts.
+fn jobs_value(value: &str) -> std::result::Result<u64, String> {
+    if value.eq_ignore_ascii_case("auto") {
+        return Ok(0);
+    }
+    positive(value).map_err(|_| "expected a positive integer or `auto`".to_owned())
+}
+
+/// The most tasks `--jobs auto` starts at once: several agents at once use
+/// the plan's rate limits several times as fast.
+const AUTO_JOBS_CAP: u64 = 4;
 
 fn positive(value: &str) -> std::result::Result<u64, String> {
     value
@@ -744,7 +759,23 @@ fn start(repo: &Repo, args: Run) -> Result<bool> {
         );
     }
     // SQLite integers are signed 64-bit.
-    let jobs = i64::try_from(args.jobs).context("--jobs is too large")?;
+    let width = u64::try_from(plan.parallel_width()).unwrap_or(1);
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
+    let requested = match args.jobs {
+        Some(0) => {
+            let chosen = width.min(cores).clamp(1, AUTO_JOBS_CAP);
+            eprintln!("agengo: --jobs auto: {chosen} at once (the plan allows {width} in parallel, this machine has {cores} cores, at most {AUTO_JOBS_CAP})");
+            chosen
+        }
+        Some(number) => number,
+        None => {
+            if width > 1 {
+                eprintln!("agengo: the plan allows up to {width} tasks in parallel; `--jobs auto` (or `--jobs {width}`) runs them together instead of one at a time");
+            }
+            1
+        }
+    };
+    let jobs = i64::try_from(requested).context("--jobs is too large")?;
     let timeout = i64::try_from(args.timeout).context("--timeout is too large")?;
     let review_limit = i64::try_from(args.review_limit).context("--review-limit is too large")?;
     let gate_limit = i64::try_from(args.gate_limit).context("--gate-limit is too large")?;
