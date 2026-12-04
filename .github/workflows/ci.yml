@@ -33,6 +33,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }}
       platform: ${{ steps.filter.outputs.platform }}
+      native: ${{ steps.filter.outputs.native }}
       deps: ${{ steps.filter.outputs.deps }}
       docs: ${{ steps.filter.outputs.docs }}
     steps:
@@ -59,6 +60,13 @@ jobs:
               - '!LICENSE'
               - '!specs/**'
               - '!tests/**'
+            # Code that behaves differently per operating system: processes,
+            # executable lookup, integrity checks, the sandbox, the drivers
+            # and the system tests. A pull request that touches none of it
+            # skips the macOS and Windows runs; main and the weekly run
+            # always test them.
+            native:
+              - '{src/process.rs,src/adapter.rs,src/integrity.rs,src/sandbox.rs,src/platform.rs,src/setup.rs,src/driver/**,tests/**,Cargo.toml,Cargo.lock,.github/workflows/ci.yml}'
             # One pattern: with "every", alternatives go in braces.
             docs:
               - '{**/*.md,docs/**,src/**,tests/docs.rs,Cargo.toml,Cargo.lock,.github/workflows/ci.yml}'
@@ -105,11 +113,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runs on main, weekly and by hand, not on pull requests: its
-        # hosted runners are often unavailable (a fifth of the jobs waited
-        # 15 minutes and were cancelled), and it shares its Unix code with
-        # Linux, which pull requests do test.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
+        # Linux (which includes WSL2 and dev containers) is the reference
+        # environment and runs on every pull request. macOS and Windows run
+        # on main, weekly, by hand, and on a pull request that touches code
+        # that differs per operating system (the `native` filter above).
+        # macOS runners are often unavailable, so it is not run for nothing.
+        os: ${{ fromJSON((github.event_name != 'pull_request' || needs.changes.outputs.native == 'true') && '["ubuntu-latest","macos-latest","windows-latest"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
@@ -142,28 +151,37 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo test --locked --test docs
 
-  # Releases do not ship Windows on ARM yet; this checks that the C code
-  # (bundled SQLite, tree-sitter) cross-compiles before the target is added.
-  # Pull requests run it only when Rust code, dependencies or CI change.
-  build-windows-arm64:
+  # The OS sandbox for real: bubblewrap must start on the CI runner and
+  # confine a plan command. Unprivileged user namespaces can be restricted on
+  # Ubuntu 24.04 runners, so the restriction is lifted first.
+  sandbox-linux:
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.platform == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 30
+    if: github.event_name != 'pull_request' || needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
-          targets: aarch64-pc-windows-msvc
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo build --locked --release --target aarch64-pc-windows-msvc
+      - name: Install bubblewrap and allow user namespaces
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap socat
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --ro-bind / / --unshare-all --die-with-parent true
+      - name: Configure Git identity for system tests
+        run: |
+          git config --global user.name "agengo CI"
+          git config --global user.email "ci@example.invalid"
+      - run: cargo test --locked real_bwrap -- --ignored --nocapture
 
   # The one check to require in branch protection. It passes when every job
   # passed or was skipped on purpose, so jobs can be added or renamed
   # without touching the protection rules.
   ci-ok:
-    needs: [changes, test, msrv, dependencies, docs, build-windows-arm64]
+    needs: [changes, test, msrv, dependencies, docs, sandbox-linux]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
