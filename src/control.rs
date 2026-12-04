@@ -445,36 +445,9 @@ pub fn amend(
             bail!("{task} already has work in progress or integrated; add a follow-up task");
         }
         context::supersede(store, id, old, next)?;
-        if let Some(next) = next {
-            fn set(values: &[String]) -> BTreeSet<&str> {
-                values.iter().map(String::as_str).collect()
-            }
-            let restart =
-                set(&old.depends) != set(&next.depends) || set(&old.owns) != set(&next.owns);
-            // New checks or criteria earn a fresh budget. A rewording does not:
-            // the failures so far still count against the task.
-            let rechecked = old.verify != next.verify || old.acceptance != next.acceptance;
-            let (review_limit, gate_limit) = (
-                run["review_limit"].as_i64().unwrap_or(3),
-                run["gate_limit"].as_i64().unwrap_or(2),
-            );
-            let (review_cap, gate_cap) = if rechecked || restart {
-                (0, 0)
-            } else {
-                (review_limit - 1, gate_limit - 1)
-            };
-            store.0.execute("UPDATE tasks SET state='pending',review_failures=MIN(review_failures,MAX(?,0)),gate_failures=MIN(gate_failures,MAX(?,0)),retry_state=NULL,message=?,head=?,review_base=?
-                WHERE run_id=? AND id=?",params![review_cap,gate_cap,format!("Plan v{revision} decision: {note}"),
-                    (!restart).then(|| row["head"].as_str()).flatten(),(!restart).then(|| row["review_base"].as_str()).flatten(),id,task])?;
-        } else {
-            store.0.execute(
-                "DELETE FROM tasks WHERE run_id=? AND id=?",
-                params![id, task],
-            )?;
-            store.0.execute(
-                "DELETE FROM task_holds WHERE run_id=? AND task_id=?",
-                params![id, task],
-            )?;
+        match next {
+            Some(next) => reset_task(store, run, row, old, next, revision, note)?,
+            None => delete_task(store, id, task)?,
         }
     }
     for task in after.keys().filter(|task| !before.contains_key(*task)) {
@@ -496,24 +469,7 @@ pub fn amend(
         "UPDATE runs SET revision=?,state='running',message=NULL WHERE id=?",
         params![revision, id],
     )?;
-    let mut retired = BTreeSet::new();
-    for row in store.rows(
-        &format!("{HANDOFFS} AND h.state IN ('captured','pinned','verified','waiting')"),
-        &[&id],
-    )? {
-        let task = string_or_empty(&row["task_id"]);
-        let attempt = string_or_empty(&row["attempt_id"]);
-        store.0.execute(
-            "UPDATE build_handoffs SET state='superseded' WHERE attempt_id=?",
-            params![attempt],
-        )?;
-        store.0.execute(
-            "UPDATE attempts SET state='superseded' WHERE id=?",
-            params![attempt],
-        )?;
-        if store.0.execute("UPDATE tasks SET state='pending',retry_state=NULL,attempt=NULL WHERE run_id=? AND id=? AND attempt=?",
-            params![id,task,attempt])? > 0 { retired.insert(task.to_owned()); }
-    }
+    let retired = retire_handoffs(store, id)?;
     for request in previous {
         store.transition(
             &request,
@@ -554,6 +510,78 @@ pub fn amend(
     )
 }
 
+/// Send a changed task back to `pending`. It keeps its commit unless its
+/// dependencies or owned paths changed.
+fn reset_task(
+    store: &Store,
+    run: &Value,
+    row: &Value,
+    old: &Task,
+    next: &Task,
+    revision: i64,
+    note: &str,
+) -> Result<()> {
+    let id = string_or_empty(&run["id"]);
+    let task = next.id.as_str();
+    fn set(values: &[String]) -> BTreeSet<&str> {
+        values.iter().map(String::as_str).collect()
+    }
+    let restart = set(&old.depends) != set(&next.depends) || set(&old.owns) != set(&next.owns);
+    // New checks or criteria earn a fresh budget. A rewording does not:
+    // the failures so far still count against the task.
+    let rechecked = old.verify != next.verify || old.acceptance != next.acceptance;
+    let (review_limit, gate_limit) = (
+        run["review_limit"].as_i64().unwrap_or(3),
+        run["gate_limit"].as_i64().unwrap_or(2),
+    );
+    let (review_cap, gate_cap) = if rechecked || restart {
+        (0, 0)
+    } else {
+        (review_limit - 1, gate_limit - 1)
+    };
+    store.0.execute("UPDATE tasks SET state='pending',review_failures=MIN(review_failures,MAX(?,0)),gate_failures=MIN(gate_failures,MAX(?,0)),retry_state=NULL,message=?,head=?,review_base=?
+            WHERE run_id=? AND id=?",params![review_cap,gate_cap,format!("Plan v{revision} decision: {note}"),
+                (!restart).then(|| row["head"].as_str()).flatten(),(!restart).then(|| row["review_base"].as_str()).flatten(),id,task])?;
+    Ok(())
+}
+
+/// Remove a task the new plan no longer has.
+fn delete_task(store: &Store, id: &str, task: &str) -> Result<()> {
+    store.0.execute(
+        "DELETE FROM tasks WHERE run_id=? AND id=?",
+        params![id, task],
+    )?;
+    store.0.execute(
+        "DELETE FROM task_holds WHERE run_id=? AND task_id=?",
+        params![id, task],
+    )?;
+    Ok(())
+}
+
+/// Supersede the builder hand-offs that are waiting, and return the tasks
+/// that go back to `pending` because of it.
+fn retire_handoffs(store: &Store, id: &str) -> Result<BTreeSet<String>> {
+    let mut retired = BTreeSet::new();
+    for row in store.rows(
+        &format!("{HANDOFFS} AND h.state IN ('captured','pinned','verified','waiting')"),
+        &[&id],
+    )? {
+        let task = string_or_empty(&row["task_id"]);
+        let attempt = string_or_empty(&row["attempt_id"]);
+        store.0.execute(
+            "UPDATE build_handoffs SET state='superseded' WHERE attempt_id=?",
+            params![attempt],
+        )?;
+        store.0.execute(
+            "UPDATE attempts SET state='superseded' WHERE id=?",
+            params![attempt],
+        )?;
+        if store.0.execute("UPDATE tasks SET state='pending',retry_state=NULL,attempt=NULL WHERE run_id=? AND id=? AND attempt=?",
+            params![id,task,attempt])? > 0 { retired.insert(task.to_owned()); }
+    }
+    Ok(retired)
+}
+
 pub fn respond(
     store: &Store,
     id: &str,
@@ -562,18 +590,7 @@ pub fn respond(
     note: Option<&str>,
     replacement: Option<&Plan>,
 ) -> Result<Value> {
-    let (prefix, number) = request_code
-        .split_once('-')
-        .context("expected a Y- request code")?;
-    let prefix = prefix.to_ascii_uppercase();
-    if !matches!(prefix.as_str(), "Y" | "D" | "A")
-        || number.is_empty()
-        || number.len() > 18
-        || !number.bytes().all(|value| value.is_ascii_digit())
-    {
-        bail!("expected a Y- request code");
-    }
-    let number: i64 = number.parse()?;
+    let (prefix, number) = parse_request_code(request_code)?;
     let run = store.run(id)?;
     let request = store
         .one(&format!("{NOTICES} AND n.id=?"), &[&id, &number])?
@@ -585,40 +602,12 @@ pub fn respond(
         })
         .with_context(|| format!("{request_code} is not a request in {id}"))?;
     let kind = string_or_empty(&request["kind"]);
-    match (kind, choice) {
-        ("approval", Some("APPROVE" | "REJECT"))
-        | ("decision", Some("A" | "B"))
-        | ("action" | "information", None) => {}
-        ("approval", _) => bail!("choose approve or reject"),
-        ("decision", _) => bail!("choose A or B"),
-        ("action", _) => bail!("confirm with --note"),
-        _ => bail!("supply the answer with --note"),
-    }
-    if replacement.is_some() != (choice == Some("B")) {
-        bail!("choice B requires --plan; choice A retries the current plan");
-    }
-    let note = if kind == "approval" && note.is_none() {
-        if choice == Some("APPROVE") {
-            "Plan approved."
-        } else {
-            "Plan rejected."
-        }
-    } else {
-        note.filter(|note| !note.trim().is_empty())
-            .context("response note must be a nonempty string")?
-    };
+    check_choice(kind, choice, replacement.is_some())?;
+    let note = answer_note(kind, choice, note)?;
     let reply = json!({"choice":choice,"note":note});
     if request["state"] != "open" {
-        if replacement.is_none()
-            && matches!(string_or_empty(&request["state"]), "received" | "resolved")
-            && parse(&request["reply"])? == reply
-        {
-            if request["state"] == "received" {
-                return Ok(request);
-            }
-            return response_notice(store, &request, string_or_empty(&request["outcome"]), false);
-        }
-        bail!("{request_code} is no longer open in {id}");
+        return repeated_answer(store, &request, &reply, replacement.is_some())
+            .unwrap_or_else(|| bail!("{request_code} is no longer open in {id}"));
     }
     let revision = run["revision"].as_i64().context("missing plan revision")?;
     if request["revision"]
@@ -628,49 +617,10 @@ pub fn respond(
         bail!("{request_code} belongs to a previous plan revision");
     }
     if kind == "approval" {
-        if run["state"] != "awaiting_approval" {
-            bail!("this run is not awaiting plan approval");
-        }
-        let accepted = choice == Some("APPROVE");
-        store.0.execute(
-            "UPDATE runs SET state=? WHERE id=?",
-            params![
-                if accepted {
-                    "running"
-                } else {
-                    "approval_rejected"
-                },
-                id
-            ],
-        )?;
-        store.decision(id, None, note, Some(number), revision)?;
-        let outcome = if accepted {
-            format!("Plan v{revision} approved.")
-        } else {
-            "Plan rejection recorded.".into()
-        };
-        store.transition(&request, "resolved", Some(&reply), Some(&outcome))?;
-        return response_notice(store, &request, &outcome, true);
+        return answer_approval(store, &run, &request, choice, note, &reply);
     }
+    record_checkpoint(store, id, &run, &request)?;
     let task = request["task_id"].as_str();
-    if request["checkpoint"].is_null() {
-        let tasks = rows(store, id)?;
-        let row = task.and_then(|task| tasks.get(task));
-        let phase = match row {
-            Some(row) if row["retry_state"] == "ready_review" => "review",
-            Some(_) => "build",
-            None => "final",
-        };
-        let head = row.map_or(&run["tip"], |row| &row["head"]);
-        store.0.execute(
-            "INSERT INTO request_context VALUES (?,?,?,NULL)",
-            params![
-                number,
-                revision,
-                json!({"phase":phase,"head":head}).to_string()
-            ],
-        )?;
-    }
     if let Some(plan) = replacement {
         amend(store, &run, plan, note, Some(number))?;
     }
@@ -704,6 +654,133 @@ pub fn respond(
         },
         true,
     )
+}
+
+/// The upper-case prefix and number of a request code such as `Y-12`.
+fn parse_request_code(request_code: &str) -> Result<(String, i64)> {
+    let (prefix, number) = request_code
+        .split_once('-')
+        .context("expected a Y- request code")?;
+    let prefix = prefix.to_ascii_uppercase();
+    if !matches!(prefix.as_str(), "Y" | "D" | "A")
+        || number.is_empty()
+        || number.len() > 18
+        || !number.bytes().all(|value| value.is_ascii_digit())
+    {
+        bail!("expected a Y- request code");
+    }
+    Ok((prefix, number.parse()?))
+}
+
+/// Whether `choice` (and a replacement plan) is a valid answer to a request of `kind`.
+fn check_choice(kind: &str, choice: Option<&str>, has_replacement: bool) -> Result<()> {
+    match (kind, choice) {
+        ("approval", Some("APPROVE" | "REJECT"))
+        | ("decision", Some("A" | "B"))
+        | ("action" | "information", None) => {}
+        ("approval", _) => bail!("choose approve or reject"),
+        ("decision", _) => bail!("choose A or B"),
+        ("action", _) => bail!("confirm with --note"),
+        _ => bail!("supply the answer with --note"),
+    }
+    if has_replacement != (choice == Some("B")) {
+        bail!("choice B requires --plan; choice A retries the current plan");
+    }
+    Ok(())
+}
+
+/// The note that goes with an answer; an approval may omit it.
+fn answer_note<'a>(kind: &str, choice: Option<&str>, note: Option<&'a str>) -> Result<&'a str> {
+    if kind == "approval" && note.is_none() {
+        return Ok(if choice == Some("APPROVE") {
+            "Plan approved."
+        } else {
+            "Plan rejected."
+        });
+    }
+    note.filter(|note| !note.trim().is_empty())
+        .context("response note must be a nonempty string")
+}
+
+/// For a request that is no longer open: the earlier answer again when this
+/// one repeats it, or `None` when it differs.
+fn repeated_answer(
+    store: &Store,
+    request: &Value,
+    reply: &Value,
+    has_replacement: bool,
+) -> Option<Result<Value>> {
+    if has_replacement
+        || !matches!(string_or_empty(&request["state"]), "received" | "resolved")
+        || parse(&request["reply"]).ok()? != *reply
+    {
+        return None;
+    }
+    Some(if request["state"] == "received" {
+        Ok(request.clone())
+    } else {
+        response_notice(store, request, string_or_empty(&request["outcome"]), false)
+    })
+}
+
+/// Approve or reject the plan awaiting approval.
+fn answer_approval(
+    store: &Store,
+    run: &Value,
+    request: &Value,
+    choice: Option<&str>,
+    note: &str,
+    reply: &Value,
+) -> Result<Value> {
+    let id = string_or_empty(&run["id"]);
+    let revision = run["revision"].as_i64().context("missing plan revision")?;
+    if run["state"] != "awaiting_approval" {
+        bail!("this run is not awaiting plan approval");
+    }
+    let accepted = choice == Some("APPROVE");
+    store.0.execute(
+        "UPDATE runs SET state=? WHERE id=?",
+        params![
+            if accepted {
+                "running"
+            } else {
+                "approval_rejected"
+            },
+            id
+        ],
+    )?;
+    store.decision(id, None, note, request["id"].as_i64(), revision)?;
+    let outcome = if accepted {
+        format!("Plan v{revision} approved.")
+    } else {
+        "Plan rejection recorded.".into()
+    };
+    store.transition(request, "resolved", Some(reply), Some(&outcome))?;
+    response_notice(store, request, &outcome, true)
+}
+
+/// Remember which phase and commit a request was raised for, once.
+fn record_checkpoint(store: &Store, id: &str, run: &Value, request: &Value) -> Result<()> {
+    if !request["checkpoint"].is_null() {
+        return Ok(());
+    }
+    let tasks = rows(store, id)?;
+    let row = request["task_id"].as_str().and_then(|task| tasks.get(task));
+    let phase = match row {
+        Some(row) if row["retry_state"] == "ready_review" => "review",
+        Some(_) => "build",
+        None => "final",
+    };
+    let head = row.map_or(&run["tip"], |row| &row["head"]);
+    store.0.execute(
+        "INSERT INTO request_context VALUES (?,?,?,NULL)",
+        params![
+            request["id"].as_i64(),
+            run["revision"].as_i64(),
+            json!({"phase":phase,"head":head}).to_string()
+        ],
+    )?;
+    Ok(())
 }
 
 fn response_notice(store: &Store, request: &Value, outcome: &str, persist: bool) -> Result<Value> {
