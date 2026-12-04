@@ -1181,6 +1181,16 @@ fn init_checks_before_it_writes() -> Result<()> {
             .is_some_and(|all| all.iter().any(|f| f["code"] == "not-a-repository")),
         "{reply}"
     );
+    // Your home folder is not a project: the message says so instead of
+    // suggesting a repository there.
+    let out = std::process::Command::new(bin)
+        .current_dir(dir.path())
+        .env("HOME", dir.path())
+        .arg("init")
+        .output()?;
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8_lossy(&out.stderr);
+    assert!(text.contains("home folder"), "{text}");
     // `--git-init` creates the repository, installs, and warns about the missing commit.
     let out = run(dir.path(), None, &["--git-init"])?;
     assert_eq!(

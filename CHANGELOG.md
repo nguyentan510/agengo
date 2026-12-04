@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **`agengo init` on a terminal offers the steps it used to only print.** After its report it asks `[y/N]` whether to make the first commit (skipped when git has no identity or a file that looks like a secret would be included) and, on Linux and WSL2, whether to install the missing sandbox tools with `agengo setup --apply`. It no longer offers `git init` in your home folder or at `/`. Nothing is asked without a terminal or with `--json`.
+
+### Added
 - **`run --jobs auto`** runs as many tasks at once as the plan allows (by `depends` and `owns`), the machine has cores for, and at most 4, and prints what it chose. Without `--jobs` the default stays 1, and a plan that allows more says so and names `--jobs auto`.
 
 ### Changed
