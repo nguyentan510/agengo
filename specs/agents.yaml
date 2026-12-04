@@ -14,6 +14,11 @@ agents:
     # the Builder.
     read_only: [--sandbox, read-only]
     read_write: [--sandbox, workspace-write]
+    # The Reviewer and verifier run the task's checks (pytest, ...). In
+    # `read-only` Codex has no writable temporary directory, so Python fails
+    # with "No usable temporary directory". `workspace-write` keeps `.git`
+    # read-only and the network closed; the review worktree is thrown away.
+    run_checks: [--sandbox, workspace-write]
     extra: [--skip-git-repo-check]
     # Codex's sandbox keeps `.git` read-only, and a worktree's `.git` points
     # outside the workspace, so the Builder cannot commit: agengo commits.

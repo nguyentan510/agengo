@@ -246,7 +246,7 @@ Khác với adapter, các agent này không bị yêu cầu trả JSON ra stdout
 
 | Tên | Chạy | Vai chỉ đọc | Builder |
 |---|---|---|---|
-| `codex` | `codex exec -` (prompt qua stdin) | `--sandbox read-only` | `--sandbox workspace-write` |
+| `codex` | `codex exec -` (prompt qua stdin) | `--sandbox read-only` (plan, specify); `--sandbox workspace-write` cho review và verify | `--sandbox workspace-write` |
 | `agy` (thử nghiệm) | `agy --output-format json -p PROMPT` | mặc định của agy | mặc định của agy |
 
 `agy` ở mức thử nghiệm: cờ lấy từ tài liệu của nó và chưa được thử với một agy đã đăng nhập, và prompt đi qua đối số nên prompt dài hơn 30.000 byte bị từ chối. Codex trên Linux cần `bubblewrap` cho sandbox. Tên không có trong file được hiểu là đường dẫn của adapter tuỳ biến, như trước.
@@ -261,7 +261,7 @@ Khác với adapter, các agent này không bị yêu cầu trả JSON ra stdout
 
 Với Claude Code, Builder, Reviewer và verifier nhận `--settings` có `sandbox.enabled`, `failIfUnavailable`, `allowUnsandboxedCommands: false`, không cho host mạng nào, cùng các luật chặn ở trên. Sandbox cho lệnh shell ghi trong worktree và thư mục tạm; `git commit` vẫn chạy vì ghi vào `.git` chung được phép (`hooks/` và `config` chỉ đọc). Cần `bubblewrap` và `socat` trên Linux và WSL2, dùng Seatbelt trên macOS, không có trên Windows native. Nó chỉ bao Bash: tool Read, Edit, Write theo luật quyền, và đọc được gần cả máy. `agengo doctor` cho biết có dùng được không.
 
-Sandbox của Codex luôn áp dụng cho agent agengo gọi theo tên (`read-only` cho vai chỉ đọc, `workspace-write` cho Builder; `.git` chỉ đọc, mạng đóng). Vì `.git` của worktree nằm ngoài workspace, với `--agent codex` agengo mặc định `--builder-handoff worktree` để chính agengo commit.
+Sandbox của Codex luôn áp dụng cho agent agengo gọi theo tên (`read-only` cho vai chỉ đọc là plan và specify; `workspace-write` cho Builder, Reviewer và verifier vì họ chạy các lệnh kiểm tra như `pytest` cần thư mục tạm ghi được; `.git` chỉ đọc, mạng đóng). Vì `.git` của worktree nằm ngoài workspace, với `--agent codex` agengo mặc định `--builder-handoff worktree` để chính agengo commit.
 
 Ở `auto` và `strict`, agent nhận `PATH`, `HOME`, locale, thư mục tạm, proxy, chứng chỉ, thư mục công cụ phổ biến (`CARGO_HOME`, `GOPATH`…) và biến bắt đầu bằng `CLAUDE`, `CODEX`, `ANTIGRAVITY`, `AGY_`, `ANTHROPIC_`, `OPENAI_`, `GEMINI_`, `XDG_`, `LC_`. Token như `GITHUB_TOKEN`, `AWS_*`, `NPM_TOKEN` không đi qua; thêm tên cần dùng vào `sandbox_env:` trong `.agengo/config.yaml`. Lệnh trong plan (`setup`, `verify`…) cũng nhận danh sách ngắn này ở `auto` và `strict`, không kèm biến API key; thêm thứ chúng cần (ví dụ `NPM_TOKEN`) vào `sandbox_env:`. Trên Linux có `bubblewrap` chúng còn chạy trong sandbox: hệ thống file chỉ đọc, trừ worktree, thư mục Git của nó, `/tmp` tạm, `~/.cargo`, `~/.npm`, `~/.cache` và thư mục khai trong `sandbox_write:`; `~/.ssh`, `~/.aws`, `~/.gnupg`, `~/.kube`, `~/.docker`, `~/.azure`, `~/.config/gh`, `~/.config/gcloud`, `~/.netrc`, `~/.git-credentials` bị ẩn; `verify`, `final_verify` và các lệnh kiểm tra khác không có mạng (`setup` vẫn có; `sandbox_check_network: true` cho cả lệnh kiểm tra dùng mạng). Nơi không làm được (macOS, Windows, thiếu `bwrap`) thì `auto` báo một lần và chạy như trước, còn `strict` từ chối chạy chúng.
 
