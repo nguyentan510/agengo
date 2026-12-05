@@ -1,0 +1,157 @@
+schema_version: 1
+goal: Seven independent modules for an invoice tool
+tasks:
+- id: T1
+  title: 'Implement roundHalfUp(n,d) and percentOf(amount,percent) in '
+  goal: 'Implement roundHalfUp(n,d) and percentOf(amount,percent) in src/round.js:
+    exact integer division rounded half up to a whole VND, for any non-negative safe-integer
+    amount (orders can reach tens of billions of VND).'
+  depends: []
+  owns:
+  - src/round.js
+  - test/round.test.js
+  acceptance:
+  - id: AC-1
+    text: percentOf(amount, percent) is exact for every non-negative safe integer
+      amount, including results above 2^31, and rounds halves up.
+    check:
+    - node
+    - --test
+    - test/round.test.js
+  verify:
+  - - node
+    - --test
+    - test/round.test.js
+- id: T2
+  title: Implement volumePercent(tierDiscounts, qty) in src/tiers.js
+  goal: 'Implement volumePercent(tierDiscounts, qty) in src/tiers.js: the percent
+    of the tier_discounts entry with the highest min_qty not above qty (0 if none).
+    The entries may be listed in any order.'
+  depends: []
+  owns:
+  - src/tiers.js
+  - test/tiers.test.js
+  acceptance:
+  - id: AC-1
+    text: The tier with the highest min_qty <= qty wins whatever order the tier_discounts
+      entries are listed in; 0 when none applies.
+    check:
+    - node
+    - --test
+    - test/tiers.test.js
+  verify:
+  - - node
+    - --test
+    - test/tiers.test.js
+- id: T3
+  title: Implement parseOrderRows(text) in src/orders.js returning ro
+  goal: 'Implement parseOrderRows(text) in src/orders.js returning rows {line, sku,
+    qty}: line is the physical line number in the file (header is line 1, blank lines
+    count), BOM, CRLF, quoted fields and a missing final newline are handled, blank
+    lines are skipped.'
+  depends: []
+  owns:
+  - src/orders.js
+  - test/orders.test.js
+  acceptance:
+  - id: AC-1
+    text: Each row's line is its physical line number in the file, so blank lines
+      before a row are counted.
+    check:
+    - node
+    - --test
+    - test/orders.test.js
+  verify:
+  - - node
+    - --test
+    - test/orders.test.js
+- id: T4
+  title: Implement mergeRows(rows) in src/merge.js
+  goal: 'Implement mergeRows(rows) in src/merge.js: rows with the same sku are merged
+    into one (qty summed), in order of first appearance; the sku is trimmed and case-insensitive
+    and is stored upper-cased.'
+  depends: []
+  owns:
+  - src/merge.js
+  - test/merge.test.js
+  acceptance:
+  - id: AC-1
+    text: Rows whose skus differ only in letter case or surrounding spaces are merged
+      into one line with the qty summed.
+    check:
+    - node
+    - --test
+    - test/merge.test.js
+  verify:
+  - - node
+    - --test
+    - test/merge.test.js
+- id: T5
+  title: Implement shipping(lines) in src/shipping.js (lines have gro
+  goal: 'Implement shipping(lines) in src/shipping.js (lines have gross and net):
+    subtotal is the sum of net; the shipping fee is 30000 when the subtotal is below
+    2,000,000 and 0 otherwise; shipping carries 10 percent VAT rounded half up.'
+  depends: []
+  owns:
+  - src/shipping.js
+  - test/shipping.test.js
+  - src/pct.js
+  acceptance:
+  - id: AC-1
+    text: 'Shipping is decided by the subtotal after discounts (sum of net): below
+      2,000,000 it is 30000, otherwise 0.'
+    check:
+    - node
+    - --test
+    - test/shipping.test.js
+  verify:
+  - - node
+    - --test
+    - test/shipping.test.js
+- id: T6
+  title: Implement parseArgs(argv) in src/args.js
+  goal: 'Implement parseArgs(argv) in src/args.js: --customer-tier VALUE or --customer-tier=VALUE
+    anywhere (gold 3, silver 1, none 0, default none); option errors exit code 1;
+    a count of positional arguments other than two is a usage error with exit code
+    2.'
+  depends: []
+  owns:
+  - src/args.js
+  - test/args.test.js
+  acceptance:
+  - id: AC-1
+    text: Bad or missing tier values and unknown options give exitCode 1; a wrong
+      number of positionals gives exitCode 2.
+    check:
+    - node
+    - --test
+    - test/args.test.js
+  verify:
+  - - node
+    - --test
+    - test/args.test.js
+- id: T7
+  title: Implement lineVat(net, vatPercent) in src/vat.js
+  goal: 'Implement lineVat(net, vatPercent) in src/vat.js: vat is vat percent of net
+    rounded half up with exact integer arithmetic, total = net + vat.'
+  depends: []
+  owns:
+  - src/vat.js
+  - test/vat.test.js
+  acceptance:
+  - id: AC-1
+    text: lineVat is exact for large amounts and rounds halves up.
+    check:
+    - node
+    - --test
+    - test/vat.test.js
+  verify:
+  - - node
+    - --test
+    - test/vat.test.js
+final_verify:
+- - node
+  - --test
+integration_verify:
+- - node
+  - --test
