@@ -709,6 +709,14 @@ mod tests {
     }
 
     #[test]
+    fn plan_prompt_asks_for_one_verify_command_per_criterion() -> Result<()> {
+        let prompt = builtin_asset("prompts/plan.md")?;
+        assert!(prompt.contains("its own verify command"));
+        assert!(prompt.contains("exit 0 when nothing ran"));
+        Ok(())
+    }
+
+    #[test]
     fn build_prompt_carries_the_fix_procedure() -> Result<()> {
         assert!(builtin_asset("prompts/build.md")?.contains("last_failure"));
         let profile = profile(None)?;
