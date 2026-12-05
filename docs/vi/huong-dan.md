@@ -126,7 +126,7 @@ Mỗi yêu cầu có mã `Y-xx`. `status`, `inbox` và thông báo đều in kè
 | Loại | Khi nào | Cách trả lời |
 |---|---|---|
 | `approval` | `run --await-approval` | `respond ID Y-xx --choice approve` (hoặc `reject`) |
-| `decision` | Hết lượt review hoặc tích hợp; Builder cần chọn hướng; **agent gặp sự cố** (crash, quá thời gian, trả lời sai hợp đồng); kiểm tra cuối thất bại | `--choice A --note "hướng xử lý"` để thử lại theo kế hoạch hiện tại, hoặc `--choice B --note "lý do" --plan plan-moi.yaml` để duyệt kế hoạch mới |
+| `decision` | Hết lượt review hoặc tích hợp; Builder cần chọn hướng; **agent gặp sự cố** (crash, quá thời gian, trả lời sai hợp đồng); kiểm tra cuối thất bại | `--choice A --note "hướng xử lý"` để thử lại theo kế hoạch hiện tại, hoặc `--choice B --note "lý do" --plan plan-moi.yaml` để duyệt kế hoạch mới. Khi review bị kẹt ở một số tiêu chí nghiệm thu, yêu cầu còn liệt kê các tiêu chí đó và cho chọn `--choice C --note "vì sao có thể chưa đạt"`: agengo ghi một ngoại lệ (waiver), đánh dấu các finding đang mở của tiêu chí đó là `waived` và review lại task với các tiêu chí trong `context.waived`. Reviewer vẫn phải cho pass phần còn lại, và chỉ con người mới trả lời được C |
 | `action` | Thiếu điều kiện bên ngoài, ví dụ lệnh kiểm tra chưa cài, Claude Code chưa đăng nhập | Làm xong việc đó, rồi `respond ID Y-xx --note "đã cài ..."` |
 | `information` | Agent cần thêm thông tin | `respond ID Y-xx --note "câu trả lời"` |
 

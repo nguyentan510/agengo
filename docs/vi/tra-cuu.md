@@ -41,7 +41,7 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 | `status ID [--json]` | Kế hoạch, trạng thái việc, yêu cầu, bằng chứng (`--json` có đủ request/result của từng lượt). Khi run đang ở trạng thái `running` mà không còn tiến trình agengo nào điều khiển (coordinator bị tắt hoặc máy khởi động lại), lệnh báo rõ điều đó, liệt kê các lượt còn đánh dấu active là bị treo, và in `agengo resume ID`; `--json` thêm `driven` và `resume_command`. Chỉ đọc: không bao giờ tự resume run |
 | `status ID --watch [--interval GIÂY]` | In lại trạng thái, số lượt và chi phí đến lúc đó mỗi 10 giây (hoặc GIÂY). Dừng khi run đã bàn giao hoặc thất bại, có yêu cầu chờ bạn, không còn tiến trình agengo nào điều khiển run, hoặc khi nhấn Ctrl+C. Chỉ đọc |
 | `inbox ID [--json]` | Các yêu cầu đang chờ, kèm lệnh trả lời, và `agengo resume ID` khi run `running` không còn tiến trình agengo nào điều khiển |
-| `respond ID Y-xx --choice A\|B\|approve\|reject --note N [--plan F]` | Trả lời yêu cầu; tuỳ chọn nào dùng cho loại yêu cầu nào nằm ở [Trả lời yêu cầu](huong-dan.md#trả-lời-yêu-cầu) |
+| `respond ID Y-xx --choice A\|B\|C\|approve\|reject --note N [--plan F]` | Trả lời yêu cầu; tuỳ chọn nào dùng cho loại yêu cầu nào nằm ở [Trả lời yêu cầu](huong-dan.md#trả-lời-yêu-cầu) |
 | `resolve ID T --note N` | Ghi hướng xử lý và mở lại việc đang bị chặn |
 | `amend ID PLAN --note N` | Duyệt bản kế hoạch mới (chỉ được đổi các việc chưa bắt đầu hoặc đang bị chặn) |
 | `metrics ID [--json]` | Thời gian, token và chi phí theo vai trò, theo đầu việc và tổng; số lượt làm lại; số liệu độ tin cậy (xem [Số liệu](#số-liệu)) |
@@ -67,7 +67,7 @@ pending → building → [verifying] → ready_review → reviewing → passed �
    - `worktree` (mặc định với Claude Code và Codex): Builder chỉ sửa file. agengo tự ghi lại thay đổi thành commit và ghim nó tại `refs/agengo/builds/...`.
    - `commit` (mặc định với adapter tuỳ biến hoặc `--agent agy`): Builder tự commit lên nhánh được giao.
 2. **Kiểm tra bản build.** `setup` và `verify` của việc chạy trên commit ứng viên, trong worktree sạch. Reviewer chỉ nhận commit đã đạt bước này.
-3. **Review.** Reviewer phải trả lời đúng SHA được giao. Nếu yêu cầu sửa, các finding (`F-01`…) được chuyển cho Builder ở lượt sau. Mỗi finding có mức độ nghiêm trọng: `critical` và `high` chặn task, còn `medium` và `low` được ghi với trạng thái `advisory` trong `status --json` và không gửi lại cho Builder. Review vẫn có thể pass khi có finding advisory. Quá `--review-limit` lượt thì run hỏi ý bạn.
+3. **Review.** Reviewer phải trả lời đúng SHA được giao. Nếu yêu cầu sửa, các finding (`F-01`…) được chuyển cho Builder ở lượt sau. Mỗi finding có mức độ nghiêm trọng: `critical` và `high` chặn task, còn `medium` và `low` được ghi với trạng thái `advisory` trong `status --json` và không gửi lại cho Builder. Review vẫn có thể pass khi có finding advisory. Quá `--review-limit` lượt thì run hỏi ý bạn; một tiêu chí bị chặn lần thứ hai, hoặc một finding có nguyên nhân không phải `product`, thì hỏi sớm hơn. Các yêu cầu nêu tên tiêu chí nghiệm thu còn cho chọn C, một ngoại lệ (waiver): lý do được lưu trong danh sách `waivers` của `status --json`, các finding đang mở của tiêu chí đó thành `waived`, và task được review lại với các tiêu chí trong `context.waived`.
 4. **Tích hợp.** agengo chạy `merge --no-ff` vào `agengo/<run>`, rồi chạy `verify` của việc và `integration_verify`. Lỗi tích hợp được giao lại cho Builder; quá `--gate-limit` lần thì hỏi ý bạn.
 5. **Kiểm tra cuối.** Chạy `setup`, `final_verify`, các lệnh `quality.checks`, cổng trùng lặp và review toàn nhánh (nếu bật). Đạt thì bàn giao và dọn worktree.
 
@@ -170,7 +170,7 @@ Với `--agent <exe>`, mỗi lượt agengo chạy `<exe>` một lần. Thư m�
 
 Yêu cầu `specify` gồm `idea`, `spec` (các phần hiện tại, `null` ở vòng 1), `answers` (`id`, `question`, `answer`), `round` và `finalize`; nó chạy ở thư mục gốc của repo.
 
-Các trường chính của yêu cầu: `role` (`plan`/`specify`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify…), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (khi có), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`, và `spec` khi kế hoạch có spec) và `relationships`. Yêu cầu `plan` soạn bằng `--spec` có thêm `spec`, tức phần spec cần lập kế hoạch.
+Các trường chính của yêu cầu: `role` (`plan`/`specify`/`build`/`review`/`verify`), `run_id`, `attempt_id`, `plan_revision`, `task` (id, goal, owns, acceptance, verify…), `head`, `base`, `integration_sha`, `worktree`, `builder_handoff`, `merge_parent` (khi có), `feedback`, `decisions`, `context` (`acceptance`, `decisions`, `open_findings`, `waived` (khi bạn đã cho ngoại lệ tiêu chí của task), và `spec` khi kế hoạch có spec) và `relationships`. Yêu cầu `plan` soạn bằng `--spec` có thêm `spec`, tức phần spec cần lập kế hoạch.
 
 Kết quả:
 

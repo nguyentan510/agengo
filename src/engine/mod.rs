@@ -363,6 +363,18 @@ impl<'a> Engine<'a> {
                     detail["incident"] = json!(true);
                 }
                 detail["response"] = json!("Choose A with guidance, or B with a new plan.");
+                let criteria = blocker.map_or(&[][..], |blocker| blocker.criteria.as_slice());
+                if !criteria.is_empty() {
+                    let list = criteria.join(", ");
+                    if let Some(options) = detail["options"].as_array_mut() {
+                        options.push(json!({"id":"C","label":format!(
+                            "Accept {list} as not met and review again (a waiver; say why in the note)")}));
+                    }
+                    detail["criteria"] = json!(criteria);
+                    detail["response"] = json!(
+                        "Choose A with guidance, B with a new plan, or C to accept the listed criteria as not met."
+                    );
+                }
                 "decision"
             }
             _ => {

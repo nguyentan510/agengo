@@ -304,6 +304,7 @@ enum Format {
 enum Choice {
     A,
     B,
+    C,
     Approve,
     Reject,
 }
@@ -312,6 +313,7 @@ impl Choice {
         match self {
             Self::A => "A",
             Self::B => "B",
+            Self::C => "C",
             Self::Approve => "APPROVE",
             Self::Reject => "REJECT",
         }

@@ -53,6 +53,14 @@ CREATE TABLE IF NOT EXISTS decisions (
 CREATE TABLE IF NOT EXISTS decision_sources (
     decision_id INTEGER PRIMARY KEY, request_id INTEGER, revision INTEGER NOT NULL
 );
+-- A person's decision to accept an acceptance criterion as not met (choice C
+-- of a review decision). The reason is mandatory; the task is reviewed again
+-- with the criterion listed as waived.
+CREATE TABLE IF NOT EXISTS waivers (
+    id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, task_id TEXT NOT NULL,
+    criterion TEXT NOT NULL, reason TEXT NOT NULL, request_id INTEGER,
+    revision INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS review_findings (
     run_id TEXT NOT NULL, task_id TEXT NOT NULL, id TEXT NOT NULL,
     state TEXT NOT NULL, detail TEXT NOT NULL, source_attempt_id TEXT NOT NULL,

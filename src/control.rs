@@ -4,7 +4,7 @@ use crate::{
     engine::{holds, progress, reference, rows},
     plan::{Plan, Task},
     process::Repo,
-    store::{code, notice_json, parse, request_kind, show, Store, HANDOFFS, NOTICES},
+    store::{code, notice_json, parse, request_kind, show, waivable, Store, HANDOFFS, NOTICES},
 };
 use anyhow::{anyhow, bail, Context, Result};
 use rusqlite::params;
@@ -173,6 +173,7 @@ fn status_json(store: &Store, id: &str, snapshot: Snapshot) -> Result<Value> {
         "branch_tip":branch,"notices":notices,"requests":notices.iter().filter(|row| request_kind(row)).collect::<Vec<_>>(),
         "paused_tasks":held,"findings":store.findings(id,None)?,"build_handoffs":handoffs,"attempts":attempts,
         "decisions":store.rows("SELECT * FROM decisions WHERE run_id=? ORDER BY id",&[&id])?,
+        "waivers":store.rows("SELECT * FROM waivers WHERE run_id=? ORDER BY id",&[&id])?,
         "driven":resume.is_none() && run["state"] == "running","resume_command":resume}),
     )
 }
@@ -642,7 +643,7 @@ pub fn respond(
         })
         .with_context(|| format!("{request_code} is not a request in {id}"))?;
     let kind = string_or_empty(&request["kind"]);
-    check_choice(kind, choice, replacement.is_some())?;
+    check_choice(kind, choice, replacement.is_some(), waivable(&request))?;
     let note = answer_note(kind, choice, note)?;
     let reply = json!({"choice":choice,"note":note});
     if request["state"] != "open" {
@@ -660,6 +661,9 @@ pub fn respond(
         return answer_approval(store, &run, &request, choice, note, &reply);
     }
     record_checkpoint(store, id, &run, &request)?;
+    if choice == Some("C") {
+        return waive(store, &run, &request, note, &reply);
+    }
     let task = request["task_id"].as_str();
     if let Some(plan) = replacement {
         amend(store, &run, plan, note, Some(number))?;
@@ -712,21 +716,77 @@ fn parse_request_code(request_code: &str) -> Result<(String, i64)> {
     Ok((prefix, number.parse()?))
 }
 
-/// Whether `choice` (and a replacement plan) is a valid answer to a request of `kind`.
-fn check_choice(kind: &str, choice: Option<&str>, has_replacement: bool) -> Result<()> {
+/// Whether `choice` (and a replacement plan) is a valid answer to a request of
+/// `kind`. `waivable` is whether the request offers choice C.
+fn check_choice(
+    kind: &str,
+    choice: Option<&str>,
+    has_replacement: bool,
+    waivable: bool,
+) -> Result<()> {
     match (kind, choice) {
         ("approval", Some("APPROVE" | "REJECT"))
         | ("decision", Some("A" | "B"))
         | ("action" | "information", None) => {}
+        ("decision", Some("C")) if waivable => {}
+        ("decision", Some("C")) => bail!("this request does not offer choice C"),
         ("approval", _) => bail!("choose approve or reject"),
+        ("decision", _) if waivable => bail!("choose A, B or C"),
         ("decision", _) => bail!("choose A or B"),
         ("action", _) => bail!("confirm with --note"),
         _ => bail!("supply the answer with --note"),
     }
     if has_replacement != (choice == Some("B")) {
-        bail!("choice B requires --plan; choice A retries the current plan");
+        bail!("choice B requires --plan; choices A and C do not take one");
     }
     Ok(())
+}
+
+/// Choice C: the person accepts the criteria the request lists as not met.
+/// The reason is recorded, the open findings on those criteria are marked
+/// `waived`, and the task is reviewed again with the criteria listed as
+/// waived. A review still has to pass; only the waived criteria stop blocking.
+fn waive(store: &Store, run: &Value, request: &Value, note: &str, reply: &Value) -> Result<Value> {
+    let id = string_or_empty(&run["id"]);
+    let task = request["task_id"]
+        .as_str()
+        .context("a waiver needs a request about a task")?;
+    let number = request["id"].as_i64();
+    let revision = run["revision"].as_i64().context("missing plan revision")?;
+    let detail = parse(&request["detail"])?;
+    let criteria: Vec<&str> = detail["criteria"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    for criterion in &criteria {
+        store.0.execute(
+            "INSERT INTO waivers (run_id,task_id,criterion,reason,request_id,revision) VALUES (?,?,?,?,?,?)",
+            params![id, task, criterion, note, number, revision],
+        )?;
+        store.0.execute(
+            "UPDATE review_findings SET state='waived' WHERE run_id=? AND task_id=? AND state='open' AND json_extract(detail,'$.acceptance_id')=?",
+            params![id, task, criterion],
+        )?;
+    }
+    let note = format!("Waiver of {}: {note}", criteria.join(", "));
+    store.decision(id, Some(task), &note, number, revision)?;
+    let review_limit = run["review_limit"].as_i64().unwrap_or(3);
+    let changed = store.0.execute(
+        "UPDATE tasks SET state='ready_review',retry_state=NULL,review_failures=MIN(review_failures,MAX(?,0)),message=? WHERE run_id=? AND id=? AND state='blocked'",
+        params![review_limit - 1, note, id, task],
+    )?;
+    if changed == 0 {
+        bail!("{task} is not blocked in {id}");
+    }
+    store.transition(request, "received", Some(reply), None)?;
+    response_notice(
+        store,
+        request,
+        "Waiver recorded. The task will be reviewed again with those criteria accepted as not met.",
+        true,
+    )
 }
 
 /// The note that goes with an answer; an approval may omit it.
