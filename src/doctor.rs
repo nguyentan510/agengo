@@ -153,6 +153,9 @@ fn checks(cwd: &Path) -> Vec<(Level, String)> {
     let root = git(cwd, &["rev-parse", "--show-toplevel"])
         .map_or_else(|| cwd.to_path_buf(), std::path::PathBuf::from);
     out.extend(agent_checks(cwd, &root));
+    if let Some(found) = crate::preflight::python(cwd, &crate::platform::detect()) {
+        out.push((Level::Warn, found.text));
+    }
     if std::env::var_os("ANTHROPIC_API_KEY").is_some() {
         out.push((
             Level::Warn,
@@ -424,6 +427,35 @@ fn group_name(code: &str) -> &'static str {
     }
 }
 
+/// What the short form leaves out because it does not block this agent or
+/// repeats another line: warnings about agents that are not the chosen one,
+/// an unconfirmed Claude login, Python (only some plans need it), and a
+/// missing Claude sandbox that the environment line already explains.
+fn short_list(
+    found: Vec<(Level, String)>,
+    chosen: Option<&str>,
+    installed: &[String],
+) -> Vec<(Level, String)> {
+    let explained = found
+        .iter()
+        .any(|(level, text)| *level == Level::Warn && text.starts_with("environment:"));
+    found
+        .into_iter()
+        .filter(|(level, text)| {
+            if *level != Level::Warn {
+                return true;
+            }
+            let other_agent = installed
+                .iter()
+                .any(|name| text.starts_with(&format!("{name}:")) && chosen != Some(name.as_str()));
+            !(other_agent
+                || text.starts_with("claude: could not confirm login")
+                || text.starts_with("python")
+                || (explained && text.starts_with("claude: no sandbox")))
+        })
+        .collect()
+}
+
 /// Print every check; returns whether none failed.
 /// A stable name for what a check is about, so a coding agent can act on it
 /// without matching prose.
@@ -506,6 +538,16 @@ pub fn report(cwd: &Path, json: bool, verbose: bool) -> Result<bool> {
         println!("- {closing}");
         return Ok(ready);
     }
+    let found = {
+        use crate::driver::{self, Selection};
+        let root = git(cwd, &["rev-parse", "--show-toplevel"])
+            .map_or_else(|| cwd.to_path_buf(), std::path::PathBuf::from);
+        let chosen = match driver::selection(None, &root) {
+            Ok(Selection::Chosen { name, .. }) => Some(name),
+            _ => None,
+        };
+        short_list(found, chosen.as_deref(), &driver::installed(cwd))
+    };
     // Short form: the checks that passed become one line of group names; only
     // what needs a look is spelled out.
     let mut passed: Vec<&str> = Vec::new();
@@ -531,6 +573,47 @@ pub fn report(cwd: &Path, json: bool, verbose: bool) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_short_form_keeps_what_matters_for_the_chosen_agent() {
+        let found = vec![
+            (Level::Warn, "agy: sandbox not checkable (x)".to_owned()),
+            (
+                Level::Warn,
+                "agy: no `allow` rule for write_file".to_owned(),
+            ),
+            (Level::Warn, "claude: could not confirm login".to_owned()),
+            (Level::Warn, "python3 is not installed".to_owned()),
+            (Level::Warn, "claude: no sandbox (none)".to_owned()),
+            (
+                Level::Warn,
+                "environment: native Windows is experimental".to_owned(),
+            ),
+            (Level::Warn, ".agengo/principles.md: still empty".to_owned()),
+            (Level::Fail, "agy: something failed".to_owned()),
+        ];
+        let installed = ["claude".to_owned(), "agy".to_owned()];
+        let kept = |chosen| -> Vec<String> {
+            short_list(found.clone(), chosen, &installed)
+                .into_iter()
+                .map(|(_, text)| text)
+                .collect()
+        };
+        // Using claude: nothing about agy, the unconfirmed login, Python or
+        // the sandbox the environment line already explains; failures stay.
+        assert_eq!(
+            kept(Some("claude")),
+            [
+                "environment: native Windows is experimental",
+                ".agengo/principles.md: still empty",
+                "agy: something failed"
+            ]
+        );
+        // Using agy: its own warnings come back.
+        assert!(kept(Some("agy")).iter().any(|t| t.contains("write_file")));
+        // Nothing chosen yet: no agent-specific warnings.
+        assert!(!kept(None).iter().any(|t| t.contains("write_file")));
+    }
 
     #[test]
     fn checks_get_stable_codes() {

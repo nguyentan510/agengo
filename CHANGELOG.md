@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- **`agengo doctor` shows only what matters for the agent in use.** The short form hides warnings about other installed agents (for example agy while you use Claude Code), Python, an unconfirmed Claude login and a repeated no-sandbox note; `--verbose` and `--json` still list every check. `doctor` now also checks Python, which `init` no longer warns about.
 - **`agengo init` prints only what is missing.** The short form is `Files`, `Agent` and the lines that need action (each with one command), then `Next: agengo doctor`. Warnings about agy, Python and an empty `principles.md` moved to `doctor`. With several agents and no host agent, a terminal is asked once (Enter takes Claude Code) and the answer is kept for this clone only, in `.git/agengo/agent`, which is never committed; without a terminal init prints `agengo agent use NAME`. The order is now `--agent`, `AGENGO_AGENT`, this clone's choice, `.agengo/config.yaml`, the host agent, the only agent installed; `agengo agent use` removes the clone's own choice. `--verbose` and `--json` are unchanged.
 
 ## 0.7.0 - 2026-12-05

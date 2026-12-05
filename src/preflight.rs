@@ -195,7 +195,7 @@ pub fn machine(cwd: &Path, environment: &Environment) -> Vec<Finding> {
     out
 }
 
-fn python(cwd: &Path, environment: &Environment) -> Option<Finding> {
+pub fn python(cwd: &Path, environment: &Environment) -> Option<Finding> {
     let program = if matches!(environment, Environment::Windows) {
         "python"
     } else {
