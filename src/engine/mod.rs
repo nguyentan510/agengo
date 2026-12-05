@@ -904,6 +904,14 @@ impl<'a> Engine<'a> {
             inbox::publish(self.store, self.id, &self.plan, false)?;
             return Ok(false);
         }
+        let listed = self.repo.data.join("orphans").join(self.id);
+        let stopped = crate::process::stop_orphans(&listed);
+        if stopped > 0 {
+            eprintln!(
+                "agengo: stopped {stopped} agent or check process(es) that the previous coordinator left running"
+            );
+        }
+        crate::process::track_children(listed);
         self.recover_interrupted()?;
         self.reissue_blocked_requests()?;
         inbox::publish(self.store, self.id, &self.plan, false)?;

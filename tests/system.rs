@@ -28,6 +28,11 @@ fn main() -> Result<()> {
         ("plan_rejects_unknown_fields", plan_rejects_unknown_fields),
         #[cfg(unix)]
         (
+            "resume_stops_the_agent_a_killed_coordinator_left_running",
+            resume_stops_the_agent_a_killed_coordinator_left_running,
+        ),
+        #[cfg(unix)]
+        (
             "terminate_and_hangup_stop_the_agent_and_the_run_resumes",
             terminate_and_hangup_stop_the_agent_and_the_run_resumes,
         ),
@@ -386,6 +391,61 @@ fn resume_after_a_kill_during_review_reviews_the_same_commit() -> Result<()> {
     assert_eq!(reviews[0]["request"]["head"], reviews[1]["request"]["head"]);
     assert_eq!(reviews[1]["state"], "pass");
     Ok(())
+}
+
+/// Whether process `pid` is running: a process that was stopped but has not
+/// been collected by its parent yet does not count.
+#[cfg(unix)]
+fn running(pid: &str) -> bool {
+    let alive = std::process::Command::new("kill")
+        .args(["-0", pid])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    let zombie = fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit(')')
+            .next()
+            .is_some_and(|rest| rest.trim_start().starts_with('Z'))
+    });
+    alive && !zombie
+}
+
+/// A coordinator killed outright (SIGKILL, out of memory) cannot stop its
+/// agent. The next coordinator must, before it starts new work, so the old
+/// agent does not keep spending tokens beside the new one.
+#[cfg(unix)]
+fn resume_stops_the_agent_a_killed_coordinator_left_running() -> Result<()> {
+    let repo = RepoFixture::new("hang-build")?;
+    let marker = repo.path("build-started");
+    let mut coordinator = repo.spawn(&plan(vec![task("a", "out/a.txt", &[])]), &marker)?;
+    let outcome = (|| -> Result<()> {
+        support::wait_for(&marker)?;
+        let agent = fs::read_to_string(&marker)?.trim().to_owned();
+        coordinator.kill()?;
+        coordinator.wait()?;
+        ensure!(
+            running(&agent),
+            "the agent should outlive a killed coordinator"
+        );
+        // Without the marker variable the new build runs normally.
+        let output = repo.cli_output(&["resume", "demo"])?;
+        let text = text_of(&output);
+        ensure!(output.status.success(), "{text}");
+        ensure!(
+            text.contains("left running"),
+            "resume should say what it stopped: {text}"
+        );
+        ensure!(
+            !running(&agent),
+            "resume left the old agent (pid {agent}) running"
+        );
+        ensure!(repo.status()?["run"]["state"] == "done");
+        Ok(())
+    })();
+    let _ = coordinator.kill();
+    let _ = coordinator.wait();
+    let _ = fs::write(repo.path("build-started.release"), "");
+    outcome
 }
 
 /// Closing the terminal (SIGHUP) or stopping the service (SIGTERM) must end a
