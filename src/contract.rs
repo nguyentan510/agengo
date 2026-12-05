@@ -702,6 +702,13 @@ mod tests {
     }
 
     #[test]
+    fn build_and_review_prompts_name_spec_assumptions() -> Result<()> {
+        assert!(builtin_asset("prompts/build.md")?.contains("assumption"));
+        assert!(builtin_asset("prompts/review.md")?.contains("assumption"));
+        Ok(())
+    }
+
+    #[test]
     fn build_prompt_carries_the_fix_procedure() -> Result<()> {
         assert!(builtin_asset("prompts/build.md")?.contains("last_failure"));
         let profile = profile(None)?;
