@@ -595,6 +595,21 @@ pub fn adapter() -> Result<()> {
                 ),
             };
             fs::write(path, contents)?;
+            // The owned file becomes a link: to a system file, or to a file
+            // beside it that the task also owns.
+            #[cfg(unix)]
+            if matches!(scenario.as_str(), "symlink-out" | "symlink-in") {
+                let target = if scenario == "symlink-out" {
+                    "/etc/passwd"
+                } else {
+                    "target.txt"
+                };
+                if scenario == "symlink-in" {
+                    fs::write(path.with_file_name("target.txt"), "Target\n")?;
+                }
+                fs::remove_file(path)?;
+                std::os::unix::fs::symlink(target, path)?;
+            }
             if scenario == "out-of-scope" {
                 fs::write("outside.txt", "Unowned change\n")?;
             }

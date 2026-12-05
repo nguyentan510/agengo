@@ -61,6 +61,11 @@ fn main() -> Result<()> {
             delivery_records_dependency_and_review_sha,
         ),
         ("builder_scope_is_enforced", builder_scope_is_enforced),
+        #[cfg(unix)]
+        (
+            "a_link_that_leaves_the_repository_is_rejected",
+            a_link_that_leaves_the_repository_is_rejected,
+        ),
         (
             "build_artifacts_do_not_block_delivery",
             build_artifacts_do_not_block_delivery,
@@ -679,6 +684,36 @@ fn delivery_records_dependency_and_review_sha() -> Result<()> {
             .all(|attempt| attempt["duration_ms"].is_u64()),
         "completed attempts should carry timing"
     );
+    Ok(())
+}
+
+/// A Builder that turns its file into a link to `/etc/passwd` is stopped
+/// (a check that follows the link would pass), while a link to a file inside
+/// the repository is fine.
+#[cfg(unix)]
+fn a_link_that_leaves_the_repository_is_rejected() -> Result<()> {
+    let repo = RepoFixture::new("symlink-out")?;
+    repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 2, &[])?;
+    let status = repo.status()?;
+    let message = status["tasks"][0]["message"].as_str().unwrap_or_default();
+    ensure!(
+        status["tasks"][0]["state"] == "blocked"
+            && message.contains("a symbolic link to")
+            && message.contains("leaves the repository"),
+        "{status:#}"
+    );
+
+    let repo = RepoFixture::new("symlink-in")?;
+    repo.start(
+        &plan(vec![json!({
+            "id":"a", "goal":"Create out/a.txt", "owns":["out/a.txt","out/target.txt"],
+            "depends":[], "acceptance":["File is present"],
+            "verify":[["test","-s","out/a.txt"]]
+        })]),
+        0,
+        &[],
+    )?;
+    ensure!(repo.status()?["run"]["state"] == "done");
     Ok(())
 }
 
