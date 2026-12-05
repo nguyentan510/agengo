@@ -142,6 +142,10 @@ fn main() -> Result<()> {
             a_stuck_task_does_not_stop_the_independent_ones,
         ),
         (
+            "report_ties_each_criterion_to_its_proof",
+            report_ties_each_criterion_to_its_proof,
+        ),
+        (
             "a_conductor_answers_only_within_the_frame",
             a_conductor_answers_only_within_the_frame,
         ),
@@ -1655,6 +1659,46 @@ fn a_stuck_task_does_not_stop_the_independent_ones() -> Result<()> {
             .any(|request| request["state"] == "open" && request["task_id"] == "c"),
         "{status:#}"
     );
+    Ok(())
+}
+
+/// `report` says what proves each criterion: a `check` that is one of the
+/// task's verify commands is machine-proven once it passed and the task is
+/// integrated, `manual` waits for a person, and a criterion without a check
+/// is unproven. A check that is not a verify command is refused.
+fn report_ties_each_criterion_to_its_proof() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let mut checked = task("a", "out/a.txt", &[]);
+    checked["acceptance"] = json!([
+        {"id":"AC-1","text":"File is present","check":["test","-s","out/a.txt"]},
+        {"id":"AC-2","text":"Looks right to a person","check":"manual"},
+        "Nothing proves this one"
+    ]);
+    let mut wrong = checked.clone();
+    wrong["acceptance"][0]["check"] = json!(["true"]);
+    let path = repo.write_plan("wrong.json", &plan(vec![wrong]))?;
+    let error = repo.cli(1, &["run", &path, "--id", "demo"])?;
+    assert!(error.contains("verify commands"), "{error}");
+    repo.launch(&plan(vec![checked]), 0, "commit", &[])?;
+    let report: Value = serde_json::from_str(&repo.cli(0, &["report", "demo", "--json"])?)?;
+    let status_of = |id: &str| {
+        report["criteria"]
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["criterion"] == id))
+            .map(|row| row["status"].clone())
+    };
+    assert_eq!(
+        status_of("AC-1"),
+        Some(json!("machine_proven")),
+        "{report:#}"
+    );
+    assert_eq!(
+        status_of("AC-2"),
+        Some(json!("manual_pending")),
+        "{report:#}"
+    );
+    assert_eq!(status_of("AC-3"), Some(json!("unproven")), "{report:#}");
+    assert_eq!(report["summary"]["machine_proven"], 1);
     Ok(())
 }
 

@@ -92,6 +92,8 @@ quality:
 
 ## Metrics
 
+`agengo report ID` (with `--json`) lists each acceptance criterion of the run with what proves it. A criterion may carry `check`, either one of its task's `verify` commands or `manual`. It is `machine_proven` when that command passed as agengo ran it and the task is integrated, `manual_pending` for `manual`, `waived` when you accepted it with choice C, and `unproven` otherwise (including a criterion with no `check`). The decisions a conductor made are listed after. It only reads the state database.
+
 `agengo metrics ID` reports one run; `agengo metrics --all` reports every run in the state database. Both only read the state database; they make no agent calls. Add `--json` for the full document. The text output prints the same figures, with a `[RELIABILITY]` block after the usage lines of `metrics ID`; a rate that is omitted from the JSON is printed as `n/a`.
 
 `metrics ID --json` has the keys `run_id`, `roles` (time, attempt count and usage per role), `tasks` (build and review attempts and usage per task), `usage_total`, `additional_task_attempts` (build and review attempts beyond the first per task and role) and `reliability`.

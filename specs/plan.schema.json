@@ -64,6 +64,13 @@
                         "type": "string",
                         "pattern": "^(FR|SC)-[0-9]{1,4}$"
                       }
+                    },
+                    "check": {
+                      "description": "How the criterion is proven: \"manual\" or one of this task's verify commands.",
+                      "oneOf": [
+                        {"const": "manual"},
+                        {"$ref": "#/$defs/command"}
+                      ]
                     }
                   },
                   "required": [
