@@ -21,43 +21,6 @@ pub fn confirm(question: &str) -> Result<bool> {
     ))
 }
 
-/// Ask which of `options` to use, on stderr; Enter (or anything that is not
-/// a number or a name in the list) takes `default`.
-pub fn choose(question: &str, options: &[String], default: usize) -> Result<usize> {
-    use std::io::Write;
-    let list: Vec<String> = options
-        .iter()
-        .enumerate()
-        .map(|(i, name)| {
-            if i == default {
-                format!("{name} (Enter)")
-            } else {
-                name.clone()
-            }
-        })
-        .collect();
-    eprint!("{question} {}: ", list.join(" / "));
-    std::io::stderr().flush().ok();
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer)?;
-    Ok(pick(answer.trim(), options, default))
-}
-
-/// The option an answer names, by name or by 1-based number, else `default`.
-fn pick(answer: &str, options: &[String], default: usize) -> usize {
-    options
-        .iter()
-        .position(|name| name.eq_ignore_ascii_case(answer))
-        .or_else(|| {
-            answer
-                .parse::<usize>()
-                .ok()
-                .filter(|n| (1..=options.len()).contains(n))
-                .map(|n| n - 1)
-        })
-        .unwrap_or(default)
-}
-
 /// Whether `dir` is the filesystem root or `home`: a folder where creating a
 /// repository is almost never what was meant.
 pub fn is_home_or_root(dir: &Path, home: Option<&Path>) -> bool {
@@ -159,17 +122,6 @@ mod tests {
         assert!(is_home_or_root(Path::new("/"), None));
         assert!(!is_home_or_root(&inside, Some(home.path())));
         assert!(!is_home_or_root(&inside, None));
-    }
-
-    #[test]
-    fn an_answer_picks_by_name_number_or_falls_back_to_the_default() {
-        let options = ["claude".to_owned(), "codex".to_owned()];
-        assert_eq!(pick("", &options, 0), 0);
-        assert_eq!(pick("codex", &options, 0), 1);
-        assert_eq!(pick("CODEX", &options, 0), 1);
-        assert_eq!(pick("2", &options, 0), 1);
-        assert_eq!(pick("9", &options, 1), 1);
-        assert_eq!(pick("nonsense", &options, 1), 1);
     }
 
     #[test]

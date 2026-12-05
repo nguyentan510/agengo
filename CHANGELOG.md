@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Changed
-- **`agengo init` prints only what is missing.** The short form is `Files`, `Agent` and the lines that need action (each with one command), then `Next: agengo doctor`. Warnings about agy, Python and an empty `principles.md` moved to `doctor`. With several agents on a terminal, init asks once which to use (Enter takes the default); without a terminal it prints `agengo agent use NAME`. `--verbose` and `--json` are unchanged.
+- **`agengo init` prints only what is missing.** The short form is `Files`, `Agent` and the lines that need action (each with one command), then `Next: agengo doctor`. Warnings about agy, Python and an empty `principles.md` moved to `doctor`. With several agents and no host agent, init stores nothing and prints `agengo agent use NAME`. `--verbose` and `--json` are unchanged.
 
 ## 0.7.0 - 2026-12-05
 
