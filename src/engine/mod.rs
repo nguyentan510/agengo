@@ -824,7 +824,7 @@ impl<'a> Engine<'a> {
     ) -> Result<()> {
         for (role, state) in [(Role::Review, "ready_review"), (Role::Build, "pending")] {
             for task in &self.plan.tasks {
-                if active.len() >= self.settings.jobs {
+                if active.len() >= crate::process::parallel_jobs(self.settings.jobs) {
                     return Ok(());
                 }
                 if !can_start(task, state, current, held, active) {

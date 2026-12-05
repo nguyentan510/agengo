@@ -74,6 +74,49 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// Free bytes on the disk that holds `path` (or its nearest existing parent).
+/// None where agengo cannot tell (Windows) or the call fails.
+#[cfg(unix)]
+pub fn free_bytes(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut existing = path;
+    while !existing.exists() {
+        existing = existing.parent()?;
+    }
+    let name = std::ffi::CString::new(existing.as_os_str().as_bytes()).ok()?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    (unsafe { libc::statvfs(name.as_ptr(), &mut stat) } == 0)
+        .then(|| (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+}
+
+#[cfg(not(unix))]
+pub fn free_bytes(_path: &Path) -> Option<u64> {
+    None
+}
+
+/// A warning when the disk that holds agent worktrees has less free space than
+/// the committed files of `jobs + 1` checkouts take. It is a floor: builds and
+/// dependency installs need more, which agengo cannot know.
+pub fn low_disk(root: &Path, jobs: u64) -> Option<String> {
+    let base = process::worktree_base().ok()?;
+    let free = free_bytes(&base)?;
+    let listing = git(root, &["ls-tree", "-r", "-l", "HEAD"])?;
+    let tracked: u64 = listing
+        .lines()
+        .filter_map(|line| line.split_whitespace().nth(3)?.parse::<u64>().ok())
+        .sum();
+    let needed = tracked.saturating_mul(jobs + 1);
+    (free < needed).then(|| {
+        format!(
+            "only {} MiB are free where agent worktrees go ({}), and {} checkout(s) of the committed files alone take {} MiB; free space or set AGENGO_WORKTREES to a bigger disk, or a run can stop on a full disk",
+            free >> 20,
+            base.display(),
+            jobs + 1,
+            needed >> 20
+        )
+    })
+}
+
 /// What a repository keeps outside its commits, which a fresh worktree
 /// therefore lacks: `(kind, warning)`. Submodule files are not checked out and
 /// Git LFS files stay pointer files, so a `verify` that reads them fails and
@@ -312,5 +355,18 @@ mod tests {
             .iter()
             .any(|f| f.severity == Severity::Warn && f.text.contains("no commits yet")));
         assert!(found.iter().all(|f| f.severity != Severity::Block));
+    }
+}
+
+#[cfg(all(test, unix))]
+mod disk_tests {
+    use super::*;
+
+    #[test]
+    fn free_space_is_read_from_the_nearest_existing_parent() {
+        let dir = std::env::temp_dir();
+        let here = free_bytes(&dir).expect("temp dir has a disk");
+        assert!(here > 0);
+        assert!(free_bytes(&dir.join("agengo-no-such").join("deeper")).is_some());
     }
 }

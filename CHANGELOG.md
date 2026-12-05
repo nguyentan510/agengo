@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- **`agengo run` and `agengo doctor` warn when the disk is too small for the worktrees.** On Linux and macOS, agengo compares the free space where agent worktrees go with the size of the committed files times `--jobs` plus one, and warns when it is less. This is a floor: builds and dependency installs need more, which agengo cannot know. Nothing is blocked. Windows is not checked yet.
+
+### Changed
+- **A rate limit lowers the number of parallel attempts.** When an agent is refused with `429`, `rate_limit`, "too many requests" or "overloaded", agengo halves the number of attempts it runs at once (never below 1) for the rest of that run process, and says so. Several refusals within a minute count once. Network problems do not lower it. `resume` starts again from `--jobs`.
+
 ## 0.6.0 - 2026-12-05
 
 ### Added
