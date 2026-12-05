@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- **A rate limit or a network problem no longer stops the task and waits for you.** When an agent fails with a message that usually passes by itself (`429`, `rate_limit`, `overloaded`, `503`/`504`, `ECONNRESET`, `ENOTFOUND`, "could not resolve host" and a few more), agengo tries again inside the same attempt, up to 3 times, after about 10, 30 and 90 seconds, and says so on screen. The retries are listed in the attempt's result (`agengo_retries`), their tokens are counted, and they do not use up `--review-limit` or `--gate-limit`. Only after the third retry does the usual request for you appear (its text ends with "after 3 retries"). Timeouts, login problems and crashes with no such message are never retried, so a real defect is not billed twice.
 - **`agengo run` and `agengo doctor` warn about submodules and Git LFS.** The agents' worktrees do not contain submodule files and hold LFS pointer files, so a `verify` that reads them fails and the Builder is blamed for something it cannot fix. agengo now says so before the run (unless the plan's `setup` already runs `git submodule` or `git lfs`), names the command to add to `setup`, and repeats the hint when a check fails in such a repository.
 
 ### Fixed

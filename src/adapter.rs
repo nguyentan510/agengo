@@ -236,6 +236,94 @@ fn authentication_failure(text: &str) -> bool {
     .any(|pattern| text.contains(pattern))
 }
 
+/// An error message, with how many retries came before it.
+fn failed_after(message: &str, retries: &[Value]) -> String {
+    if retries.is_empty() {
+        message.to_owned()
+    } else {
+        format!("{message}\n(after {} retries)", retries.len())
+    }
+}
+
+/// How many times a transient failure is tried again before it becomes an
+/// incident for the person.
+const MAX_RETRIES: usize = 3;
+
+/// Seconds to wait before each retry; jitter is added.
+const RETRY_WAIT: [u64; MAX_RETRIES] = [10, 30, 90];
+
+/// Whether an agent's error text is a failure that usually passes by itself:
+/// a rate limit, an overloaded or unavailable service, or a network problem.
+/// The list is deliberately short and literal; a crash with no such message is
+/// never retried, because a retry would be billed again for a real defect.
+fn transient_failure(text: &str) -> bool {
+    let text = text.to_lowercase();
+    // A status code counts only as a whole word, so `file-5030.txt` does not.
+    let code = |code: &str| {
+        text.match_indices(code).any(|(at, _)| {
+            let before = text[..at].chars().next_back();
+            let after = text[at + code.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+    };
+    ["429", "503", "504", "529"].into_iter().any(code)
+        || [
+            "rate_limit",
+            "rate limit",
+            "too many requests",
+            "overloaded",
+            "502 bad gateway",
+            "service unavailable",
+            "econnreset",
+            "etimedout",
+            "enotfound",
+            "eai_again",
+            "connection reset",
+            "connection refused",
+            "temporarily unavailable",
+            "could not resolve host",
+            "name resolution",
+            "network is unreachable",
+            "socket hang up",
+        ]
+        .iter()
+        .any(|pattern| text.contains(pattern))
+}
+
+/// How long to wait before retry number `attempt` (from 0): the base wait with
+/// up to 20% added or taken off, scaled by `AGENGO_RETRY_WAIT_PERCENT`
+/// (100 by default; the system tests set 0 so they do not wait).
+fn retry_wait(attempt: usize) -> std::time::Duration {
+    let percent = env::var("AGENGO_RETRY_WAIT_PERCENT")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(100);
+    let base = RETRY_WAIT[attempt.min(MAX_RETRIES - 1)] * 1000 * percent / 100;
+    let jitter = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| u64::from(time.subsec_nanos()))
+        % 41;
+    std::time::Duration::from_millis(base * (80 + jitter) / 100)
+}
+
+/// Wait `duration`, in short slices so Ctrl+C and a cancelled assignment end
+/// the wait. Returns false when the wait was cut short.
+fn wait_to_retry(duration: std::time::Duration) -> bool {
+    use std::sync::atomic::Ordering;
+    let end = std::time::Instant::now() + duration;
+    while std::time::Instant::now() < end {
+        if crate::process::INTERRUPTED.load(Ordering::Relaxed)
+            || crate::process::CANCEL_ASSIGNMENTS.load(Ordering::Relaxed)
+        {
+            return false;
+        }
+        std::thread::sleep(
+            std::time::Duration::from_millis(250).min(end - std::time::Instant::now()),
+        );
+    }
+    true
+}
+
 fn authentication_action(agent: Option<&str>, auth: Auth, message: &str) -> Action {
     let name = agent
         .and_then(|path| Path::new(path).file_name())
@@ -303,6 +391,29 @@ fn drive(
     crate::sandbox::check(config.sandbox, &driver.name(), &driver.sandbox_support())?;
     let mut prepared = driver.prepare(request, profile, &pick)?;
     let mut asked_again = false;
+    let mut retries: Vec<Value> = Vec::new();
+    // Try again after a transient failure, as long as retries are left and
+    // nobody has stopped the run; `message` says why, for the log and the record.
+    let retry_after = |message: &str, retries: &mut Vec<Value>| -> bool {
+        if retries.len() >= MAX_RETRIES || !transient_failure(message) {
+            return false;
+        }
+        let wait = retry_wait(retries.len());
+        let reason: String = message
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("")
+            .chars()
+            .take(200)
+            .collect();
+        eprintln!(
+            "agengo: the agent failed in a way that usually passes ({reason}); trying again in {} seconds ({}/{MAX_RETRIES})",
+            wait.as_secs(),
+            retries.len() + 1
+        );
+        retries.push(serde_json::json!({"reason": reason, "waited_seconds": wait.as_secs()}));
+        wait_to_retry(wait)
+    };
     loop {
         prepared.command.current_dir(cwd);
         if config.sandbox != crate::config::Sandbox::Off {
@@ -336,7 +447,10 @@ fn drive(
             if authentication_failure(&message) {
                 return Err(authentication_action(agent, auth, &message).into());
             }
-            bail!("{message}");
+            if retry_after(&message, &mut retries) {
+                continue;
+            }
+            bail!("{}", failed_after(&message, &retries));
         }
         if !output.status.success() {
             let error = String::from_utf8_lossy(if output.stderr.is_empty() && result.is_null() {
@@ -355,7 +469,10 @@ fn drive(
             if authentication_failure(&message) {
                 return Err(authentication_action(agent, auth, &message).into());
             }
-            bail!("{message}");
+            if retry_after(&message, &mut retries) {
+                continue;
+            }
+            bail!("{}", failed_after(&message, &retries));
         }
         let reply = driver.reply(result);
         if !reply.is_object() && !asked_again {
@@ -370,6 +487,11 @@ fn drive(
                 "agent did not return a structured result{}",
                 what_it_printed(&output)
             );
+        }
+        let mut reply = reply;
+        if !retries.is_empty() {
+            // Kept in the attempt's record; agengo's own key, never the agent's.
+            reply["agengo_retries"] = Value::Array(retries);
         }
         return Ok(reply);
     }
@@ -515,6 +637,73 @@ mod tests {
             api,
             json!({"anthropic":"sk-ant-test","openai":"sk-openai-test","oauth":"oauth-test"})
         );
+        Ok(())
+    }
+
+    #[test]
+    fn only_failures_that_usually_pass_are_retried() {
+        for text in [
+            "API Error: 429 rate_limit_error",
+            "HTTP 503 Service Unavailable",
+            "getaddrinfo ENOTFOUND api.anthropic.com",
+            "Overloaded",
+            "status: 529.",
+            "fetch failed: ECONNRESET",
+        ] {
+            assert!(transient_failure(text), "{text}");
+        }
+        for text in [
+            "segfault",
+            "exited with code 3",
+            "wrote file-5030.txt",
+            "build 4290 passed",
+            "invalid agent reply: unknown variant",
+        ] {
+            assert!(!transient_failure(text), "{text}");
+        }
+    }
+
+    /// A rate limit twice, then an answer: the attempt succeeds and its record
+    /// says what was retried. A crash with no known message is not retried.
+    #[cfg(unix)]
+    #[test]
+    fn a_transient_failure_is_retried_and_recorded() -> Result<()> {
+        std::env::set_var("AGENGO_RETRY_WAIT_PERCENT", "0");
+        let directory = tempfile::tempdir()?;
+        let count = directory.path().join("count");
+        let flaky = adapter(
+            directory.path(),
+            &format!(
+                "n=$(cat '{0}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '{0}'\n\
+                 if [ $n -le 2 ]; then echo 'API Error: 429 rate_limit_error' >&2; exit 1; fi\n\
+                 echo '{{\"status\":\"pass\",\"summary\":\"ok\"}}'",
+                count.display()
+            ),
+            "",
+        )?;
+        let reply = call(&flaky, Auth::Subscription, directory.path())?;
+        assert_eq!(reply["status"], "pass");
+        assert_eq!(reply["agengo_retries"].as_array().map(Vec::len), Some(2));
+        assert_eq!(std::fs::read_to_string(&count)?.trim(), "3");
+
+        // Always rate limited: three retries, then the error says so.
+        let directory = tempfile::tempdir()?;
+        let down = adapter(
+            directory.path(),
+            "echo 'ENOTFOUND api.anthropic.com' >&2\nexit 1",
+            "",
+        )?;
+        let error = call(&down, Auth::Subscription, directory.path()).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("(after 3 retries)"),
+            "{error:#}"
+        );
+
+        // No known message: no retry.
+        let directory = tempfile::tempdir()?;
+        let crash = adapter(directory.path(), "echo 'segfault' >&2\nexit 1", "")?;
+        let error = call(&crash, Auth::Subscription, directory.path()).unwrap_err();
+        assert!(!format!("{error:#}").contains("retries"), "{error:#}");
         Ok(())
     }
 
@@ -691,10 +880,10 @@ mod tests {
         let error = invocation.reply.unwrap_err();
         let action = error.downcast_ref::<Action>().expect("an action request");
         assert!(action.recommendation.contains("run claude, then /login"));
-        report(r#"{"is_error":true,"result":"model overloaded"}"#)?;
+        report(r#"{"is_error":true,"result":"prompt is too long"}"#)?;
         let error = run(&request, &profile).reply.unwrap_err();
         assert!(error.downcast_ref::<Action>().is_none());
-        assert_eq!(error.to_string(), "model overloaded");
+        assert_eq!(error.to_string(), "prompt is too long");
         report(r#"{"result":"no structured output"}"#)?;
         let error = run(&request, &profile).reply.unwrap_err();
         assert!(

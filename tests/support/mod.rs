@@ -216,7 +216,9 @@ fn command(program: &str, cwd: &Path) -> Command {
         .env_remove("GIT_CONFIG_COUNT")
         .env_remove("GIT_CONFIG_PARAMETERS")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_NOSYSTEM", "1");
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        // A transient agent failure is retried at once, not after minutes.
+        .env("AGENGO_RETRY_WAIT_PERCENT", "0");
     command
 }
 
@@ -534,6 +536,23 @@ pub fn adapter() -> Result<()> {
             }
             fs::write(with_suffix(&marker, ".gone"), "")?;
             bail!("the build was abandoned");
+        }
+    }
+    // The first two calls of a build fail the way a rate limit does; the
+    // third works. The count lives in the repository's Git directory, which
+    // every attempt of this fixture shares.
+    if scenario == "flaky-429" && request["role"] == "build" {
+        let common = git_here(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        let counter = Path::new(&common).join("flaky-count");
+        let calls = fs::read_to_string(&counter)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+            .unwrap_or(0)
+            + 1;
+        fs::write(&counter, calls.to_string())?;
+        if calls <= 2 {
+            eprintln!("API Error: 429 rate_limit_error: too many requests");
+            std::process::exit(1);
         }
     }
     if scenario == "crash-once" && !answered(&request) {
