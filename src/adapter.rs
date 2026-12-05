@@ -463,6 +463,15 @@ fn drive(
                 prepared.command.env_remove(variable);
             }
         }
+        // Claude Code Cloud drops CLAUDE_CODE_OAUTH_TOKEN, so the token can
+        // be declared as AGENGO_CLAUDE_TOKEN (src/credentials.rs).
+        if driver.name() == driver::CLAUDE {
+            if let Some(token) = crate::credentials::token_for_claude() {
+                prepared
+                    .command
+                    .env(crate::credentials::AGENT_VARIABLE, token);
+            }
+        }
         let output = run(
             &mut prepared.command,
             Some(prepared.stdin.as_bytes()),

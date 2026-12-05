@@ -283,6 +283,12 @@ pub fn next_steps(root: &Path, environment: &Environment) -> Vec<String> {
             names[0]
         ));
     }
+    if let Some(step) = crate::credentials::next_step(
+        crate::credentials::host(),
+        installed.iter().any(|name| name == driver::CLAUDE),
+    ) {
+        out.push(step);
+    }
     if matches!(
         environment,
         Environment::Linux | Environment::Wsl2(_) | Environment::Container

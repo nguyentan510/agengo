@@ -6,6 +6,7 @@ mod config;
 mod context;
 mod contract;
 mod control;
+mod credentials;
 mod detect;
 mod doctor;
 mod driver;
@@ -181,6 +182,11 @@ enum Command {
         #[arg(long)]
         apply: bool,
     },
+    /// Store a coding agent's login token where agengo and your shell find it (Claude: `agengo auth claude`).
+    Auth {
+        #[command(subcommand)]
+        action: AuthAction,
+    },
     /// Show the coding agents installed and which one commands use, or choose one.
     Agent {
         #[command(subcommand)]
@@ -204,6 +210,12 @@ enum ConfigAction {
     Set { key: String, value: String },
     /// Remove KEY, so the agent's own default applies again.
     Unset { key: String },
+}
+
+#[derive(Subcommand)]
+enum AuthAction {
+    /// Read a token made by `claude setup-token` from the terminal or stdin, keep it in a private file (mode 600) and make your shell load it. On Claude Code Cloud it explains how to set AGENGO_CLAUDE_TOKEN instead.
+    Claude,
 }
 
 #[derive(Subcommand)]
@@ -425,6 +437,12 @@ fn execution(cli: Cli) -> Result<i32> {
         }),
         Command::Setup { apply } => {
             setup::run_setup(cwd, apply)?;
+            Ok(0)
+        }
+        Command::Auth {
+            action: AuthAction::Claude,
+        } => {
+            credentials::auth_command()?;
             Ok(0)
         }
         Command::Agent { action } => agent_command(cwd, action),

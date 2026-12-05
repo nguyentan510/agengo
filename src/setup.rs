@@ -99,6 +99,12 @@ pub fn steps(
             }
         ));
     }
+    if agents
+        .iter()
+        .any(|a| a.name == "claude" && a.installed && !a.windows_program)
+    {
+        out.push(crate::credentials::guidance(crate::credentials::host()));
+    }
     if agents.iter().all(|a| !a.installed) {
         out.push("No agent is installed: install Claude Code (`npm install -g @anthropic-ai/claude-code`) or Codex (`npm install -g @openai/codex`), then log in.".into());
     }

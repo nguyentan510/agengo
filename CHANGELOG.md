@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- **The Claude token has one standard place, per host.** Claude Code Cloud removes `CLAUDE_CODE_OAUTH_TOKEN` from a session's environment, so a token declared there never arrives. Declare the token (from `claude setup-token`) as `AGENGO_CLAUDE_TOKEN` and agengo passes it to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN` itself, unless that variable is already set. On WSL2, Linux and macOS, `agengo auth claude` keeps the token in a private file (mode 600) that your shell loads. `agengo doctor` (code `agent-token`), `agengo setup` and `agengo init` say which applies; the value is never printed.
+
 ### Fixed
 - **On Windows a killed coordinator no longer leaves its agents running.** Each command already ran in a Job Object so that a timeout could stop it with everything it started; the job now also ends all its processes when the last handle closes, which Windows does when agengo itself is killed or crashes. The agent is gone with the coordinator, so there is nothing for `resume` to stop. Linux and macOS are unchanged (they use the listing from 0.6.0).
 
