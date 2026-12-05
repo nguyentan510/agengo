@@ -329,6 +329,16 @@ fn settle_acceptance(draft: &mut Value, with_spec: bool) {
             if !with_spec || empty {
                 fields.remove("refs");
             }
+            // [] means no command shows the criterion; ["manual"] is a hand check.
+            match fields.get("check").and_then(Value::as_array) {
+                Some(check) if check.is_empty() => {
+                    fields.remove("check");
+                }
+                Some(check) if check.len() == 1 && check[0] == "manual" => {
+                    fields.insert("check".into(), json!("manual"));
+                }
+                _ => {}
+            }
             if !with_spec
                 && fields.len() == 2
                 && fields.get("id").and_then(Value::as_str) == Some(&format!("AC-{}", index + 1))
@@ -342,6 +352,24 @@ fn settle_acceptance(draft: &mut Value, with_spec: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_planners_check_becomes_a_command_manual_or_nothing() {
+        let mut draft = json!({"tasks":[{"acceptance":[
+            {"id":"AC-1","text":"A","refs":[],"check":[]},
+            {"id":"AC-2","text":"B","refs":[],"check":["manual"]},
+            {"id":"AC-3","text":"C","refs":[],"check":["cargo","test"]}
+        ]}]});
+        settle_acceptance(&mut draft, false);
+        assert_eq!(
+            draft["tasks"][0]["acceptance"],
+            json!([
+                "A",
+                {"id":"AC-2","text":"B","check":"manual"},
+                {"id":"AC-3","text":"C","check":["cargo","test"]}
+            ])
+        );
+    }
 
     #[test]
     fn criteria_without_a_spec_become_plain_text() {
