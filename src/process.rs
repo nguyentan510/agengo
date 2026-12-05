@@ -281,6 +281,10 @@ pub fn stop_orphans(directory: &Path) -> usize {
     0
 }
 
+/// How long a command that must stop gets after SIGTERM before SIGKILL.
+#[cfg(unix)]
+const TERM_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// A command ran past its time limit. A typed error so callers can tell "ran
 /// out of time" from "failed" without reading the message.
 #[derive(Debug)]
@@ -442,9 +446,21 @@ mod group {
     }
 
     impl Group {
-        pub fn kill(&self, _child: &mut Child) {
+        pub fn kill(&self, child: &mut Child) {
             // The child was spawned with process_group(0), so its pid is the
-            // group id.
+            // group id. Ask first so an agent can save what it was doing;
+            // after a short grace (or as soon as the leader is gone) kill
+            // whatever is left of the group.
+            unsafe {
+                libc::kill(-self.0, libc::SIGTERM);
+            }
+            let deadline = std::time::Instant::now() + super::TERM_GRACE;
+            while std::time::Instant::now() < deadline {
+                if !matches!(child.try_wait(), Ok(None)) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
             unsafe {
                 libc::kill(-self.0, libc::SIGKILL);
             }
@@ -1388,6 +1404,24 @@ mod tests {
         let error = run(&mut command, None, Some(1)).expect_err("the command must time out");
         assert!(format!("{error:#}").contains("exceeded the timeout"));
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_timeout_asks_politely_before_it_kills() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let marker = temp.path().join("saved");
+        let target = marker.to_string_lossy().into_owned();
+        // The command saves its work when asked to stop; a SIGKILL would
+        // leave no marker.
+        let mut command = shell(
+            &format!("trap 'echo saved > \'{target}\'; exit 0' TERM; while :; do sleep 0.1; done"),
+            "",
+        );
+        let error = run(&mut command, None, Some(1)).expect_err("the command must time out");
+        assert!(format!("{error:#}").contains("exceeded the timeout"));
+        assert!(marker.exists(), "the command was not given time to react");
+        Ok(())
     }
 
     #[test]

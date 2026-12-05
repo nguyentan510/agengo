@@ -11,6 +11,8 @@
 - **A plan the planner drafts is no longer lost over a trailing slash.** `agengo plan` removes the slash after a directory in `owns`, `refs` and `quality.ignore_paths` (`web/lib/` becomes `web/lib`); a plan you write by hand still gets the strict error. When a draft fails validation for any other reason, agengo sends the planner the error and the draft once and asks it to fix exactly that, instead of discarding the answer. Two plans lost $1.195 and $0.33 to the slash before.
 - **`agengo plan` warns when a command runs before the file it uses exists (rule C5).** A path in `integration_verify` that only one task creates, without every other task depending on that task, or in a task's `verify` that a task it does not depend on creates, is reported as a warning before the run starts. Files already in the repository are not flagged.
 
+- **A command that must stop is asked first.** On Linux and macOS a timeout or a cancelled attempt now sends SIGTERM to the whole process group, waits up to three seconds for the leader to exit so an agent can save what it was doing, then sends SIGKILL to whatever is left. Before it was SIGKILL at once. Windows is unchanged.
+
 ### Changed
 - **The review prompt looks for fake evidence.** A test that mocks the very thing it checks, a skipped or expected-to-fail test, a test with no assertion, or an implementation that returns a constant matching the test is a finding. It is `high` only when the Reviewer names the criterion it fails to cover and a case the implementation gets wrong, otherwise `medium`.
 - **The plan prompt asks for a bad-input or boundary criterion** for any task that takes input from a user, a file or the network, or parses or transforms data, with a verify command that covers it.
