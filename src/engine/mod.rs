@@ -811,6 +811,56 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// The run's cost limit and what agents have reported so far, when the
+    /// limit is reached: the message to show. `None` without a limit or below it.
+    fn over_budget(&self) -> Result<Option<String>> {
+        let Some(limit) = self
+            .store
+            .one("SELECT usd FROM run_budget WHERE run_id=?", &[&self.id])?
+            .and_then(|row| row["usd"].as_f64())
+        else {
+            return Ok(None);
+        };
+        let spent = self
+            .store
+            .one(
+                "SELECT COALESCE(SUM(u.cost_usd),0.0) AS spent FROM attempts a
+                JOIN attempt_usage u ON u.attempt_id=a.id WHERE a.run_id=?",
+                &[&self.id],
+            )?
+            .and_then(|row| row["spent"].as_f64())
+            .unwrap_or(0.0);
+        if spent < limit {
+            return Ok(None);
+        }
+        let unmetered = self
+            .store
+            .one(
+                "SELECT COUNT(*) AS n FROM attempts a LEFT JOIN attempt_usage u ON u.attempt_id=a.id
+                WHERE a.run_id=? AND a.role IN ('build','review') AND u.cost_usd IS NULL",
+                &[&self.id],
+            )?
+            .and_then(|row| row["n"].as_i64())
+            .unwrap_or(0);
+        let waiting: Vec<String> = rows(self.store, self.id)?
+            .into_iter()
+            .filter(|(_, row)| matches!(row["state"].as_str(), Some("pending" | "ready_review")))
+            .map(|(task, _)| task)
+            .collect();
+        Ok(Some(format!(
+            "agengo: cost limit {} reached ({} reported so far{}). Not started: {}. Raise the limit and continue with `agengo resume {} --budget AMOUNT`.",
+            crate::usage::dollars(limit),
+            crate::usage::dollars(spent),
+            if unmetered > 0 {
+                format!("; {unmetered} attempt(s) reported no cost and are not counted")
+            } else {
+                String::new()
+            },
+            if waiting.is_empty() { "nothing".into() } else { waiting.join(", ") },
+            self.id
+        )))
+    }
+
     /// Start the tasks that can run now, reviews before builds, up to the
     /// number of jobs. Each attempt runs on its own thread and reports on
     /// `send` when it ends.
@@ -822,6 +872,9 @@ impl<'a> Engine<'a> {
         current: &BTreeMap<String, Value>,
         held: &BTreeSet<String>,
     ) -> Result<()> {
+        if self.over_budget()?.is_some() {
+            return Ok(());
+        }
         for (role, state) in [(Role::Review, "ready_review"), (Role::Build, "pending")] {
             for task in &self.plan.tasks {
                 if active.len() >= crate::process::parallel_jobs(self.settings.jobs) {
@@ -967,6 +1020,9 @@ impl<'a> Engine<'a> {
                     inbox::publish(self.store, self.id, &self.plan, true)?;
                 }
                 if active.is_empty() {
+                    if let Some(message) = self.over_budget()? {
+                        eprintln!("{message}");
+                    }
                     return Ok(false);
                 }
                 integrated = now_integrated;

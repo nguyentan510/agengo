@@ -11,6 +11,7 @@ mod detect;
 mod doctor;
 mod driver;
 mod engine;
+mod estimate;
 mod failure;
 mod frame;
 mod guard;
@@ -88,6 +89,9 @@ enum Command {
         /// contract), for example after the network or the login is back.
         #[arg(long, conflicts_with = "task")]
         retry_incidents: bool,
+        /// Set or raise the run's cost limit in US dollars (see `agengo run --budget`).
+        #[arg(long, value_parser = money, conflicts_with = "task")]
+        budget: Option<f64>,
     },
     /// Show plan, tasks and evidence.
     Status {
@@ -415,6 +419,24 @@ struct Run {
     await_approval: bool,
     #[arg(long)]
     roles: Option<PathBuf>,
+    /// Stop starting tasks once the cost agents reported reaches this many US
+    /// dollars. Attempts already running finish first, so the total can end
+    /// above it; attempts that report no cost are not counted.
+    #[arg(long, value_parser = money)]
+    budget: Option<f64>,
+    /// Print a cost range from this repository's earlier runs and exit
+    /// without starting a run.
+    #[arg(long)]
+    estimate: bool,
+}
+
+/// `--budget`: a positive amount of US dollars.
+fn money(value: &str) -> std::result::Result<f64, String> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|amount| amount.is_finite() && *amount > 0.0)
+        .ok_or_else(|| "expected a positive amount of US dollars, such as 5 or 12.50".to_owned())
 }
 
 /// `--jobs`: a positive number, or `auto`, which is 0 here and is resolved
@@ -645,8 +667,9 @@ fn run_command(repo: &Repo, command: Command) -> Result<i32> {
             task: None,
             agent,
             retry_incidents,
+            budget,
             ..
-        } => return resume_command(repo, &store, id, agent.as_deref(), retry_incidents),
+        } => return resume_command(repo, &store, id, agent.as_deref(), retry_incidents, budget),
         Command::Resume {
             task: Some(task), ..
         } => pause_command(&store, id, &task, false)?,
@@ -705,8 +728,19 @@ fn resume_command(
     id: &str,
     agent: Option<&str>,
     retry_incidents: bool,
+    budget: Option<f64>,
 ) -> Result<i32> {
     let _lock = store::lock(&repo.data, id)?;
+    if let Some(usd) = budget {
+        store.0.execute(
+            "INSERT OR REPLACE INTO run_budget (run_id,usd) VALUES (?,?)",
+            rusqlite::params![id, usd],
+        )?;
+        eprintln!(
+            "agengo: run {id} has a cost limit of {}",
+            usage::dollars(usd)
+        );
+    }
     let stored = store.run(id)?["agent"].as_str().map(str::to_owned);
     if let Some(flag) = agent {
         let chosen = adapter::select(Some(flag), &repo.root)?;

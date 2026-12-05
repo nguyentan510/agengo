@@ -211,6 +211,14 @@ fn main() -> Result<()> {
             "a_planner_slash_is_trimmed_and_an_invalid_draft_is_repaired_once",
             a_planner_slash_is_trimmed_and_an_invalid_draft_is_repaired_once,
         ),
+        (
+            "a_budget_stops_new_tasks_and_resume_raises_it",
+            a_budget_stops_new_tasks_and_resume_raises_it,
+        ),
+        (
+            "estimate_uses_this_repositorys_history_and_never_guesses",
+            estimate_uses_this_repositorys_history_and_never_guesses,
+        ),
         ("plan_from_spec_is_traced", plan_from_spec_is_traced),
         ("principles_reach_the_agents", principles_reach_the_agents),
         (
@@ -904,6 +912,82 @@ fn retry_incidents_answers_only_technical_failures() -> Result<()> {
         open(&repo.status()?),
         1,
         "a request about the work stays open"
+    );
+    Ok(())
+}
+
+/// A cost limit stops new work at a task boundary and `resume --budget`
+/// raises it. The fixture agent reports $0.25 for every build (its reviews
+/// report no cost).
+fn a_budget_stops_new_tasks_and_resume_raises_it() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let chain = plan(vec![
+        task("a", "out/a.txt", &[]),
+        task("b", "out/b.txt", &["a"]),
+        task("c", "out/c.txt", &["b"]),
+    ]);
+    // Task a costs $0.25; task b's build brings the total to $0.50, which is
+    // the limit, so b is never reviewed and c never starts.
+    let plan_path = repo.write_plan("plan.json", &chain)?;
+    let adapter = env::current_exe()?;
+    let agent = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+    let output = repo.cli_output(&[
+        "run",
+        &plan_path,
+        "--id",
+        "demo",
+        "--agent",
+        agent,
+        "--builder-handoff",
+        "worktree",
+        "--budget",
+        "0.5",
+    ])?;
+    assert_eq!(output.status.code(), Some(2));
+    let text = text_of(&output);
+    assert!(text.contains("cost limit $0.5000 reached"), "{text}");
+    assert!(text.contains("Not started: b, c"), "{text}");
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "running", "{status:#}");
+    assert_eq!(attempts(&status, "build")?.len(), 2, "{status:#}");
+    let text = text_of(&repo.cli_output(&["resume", "demo", "--budget", "50"])?);
+    assert!(text.contains("cost limit of $50.0000"), "{text}");
+    assert_eq!(repo.status()?["run"]["state"], "done", "{text}");
+    // A limit that is not an amount is refused.
+    repo.cli(2, &["resume", "demo", "--budget", "0"])?;
+    Ok(())
+}
+
+/// `--estimate` prints a range from earlier runs and starts nothing.
+fn estimate_uses_this_repositorys_history_and_never_guesses() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let one = plan(vec![task("a", "out/a.txt", &[])]);
+    let path = repo.path("one.json");
+    fs::write(&path, serde_json::to_string(&one)?)?;
+    let file = path.to_str().context("path is not UTF-8")?;
+    let text = repo.cli(0, &["run", file, "--estimate"])?;
+    assert!(
+        text.contains("No cost history in this repository yet") && !text.contains('$'),
+        "{text}"
+    );
+    repo.start(&one, 0, &[])?;
+    let two = plan(vec![
+        task("x", "out/x.txt", &[]),
+        task("y", "out/y.txt", &[]),
+    ]);
+    fs::write(&path, serde_json::to_string(&two)?)?;
+    let text = repo.cli(0, &["run", file, "--estimate"])?;
+    // One earlier task cost $0.25 (the fixture's build; its review reports
+    // no cost), so two tasks cost about $0.50.
+    assert!(
+        text.contains("2 tasks") && text.contains("$0.5000"),
+        "{text}"
+    );
+    assert!(
+        text.contains("1 integrated tasks from 1 earlier run(s)"),
+        "{text}"
     );
     Ok(())
 }

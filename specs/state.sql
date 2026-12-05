@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS attempt_stats (
     turns INTEGER CHECK (turns >= 0),
     ended_ms INTEGER CHECK (ended_ms >= 0)
 );
+CREATE TABLE IF NOT EXISTS run_budget (
+    run_id TEXT PRIMARY KEY, usd REAL NOT NULL CHECK (usd > 0)
+);
 CREATE TABLE IF NOT EXISTS run_handoff (
     run_id TEXT PRIMARY KEY, mode TEXT NOT NULL
 );

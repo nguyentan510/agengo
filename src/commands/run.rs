@@ -32,6 +32,10 @@ pub(crate) fn run_id_from(plan_file: &std::path::Path) -> Option<String> {
 pub(crate) fn start(repo: &Repo, args: Run) -> Result<bool> {
     let plan = contract::load_plan(&args.plan_file)?;
     let spec_body = checked_spec(&plan, repo)?;
+    if args.estimate {
+        estimate::print(repo, &plan)?;
+        return Ok(true);
+    }
     let profile = contract::profile(args.roles.as_deref())?;
     let agent = adapter::select(args.agent.as_deref(), &repo.root)?;
     adapter::check_sandbox(agent.as_deref(), &repo.root)?;
@@ -63,6 +67,9 @@ pub(crate) fn start(repo: &Repo, args: Run) -> Result<bool> {
     let timeout = i64::try_from(args.timeout).context("--timeout is too large")?;
     let review_limit = i64::try_from(args.review_limit).context("--review-limit is too large")?;
     let gate_limit = i64::try_from(args.gate_limit).context("--gate-limit is too large")?;
+    if let Some(usd) = args.budget {
+        eprintln!("agengo: cost limit {} (new tasks stop being started once the reported cost reaches it)", usage::dollars(usd));
+    }
     eprintln!(
         "agengo: run {id} · {} · handoff {mode} · jobs {jobs} · review limit {review_limit} · gate limit {gate_limit} · timeout {timeout}s per attempt{}",
         adapter::label(agent.as_deref(), args.auth.into()),
@@ -77,6 +84,9 @@ pub(crate) fn start(repo: &Repo, args: Run) -> Result<bool> {
             params![id,base,base,if args.await_approval {"awaiting_approval"} else {"running"},jobs,agent,timeout,review_limit,gate_limit])?;
         store.0.execute("INSERT INTO plans VALUES (?,1,?)",params![id,plan.to_value().to_string()])?;
         store.0.execute("INSERT INTO run_handoff VALUES (?,?)",params![id,mode])?;
+        if let Some(usd) = args.budget {
+            store.0.execute("INSERT INTO run_budget (run_id,usd) VALUES (?,?)",params![id,usd])?;
+        }
         store.0.execute("INSERT INTO run_auth VALUES (?,?)",params![id,adapter::Auth::from(args.auth).as_str()])?;
         store.0.execute("INSERT INTO run_role_profiles VALUES (?,?)",params![id,profile.to_string()])?;
         spec::keep_with_run(&store,&id,&plan,spec_body.as_ref())?;
