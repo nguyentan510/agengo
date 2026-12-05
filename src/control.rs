@@ -420,6 +420,7 @@ pub fn amend(
     {
         bail!("resume the interrupted integration before amending the plan");
     }
+    keep_spec_link(store, id, replacement)?;
     let current = store.plan(run)?;
     let by_id = |tasks: &[Task]| {
         tasks
@@ -508,6 +509,20 @@ pub fn amend(
         "situation":format!("Plan v{revision} approved."),"response":"Run resume to continue."}),
         None,
     )
+}
+
+/// A run planned from a spec stays linked to it: the coverage rules C0–C2 run
+/// only on a plan that names its spec, so a replacement that left the link out
+/// would drop the check that every requirement still has a criterion.
+fn keep_spec_link(store: &Store, id: &str, replacement: &Plan) -> Result<()> {
+    if replacement.spec.is_none()
+        && store
+            .one("SELECT 1 FROM run_specs WHERE run_id=?", &[&id])?
+            .is_some()
+    {
+        bail!("{id} was planned from a spec, but the replacement plan has no `spec` link; keep it so every requirement stays checked");
+    }
+    Ok(())
 }
 
 /// Send a changed task back to `pending`. It keeps its commit unless its
@@ -852,4 +867,41 @@ pub fn resolve_command(store: &Store, run: &Value, task: &str, note: &str) -> Re
         json!({"situation":"Guidance recorded. Run resume to continue."}),
         None,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contract::{validate_plan, STATE_SQL};
+    use rusqlite::Connection;
+
+    fn store() -> Result<Store> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch(STATE_SQL)?;
+        Ok(Store(db))
+    }
+
+    fn plan(spec: bool) -> Result<Plan> {
+        let mut raw = json!({"goal":"G","final_verify":[["true"]],"tasks":[
+            {"id":"a","goal":"A","owns":["x"],"acceptance":["ok"],"verify":[["true"]]}]});
+        if spec {
+            raw["spec"] =
+                json!({"path":".agengo/spec.yaml","digest":"sha256:abc","stories":["US-1"]});
+        }
+        Plan::from_value(validate_plan(raw)?)
+    }
+
+    #[test]
+    fn an_amendment_cannot_drop_the_spec_link_of_a_planned_run() -> Result<()> {
+        let store = store()?;
+        store.0.execute(
+            "INSERT INTO run_specs (run_id,path,digest,stories,body) VALUES ('r','s','d','[]','{}')",
+            [],
+        )?;
+        let error = keep_spec_link(&store, "r", &plan(false)?).unwrap_err();
+        assert!(format!("{error:#}").contains("no `spec` link"), "{error:#}");
+        keep_spec_link(&store, "r", &plan(true)?)?;
+        // A run that never had a spec may be amended without one.
+        keep_spec_link(&store, "other", &plan(false)?)
+    }
 }

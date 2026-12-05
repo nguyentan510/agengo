@@ -5,6 +5,7 @@ use crate::{
     usage,
 };
 use anyhow::Result;
+use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -373,6 +374,7 @@ pub fn reliability(store: &Store, run: &str) -> Result<Value> {
 
     let mut by_state = BTreeMap::<String, usize>::new();
     let mut by_severity = BTreeMap::<String, usize>::new();
+    let mut by_cause = BTreeMap::<String, usize>::new();
     let findings = store.rows(
         "SELECT state, detail FROM review_findings WHERE run_id=?",
         &[&run],
@@ -381,13 +383,18 @@ pub fn reliability(store: &Store, run: &str) -> Result<Value> {
         *by_state
             .entry(string_or_empty(&finding["state"]).to_owned())
             .or_default() += 1;
-        let severity = context::severity(&parse(&finding["detail"])?);
+        let detail = parse(&finding["detail"])?;
+        let severity = context::severity(&detail);
         *by_severity
             .entry(json!(severity).as_str().unwrap_or_default().to_owned())
             .or_default() += 1;
+        let cause = crate::agent::Cause::deserialize(&detail["cause"]).unwrap_or_default();
+        *by_cause
+            .entry(json!(cause).as_str().unwrap_or_default().to_owned())
+            .or_default() += 1;
     }
     report["findings"] = json!({"total":findings.len(),"by_state":by_state,"by_severity":by_severity,
-        "repeated":repeated_findings(store, run)?});
+        "by_cause":by_cause,"repeated":repeated_findings(store, run)?});
 
     let mut by_model = Vec::new();
     for row in store.rows(
@@ -418,15 +425,15 @@ pub fn reliability(store: &Store, run: &str) -> Result<Value> {
     Ok(report)
 }
 
-/// Criteria flagged as blocking at the same place at least twice for the
-/// same task: a sign that more attempts do not help and the plan's checks
-/// measure the wrong thing. Counted as (task, criterion, location) groups.
+/// Criteria flagged as blocking at least twice for the same task, wherever
+/// the finding points: a sign that more attempts do not help and the plan's
+/// checks measure the wrong thing. Counted as (task, criterion) groups.
 fn repeated_findings(store: &Store, run: &str) -> Result<i64> {
     Ok(store.0.query_row(
         "SELECT COUNT(*) FROM (SELECT 1 FROM review_findings
         WHERE run_id=? AND state IN ('open','resolved')
         AND COALESCE(json_extract(detail,'$.severity'),'high') IN ('critical','high')
-        GROUP BY task_id, json_extract(detail,'$.acceptance_id'), json_extract(detail,'$.location')
+        GROUP BY task_id, json_extract(detail,'$.acceptance_id')
         HAVING COUNT(*) >= 2)",
         [run],
         |row| row.get(0),
@@ -489,10 +496,11 @@ fn print_reliability(report: &Value) {
     );
     let findings = &report["findings"];
     println!(
-        "- Findings · {} · by state: {} · by severity: {} · repeated: {}",
+        "- Findings · {} · by state: {} · by severity: {} · by cause: {} · repeated: {}",
         findings["total"],
         counts(&findings["by_state"]),
         counts(&findings["by_severity"]),
+        counts(&findings["by_cause"]),
         findings["repeated"]
     );
     for row in report["by_model"].as_array().into_iter().flatten() {
@@ -571,7 +579,23 @@ mod tests {
     }
 
     #[test]
-    fn a_criterion_flagged_twice_at_one_place_counts_as_repeated() -> Result<()> {
+    fn findings_are_counted_by_cause_and_a_missing_cause_is_product() -> Result<()> {
+        let store = store()?;
+        store.0.execute_batch(
+            "INSERT INTO review_findings VALUES ('r','a','F-01','open','{\"acceptance_id\":\"AC-1\",\"severity\":\"high\"}','v1','s',1,NULL);
+            INSERT INTO review_findings VALUES ('r','a','F-02','open','{\"acceptance_id\":\"AC-1\",\"severity\":\"high\",\"cause\":\"measure_wrong\"}','v2','s',1,NULL);
+            INSERT INTO review_findings VALUES ('r','a','F-03','open','{\"acceptance_id\":\"AC-2\",\"severity\":\"high\",\"cause\":\"env\"}','v3','s',1,NULL);",
+        )?;
+        let report = reliability(&store, "r")?;
+        assert_eq!(
+            report["findings"]["by_cause"],
+            json!({"product":1,"measure_wrong":1,"env":1})
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_criterion_flagged_twice_counts_as_repeated() -> Result<()> {
         let store = store()?;
         store.0.execute_batch(
             "INSERT INTO review_findings VALUES ('r','a','F-01','resolved','{\"acceptance_id\":\"AC-1\",\"location\":\"x.rs:1\",\"severity\":\"high\"}','v1','s',1,NULL);
@@ -583,7 +607,7 @@ mod tests {
         let report = reliability(&store, "r")?;
         assert_eq!(
             report["findings"]["repeated"], 1,
-            "only task a repeats a blocking finding at one place"
+            "only task a repeats a blocking finding"
         );
         Ok(())
     }
@@ -623,7 +647,7 @@ mod tests {
         assert_eq!(
             report["findings"],
             json!({"total":2,"by_state":{"advisory":1,"resolved":1},
-                "by_severity":{"high":1,"low":1},"repeated":0})
+                "by_severity":{"high":1,"low":1},"by_cause":{"product":2},"repeated":0})
         );
         Ok(())
     }

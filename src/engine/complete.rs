@@ -297,25 +297,51 @@ impl<'a> Engine<'a> {
         ))
     }
 
-    /// A blocking finding that came back on the same acceptance criterion and
-    /// location at least twice, described for the decision card.
-    fn repeated_finding(&self, task_id: &str) -> Result<Option<String>> {
-        let rows = self.store.rows(
-            "SELECT json_extract(detail,'$.acceptance_id') AS criterion, \
-                    json_extract(detail,'$.location') AS location, COUNT(*) AS times \
-             FROM review_findings WHERE run_id=? AND task_id=? AND state IN ('open','resolved') \
-               AND COALESCE(json_extract(detail,'$.severity'),'high') IN ('critical','high') \
-             GROUP BY criterion, location HAVING times >= 2 ORDER BY times DESC LIMIT 1",
-            &[&self.id, &task_id],
-        )?;
-        Ok(rows.first().map(|row| {
-            format!(
-                "{} at {} was flagged as blocking {} times; another attempt is likely to repeat it, so revise the plan or how it is measured.",
-                string_or_empty(&row["criterion"]),
-                string_or_empty(&row["location"]),
-                row["times"]
-            )
-        }))
+    /// Blocking findings per acceptance criterion so far on a task (findings
+    /// that were open or resolved, so a criterion that was fixed and flagged
+    /// again counts twice).
+    fn blocking_counts(&self, task_id: &str) -> Result<Vec<(String, i64)>> {
+        Ok(self
+            .store
+            .rows(
+                "SELECT json_extract(detail,'$.acceptance_id') AS criterion, COUNT(*) AS times \
+                 FROM review_findings WHERE run_id=? AND task_id=? AND state IN ('open','resolved') \
+                   AND COALESCE(json_extract(detail,'$.severity'),'high') IN ('critical','high') \
+                 GROUP BY criterion",
+                &[&self.id, &task_id],
+            )?
+            .iter()
+            .map(|row| (string_or_empty(&row["criterion"]).to_owned(), row["times"].as_i64().unwrap_or(0)))
+            .collect())
+    }
+
+    /// A criterion that blocking findings have flagged at least twice,
+    /// counting the findings of the review being recorded. The place does not
+    /// matter: a finding that moves to another file is still the same
+    /// criterion, and more attempts rarely settle it.
+    fn repeated_criterion(
+        &self,
+        task_id: &str,
+        additions: &[Value],
+    ) -> Result<Option<(String, i64)>> {
+        Ok(most_repeated(self.blocking_counts(task_id)?, additions))
+    }
+
+    /// The decision card's reason for a criterion that came back. When the
+    /// task's own checks pass on the reviewed commit, it says so: the checks
+    /// may not measure what the criterion says.
+    fn repeated_finding(&self, task_id: &str, request: &Assignment) -> Result<Option<String>> {
+        let Some((criterion, times)) = most_repeated(self.blocking_counts(task_id)?, &[]) else {
+            return Ok(None);
+        };
+        let mut reason = format!(
+            "{criterion} was flagged as blocking {times} times; another attempt is likely to repeat it, so revise the plan or how it is measured."
+        );
+        let checks = context::host_checks(self.store, self.id, &request.task, &request.head)?;
+        if !checks.is_empty() && checks.iter().all(|check| check["exit"] == 0) {
+            reason.push_str(" The task's own checks pass on this commit, so they may not measure this criterion.");
+        }
+        Ok(Some(reason))
     }
 
     fn record_attempt(
@@ -351,14 +377,36 @@ impl<'a> Engine<'a> {
         };
         let mut failures = row["review_failures"].as_i64().unwrap_or(0);
         if role == Role::Review && status == "changes_requested" {
-            failures += 1;
-            if failures >= self.settings.review_limit {
+            // Only a defect in the product uses the review budget: when the
+            // Reviewer says the check, the requirement or the machine is at
+            // fault, another build attempt cannot help, so the person decides.
+            let off_product = off_product_cause(&findings.0);
+            if off_product.is_none() {
+                failures += 1;
+            }
+            // The same criterion blocked a second time: stop before the limit
+            // and ask, because another attempt on the same measure rarely helps.
+            let repeated = self.repeated_criterion(task_id, &findings.0)?;
+            if off_product.is_some() || failures >= self.settings.review_limit || repeated.is_some()
+            {
                 state = "blocked";
                 retry = "pending";
-                message = format!("review limit reached: {message}");
-                blocker = Some(Blocker::decision(
-                    "Give the Builder one more attempt to address the review.",
-                ));
+                message = if let Some((criterion, cause)) = &off_product {
+                    format!("the Reviewer judged the cause of {criterion} to be {cause}: {message}")
+                } else if failures >= self.settings.review_limit {
+                    format!("review limit reached: {message}")
+                } else {
+                    format!("the same criterion was blocked again: {message}")
+                };
+                let blocker_text = "Give the Builder one more attempt to address the review.";
+                blocker = Some(match off_product {
+                    Some((criterion, cause)) => Blocker::decision(blocker_text)
+                        .recommend_b()
+                        .reason(format!(
+                            "{criterion}: the cause is {cause}, which another build attempt does not address; revise the plan or how it is measured."
+                        )),
+                    None => Blocker::decision(blocker_text),
+                });
             }
         }
         let notice = self.store.atomic(|| {
@@ -375,8 +423,14 @@ impl<'a> Engine<'a> {
             // The same criterion flagged at the same place again and again
             // means more attempts will not help: point to the plan instead.
             let blocker = match (at_limit, blocker.clone()) {
-                (true, Some(blocker)) => Some(match self.repeated_finding(task_id)? {
-                    Some(repeat) => blocker.recommend_b().reason(repeat),
+                (true, Some(blocker)) => Some(match self.repeated_finding(task_id, request)? {
+                    Some(repeat) => {
+                        let reason = match blocker.reason.as_deref() {
+                            Some(cause) => format!("{cause} {repeat}"),
+                            None => repeat,
+                        };
+                        blocker.recommend_b().reason(reason)
+                    }
                     None => blocker,
                 }),
                 (_, blocker) => blocker,
@@ -415,6 +469,41 @@ impl<'a> Engine<'a> {
     }
 }
 
+/// The first blocking finding whose cause is not a defect in the product, as
+/// (criterion, cause).
+fn off_product_cause(additions: &[Value]) -> Option<(String, String)> {
+    additions
+        .iter()
+        .filter(|finding| context::is_blocking(finding))
+        .find_map(|finding| {
+            let cause = string_or_empty(&finding["cause"]);
+            (!cause.is_empty() && cause != "product").then(|| {
+                (
+                    string_or_empty(&finding["acceptance_id"]).to_owned(),
+                    cause.to_owned(),
+                )
+            })
+        })
+}
+
+/// The criterion with the most blocking findings, when it has at least two:
+/// the counts already recorded plus the blocking findings being added.
+fn most_repeated(existing: Vec<(String, i64)>, additions: &[Value]) -> Option<(String, i64)> {
+    let mut counts: std::collections::BTreeMap<String, i64> = existing.into_iter().collect();
+    for finding in additions
+        .iter()
+        .filter(|finding| context::is_blocking(finding))
+    {
+        *counts
+            .entry(string_or_empty(&finding["acceptance_id"]).to_owned())
+            .or_default() += 1;
+    }
+    counts
+        .into_iter()
+        .filter(|(_, times)| *times >= 2)
+        .max_by_key(|(_, times)| *times)
+}
+
 /// The attempt failed a check: the task is blocked, and nothing the attempt
 /// said about the commit or its findings is kept.
 fn blocked_by_error(row: &Value, verdict: &mut Verdict, error: &anyhow::Error) -> Judged {
@@ -432,4 +521,50 @@ fn blocked_by_error(row: &Value, verdict: &mut Verdict, error: &anyhow::Error) -
         output["blocker"] = json!(blocker);
     }
     ("blocked", format!("{error:#}"), output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_blocking_finding_with_another_cause_stops_the_builder() {
+        let finding = |severity: &str, cause: &str| json!({"acceptance_id":"AC-2","severity":severity,"cause":cause});
+        assert_eq!(off_product_cause(&[finding("high", "product")]), None);
+        assert_eq!(off_product_cause(&[finding("low", "measure_wrong")]), None);
+        assert_eq!(
+            off_product_cause(&[finding("high", "product"), finding("critical", "env")]),
+            Some(("AC-2".into(), "env".into()))
+        );
+        // A stored finding without a cause is a product defect.
+        assert_eq!(
+            off_product_cause(&[json!({"acceptance_id":"AC-1","severity":"high"})]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_criterion_blocked_twice_stops_even_at_different_places() {
+        let new = |place: &str| json!({"acceptance_id":"AC-1","severity":"high","location":place});
+        assert_eq!(most_repeated(vec![], &[new("a.txt")]), None);
+        assert_eq!(
+            most_repeated(vec![("AC-1".into(), 1)], &[new("b.txt")]),
+            Some(("AC-1".into(), 2))
+        );
+        // A low finding is advisory and a refuted one no longer blocks.
+        let low = json!({"acceptance_id":"AC-1","severity":"low"});
+        let refuted = json!({"acceptance_id":"AC-1","severity":"high","refuted":true});
+        assert_eq!(
+            most_repeated(vec![("AC-1".into(), 1)], &[low, refuted]),
+            None
+        );
+        // Different criteria do not add up.
+        assert_eq!(
+            most_repeated(
+                vec![("AC-1".into(), 1)],
+                &[json!({"acceptance_id":"AC-2","severity":"high"})]
+            ),
+            None
+        );
+    }
 }

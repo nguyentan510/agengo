@@ -115,6 +115,7 @@ quality:
 | `findings.total` | Số finding review đã ghi trong run |
 | `findings.by_state` | Số finding theo trạng thái: `open`, `advisory`, `resolved`, `superseded`. Trạng thái không có finding nào thì không xuất hiện |
 | `findings.by_severity` | Số finding theo mức độ: `critical`, `high`, `medium`, `low`. Finding được lưu không có mức độ tính là `high`, giống mặc định agengo dùng để quyết định finding có chặn hay không. Mức độ không có finding nào thì không xuất hiện |
+| `findings.by_cause` | Số finding theo nguyên nhân: `product`, `measure_wrong`, `requirement_wrong`, `infeasible`, `env`. Finding được lưu không có nguyên nhân tính là `product`. Nguyên nhân không có finding nào thì không xuất hiện |
 | `by_model` | Mỗi model đã báo [usage](#số-liệu-token-và-chi-phí-tuỳ-chọn) một mục, sắp theo model; xem bên dưới |
 
 `gate_failures` và `review_failures` là các bộ đếm theo đầu việc mà các giới hạn sử dụng. agengo đặt lại bộ đếm của một đầu việc về 0 khi mở lại đầu việc đó qua `resolve`, `respond` (lựa chọn A) hoặc `amend`, nên chúng đếm số lần thất bại kể từ lần mở lại gần nhất, không phải trong toàn bộ lịch sử của đầu việc.
@@ -179,7 +180,7 @@ Kết quả:
 ```
 
 - Builder, chế độ `commit`: `done` cùng SHA HEAD mới (worktree phải sạch, nhánh không đổi). Chế độ `worktree`: `ready` cùng `head` là commit xuất phát, và không được động vào index.
-- Reviewer: `pass` hoặc `changes_requested`, `head` phải là SHA được giao. Finding mới ghi vào `findings` với `acceptance_id` và `severity` (`critical`, `high`, `medium` hoặc `low`; mặc định `high` nếu bỏ trống). `pass` chỉ cho phép finding mới mức `medium`/`low`, còn `changes_requested` cần ít nhất một finding `critical` hoặc `high`, mới hoặc còn mở. Finding cũ trả lời qua `finding_resolutions`.
+- Reviewer: `pass` hoặc `changes_requested`, `head` phải là SHA được giao. Finding mới ghi vào `findings` với `acceptance_id`, `severity` (`critical`, `high`, `medium` hoặc `low`; mặc định `high` nếu bỏ trống) và `cause` (`product`, `measure_wrong`, `requirement_wrong`, `infeasible` hoặc `env`; mặc định `product` nếu bỏ trống). `pass` chỉ cho phép finding mới mức `medium`/`low`, còn `changes_requested` cần ít nhất một finding `critical` hoặc `high`, mới hoặc còn mở. Finding cũ trả lời qua `finding_resolutions`.
 - Agent kiểm chứng (chỉ khi `quality.verify_findings: true`): yêu cầu là yêu cầu review với `role` là `verify` và thêm danh sách `findings` chứa các finding chặn của Reviewer, mỗi finding có `finding` là vị trí của nó trong kết quả của Reviewer. Adapter trả về `{"verdicts": [{"finding": 0, "refuted": true, "confidence": 0.9, "reasoning": "…"}]}` theo [specs/verification.schema.json](../../specs/verification.schema.json), có thể kèm `usage`, và không được sửa worktree.
 - Mọi vai trò trừ agent kiểm chứng đều có thể trả về `blocked` cùng `blocker` (`action`/`decision`/`information`). agengo sẽ chuyển nó thành yêu cầu `Y-xx`.
 - Thoát với mã khác 0, in ra dữ liệu không phải JSON, hoặc quá `--timeout` đều được coi là sự cố. Việc đó bị chặn và sinh yêu cầu `decision`.

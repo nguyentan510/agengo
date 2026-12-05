@@ -427,7 +427,7 @@ pub fn changes(request: &Assignment, result: &Outcome) -> Result<(Vec<Value>, Ve
         if !acceptance.contains(id.as_str()) {
             bail!("review finding references unknown acceptance id {id}");
         }
-        let detail = json!({"acceptance_id":id,"severity":item.severity,
+        let detail = json!({"acceptance_id":id,"severity":item.severity,"cause":item.cause,
             "location":nonempty(&item.location, "finding location")?,
             "evidence":nonempty(&item.evidence, "finding evidence")?,
             "required_outcome":nonempty(&item.required_outcome, "finding required_outcome")?});

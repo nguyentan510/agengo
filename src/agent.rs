@@ -247,11 +247,33 @@ impl Severity {
     }
 }
 
+/// Why a blocking finding exists, as the Reviewer judges it. Only `Product`
+/// is something the Builder can fix by changing the product; the others point
+/// at the plan, the check or the machine, so another build attempt does not
+/// address them. Assumed `Product` when an adapter omits it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cause {
+    /// The product does not meet the criterion.
+    #[default]
+    Product,
+    /// The check does not measure what the criterion says.
+    MeasureWrong,
+    /// The criterion or the requirement behind it is wrong or contradicts another.
+    RequirementWrong,
+    /// The criterion cannot be met in the environment the run has.
+    Infeasible,
+    /// The machine failed (browser, network, sandbox), not the work.
+    Env,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Finding {
     pub acceptance_id: String,
     #[serde(default)]
     pub severity: Severity,
+    #[serde(default)]
+    pub cause: Cause,
     pub location: String,
     pub evidence: String,
     pub required_outcome: String,
@@ -393,6 +415,11 @@ mod tests {
         assert_eq!(outcome.status, Status::ChangesRequested);
         assert_eq!(outcome.findings().len(), 1);
         assert_eq!(outcome.findings()[0].severity, Severity::High);
+        assert_eq!(
+            outcome.findings()[0].cause,
+            Cause::Product,
+            "assumed when omitted"
+        );
         assert!(outcome.finding_resolutions.is_empty());
 
         let error = |reply: Value| Outcome::parse(&reply, &request).unwrap_err().to_string();
