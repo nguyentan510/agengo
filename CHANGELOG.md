@@ -1,9 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 - 2026-12-05
 
 ### Added
+- **An acceptance criterion can name its proof, and `agengo report` shows what is proven.** A criterion written as `{"id","text","check"}` takes `check` as one of its task's `verify` commands, or `"manual"` for what only a person can check; any other command is refused. `agengo report ID [--json]` lists each criterion as `machine_proven` (the command passed as agengo ran it and the task is integrated), `manual_pending`, `waived` or `unproven`, then the decisions a conductor made. Plans without `check` keep working; their criteria show as `unproven`.
+
+- **The planner now sets `check` on each criterion.** It names one of the task's `verify` commands, `["manual"]` for a hand check, or `[]` when no command shows the criterion; agengo stores the command or `"manual"` and drops `[]`. A command that is not in the task's `verify` is refused like any invalid plan.
+
+- **A spec can say what the person sees when the work is done.** An optional `done_when` list (`IN-1`, …), each with `text` and `success` naming existing success criteria (`SC-n`), is asked of the spec agent, validated, and covered by the approval digest like the rest of the spec. Specs without it stay valid and keep their digest. `agengo report` lists each statement with the weakest status of the criteria that check its success criteria.
+
+- **`agengo report` warns about criteria that may not be measured.** A criterion with no `check` is flagged, and so are criteria of one task that name the same command, since that command cannot tell them apart.
+
+- **The skill describes how a conductor works under a frame.** When `.agengo/frame.yaml` says `mode: delegate`, the installed skill tells the agent which review decisions it may answer and how, what it must never answer, and to finish with `agengo report` and a list of its own decisions.
+
 - **The Claude token has one standard place, per host.** Claude Code Cloud removes `CLAUDE_CODE_OAUTH_TOKEN` from a session's environment, so a token declared there never arrives. Declare the token (from `claude setup-token`) as `AGENGO_CLAUDE_TOKEN` and agengo passes it to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN` itself, unless that variable is already set. On WSL2, Linux and macOS, `agengo auth claude` keeps the token in a private file (mode 600) that your shell loads. `agengo doctor` (code `agent-token`), `agengo setup` and `agengo init` say which applies; the value is never printed.
+
+### Changed
+- **A missing acceptance-criterion id now gets a clear error, and the README documents `check`.** The message names the criterion that has no `id` instead of failing later.
 
 ### Fixed
 - **On Windows a killed coordinator no longer leaves its agents running.** Each command already ran in a Job Object so that a timeout could stop it with everything it started; the job now also ends all its processes when the last handle closes, which Windows does when agengo itself is killed or crashes. The agent is gone with the coordinator, so there is nothing for `resume` to stop. Linux and macOS are unchanged (they use the listing from 0.6.0).
@@ -16,15 +29,6 @@
 
 - **A conductor can answer review decisions for you, inside a frame you write.** `.agengo/frame.yaml` (`mode: supervise` by default, or `delegate`; `limits.amends_per_task`, default 2) lets the agent that drives agengo run `agengo respond ID D-xx --choice A|B --by conductor --note "…"`. agengo refuses it in supervise mode, for approvals, actions, information and choice C, and for a replacement plan that changes the spec link, drops an acceptance criterion, widens file ownership or exceeds the amend cap. The note starts with `[conductor]` and every such answer is listed in `decision_log` of `status --json`. agengo cannot tell who runs the command, so the frame limits what is possible rather than proving who answered. Older state databases get the new table when they are opened.
 
-- **An acceptance criterion can name its proof, and `agengo report` shows what is proven.** A criterion written as `{"id","text","check"}` takes `check` as one of its task's `verify` commands, or `"manual"` for what only a person can check; any other command is refused. `agengo report ID [--json]` lists each criterion as `machine_proven` (the command passed as agengo ran it and the task is integrated), `manual_pending`, `waived` or `unproven`, then the decisions a conductor made. Plans without `check` keep working; their criteria show as `unproven`.
-
-- **The planner now sets `check` on each criterion.** It names one of the task's `verify` commands, `["manual"]` for a hand check, or `[]` when no command shows the criterion; agengo stores the command or `"manual"` and drops `[]`. A command that is not in the task's `verify` is refused like any invalid plan.
-
-- **A spec can say what the person sees when the work is done.** An optional `done_when` list (`IN-1`, …), each with `text` and `success` naming existing success criteria (`SC-n`), is asked of the spec agent, validated, and covered by the approval digest like the rest of the spec. Specs without it stay valid and keep their digest. `agengo report` lists each statement with the weakest status of the criteria that check its success criteria.
-
-- **`agengo report` warns about criteria that may not be measured.** A criterion with no `check` is flagged, and so are criteria of one task that name the same command, since that command cannot tell them apart.
-
-- **The skill describes how a conductor works under a frame.** When `.agengo/frame.yaml` says `mode: delegate`, the installed skill tells the agent which review decisions it may answer and how, what it must never answer, and to finish with `agengo report` and a list of its own decisions.
 
 ### Changed
 - **A rate limit lowers the number of parallel attempts.** When an agent is refused with `429`, `rate_limit`, "too many requests" or "overloaded", agengo halves the number of attempts it runs at once (never below 1) for the rest of that run process, and says so. Several refusals within a minute count once. Network problems do not lower it. `resume` starts again from `--jobs`.
