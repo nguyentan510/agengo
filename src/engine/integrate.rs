@@ -38,20 +38,22 @@ impl<'a> Engine<'a> {
                 &path,
             )?;
             let candidate = self.repo.sha_at("HEAD", &path)?;
-            self.checks(
-                self.plan.setup.iter().chain(&task.setup),
-                &path,
-                "integration_setup",
-                Some(task_id),
-            )?;
-            self.verify_checks(
-                task.verify.iter().chain(&self.plan.integration_verify),
-                &self.setup_key(Some(task)),
-                true,
-                &path,
-                "integration",
-                Some(task_id),
-            )?;
+            let commands: Vec<_> = task
+                .verify
+                .iter()
+                .chain(&self.plan.integration_verify)
+                .collect();
+            let setup = self.setup_key(Some(task));
+            // Nothing to prepare when every command already passed on these files.
+            if self.needs_run(&commands, &setup, &path)? {
+                self.checks(
+                    self.plan.setup.iter().chain(&task.setup),
+                    &path,
+                    "integration_setup",
+                    Some(task_id),
+                )?;
+            }
+            self.verify_checks(commands, &setup, true, &path, "integration", Some(task_id))?;
             // In blocking mode, catch duplicates at the task that adds them,
             // so its Builder fixes them instead of failing the final gate.
             let policy = self.plan.quality();
@@ -196,7 +198,16 @@ impl<'a> Engine<'a> {
         let path = self.workspace("final", &id());
         self.repo.worktree(&path, &commit, None)?;
         let verified = (|| -> Result<()> {
-            self.checks(self.plan.setup.iter(), &path, "final_setup", None)?;
+            let policy = self.plan.quality();
+            let commands: Vec<_> = self
+                .plan
+                .final_verify
+                .iter()
+                .chain(&policy.checks)
+                .collect();
+            if self.needs_run(&commands, &self.setup_key(None), &path)? {
+                self.checks(self.plan.setup.iter(), &path, "final_setup", None)?;
+            }
             self.verify_checks(
                 self.plan.final_verify.iter(),
                 &self.setup_key(None),
