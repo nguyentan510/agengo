@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.2 - 2026-12-05
 
 ### Changed
 - **`agengo init` tells you how to commit its files, not only how to stage them.** The hint is now `git add … && git commit -m "Add agengo"`; `doctor` warns when files are uncommitted because agents see only the last commit.
