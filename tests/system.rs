@@ -31,6 +31,11 @@ fn main() -> Result<()> {
             "resume_stops_the_agent_a_killed_coordinator_left_running",
             resume_stops_the_agent_a_killed_coordinator_left_running,
         ),
+        #[cfg(windows)]
+        (
+            "a_killed_coordinator_takes_its_agent_with_it_on_windows",
+            a_killed_coordinator_takes_its_agent_with_it_on_windows,
+        ),
         #[cfg(unix)]
         (
             "terminate_and_hangup_stop_the_agent_and_the_run_resumes",
@@ -436,6 +441,43 @@ fn running(pid: &str) -> bool {
             .is_some_and(|rest| rest.trim_start().starts_with('Z'))
     });
     alive && !zombie
+}
+
+/// Whether process `pid` is running, as `tasklist` sees it.
+#[cfg(windows)]
+fn running(pid: &str) -> bool {
+    std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\"")))
+}
+
+/// On Windows the agent runs in a Job Object that ends with its processes
+/// when the last handle closes, so a coordinator that is killed outright
+/// takes its agent with it and nothing is left to stop on `resume`.
+#[cfg(windows)]
+fn a_killed_coordinator_takes_its_agent_with_it_on_windows() -> Result<()> {
+    let repo = RepoFixture::new("hang-build")?;
+    let marker = repo.path("build-started");
+    let mut coordinator = repo.spawn(&plan(vec![task("a", "out/a.txt", &[])]), &marker)?;
+    let outcome = (|| -> Result<()> {
+        support::wait_for(&marker)?;
+        let agent = fs::read_to_string(&marker)?.trim().to_owned();
+        ensure!(running(&agent), "the agent should be running");
+        coordinator.kill()?;
+        coordinator.wait()?;
+        for _ in 0..50 {
+            if !running(&agent) {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        anyhow::bail!("the agent (pid {agent}) outlived a killed coordinator")
+    })();
+    let _ = coordinator.kill();
+    let _ = coordinator.wait();
+    let _ = fs::write(repo.path("build-started.release"), "");
+    outcome
 }
 
 /// A coordinator killed outright (SIGKILL, out of memory) cannot stop its
