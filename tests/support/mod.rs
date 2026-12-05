@@ -653,6 +653,14 @@ pub fn adapter() -> Result<()> {
                 json!({"status":"ready", "head":head, "summary":"Worktree updated", "usage":usage})
             }
         }
+        Some("review") if scenario == "review-measure-wrong" => {
+            json!({"status":"changes_requested", "head":head, "summary":"The check misses it",
+                "findings":[{"acceptance_id":"AC-1","severity":"high","cause":"measure_wrong",
+                    "location":request["task"]["owns"][0],
+                    "evidence":"The verify command passes whatever the file says",
+                    "required_outcome":"Measure the behavior"}],
+                "finding_resolutions":[]})
+        }
         Some("review") if scenario == "review-never-passes" => {
             // A new finding each time, so none is dropped as a repeat.
             let seen = request["context"]["open_findings"]

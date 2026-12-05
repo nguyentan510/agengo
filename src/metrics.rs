@@ -418,15 +418,15 @@ pub fn reliability(store: &Store, run: &str) -> Result<Value> {
     Ok(report)
 }
 
-/// Criteria flagged as blocking at the same place at least twice for the
-/// same task: a sign that more attempts do not help and the plan's checks
-/// measure the wrong thing. Counted as (task, criterion, location) groups.
+/// Criteria flagged as blocking at least twice for the same task, wherever
+/// the finding points: a sign that more attempts do not help and the plan's
+/// checks measure the wrong thing. Counted as (task, criterion) groups.
 fn repeated_findings(store: &Store, run: &str) -> Result<i64> {
     Ok(store.0.query_row(
         "SELECT COUNT(*) FROM (SELECT 1 FROM review_findings
         WHERE run_id=? AND state IN ('open','resolved')
         AND COALESCE(json_extract(detail,'$.severity'),'high') IN ('critical','high')
-        GROUP BY task_id, json_extract(detail,'$.acceptance_id'), json_extract(detail,'$.location')
+        GROUP BY task_id, json_extract(detail,'$.acceptance_id')
         HAVING COUNT(*) >= 2)",
         [run],
         |row| row.get(0),
@@ -571,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn a_criterion_flagged_twice_at_one_place_counts_as_repeated() -> Result<()> {
+    fn a_criterion_flagged_twice_counts_as_repeated() -> Result<()> {
         let store = store()?;
         store.0.execute_batch(
             "INSERT INTO review_findings VALUES ('r','a','F-01','resolved','{\"acceptance_id\":\"AC-1\",\"location\":\"x.rs:1\",\"severity\":\"high\"}','v1','s',1,NULL);
@@ -583,7 +583,7 @@ mod tests {
         let report = reliability(&store, "r")?;
         assert_eq!(
             report["findings"]["repeated"], 1,
-            "only task a repeats a blocking finding at one place"
+            "only task a repeats a blocking finding"
         );
         Ok(())
     }

@@ -40,6 +40,16 @@
               "low"
             ]
           },
+          "cause": {
+            "type": "string",
+            "enum": [
+              "product",
+              "measure_wrong",
+              "requirement_wrong",
+              "infeasible",
+              "env"
+            ]
+          },
           "location": {
             "type": "string"
           },
@@ -53,6 +63,7 @@
         "required": [
           "acceptance_id",
           "severity",
+          "cause",
           "location",
           "evidence",
           "required_outcome"

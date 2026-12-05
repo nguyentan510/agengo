@@ -860,7 +860,8 @@ mod tests {
         let mut raw = json!({"goal":"G","final_verify":[["true"]],"tasks":[
             {"id":"a","goal":"A","owns":["x"],"acceptance":["ok"],"verify":[["true"]]}]});
         if spec {
-            raw["spec"] = json!({"path":".agengo/spec.yaml","digest":"sha256:abc","stories":["US-1"]});
+            raw["spec"] =
+                json!({"path":".agengo/spec.yaml","digest":"sha256:abc","stories":["US-1"]});
         }
         Plan::from_value(validate_plan(raw)?)
     }

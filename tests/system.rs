@@ -126,6 +126,10 @@ fn main() -> Result<()> {
             one_more_attempt_grants_exactly_one_review,
         ),
         (
+            "a_cause_other_than_the_product_asks_the_person_first",
+            a_cause_other_than_the_product_asks_the_person_first,
+        ),
+        (
             "review_request_carries_the_host_check_results",
             review_request_carries_the_host_check_results,
         ),
@@ -1369,13 +1373,18 @@ fn refuted_findings_let_the_review_pass() -> Result<()> {
     Ok(())
 }
 
-/// Choosing "one more attempt" after the review limit gives the builder one
-/// more review, not a whole new allowance: the next failed review blocks again.
+/// A criterion that blocks a second time stops the task before the review
+/// limit. Choosing "one more attempt" then gives the builder one more review,
+/// not a whole new allowance: the next failed review blocks again.
 fn one_more_attempt_grants_exactly_one_review() -> Result<()> {
     let repo = RepoFixture::new("review-never-passes")?;
     repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 2, "commit", &[])?;
     let status = repo.status()?;
-    assert_eq!(attempts(&status, "review")?.len(), 3, "{status:#}");
+    assert_eq!(
+        attempts(&status, "review")?.len(),
+        2,
+        "the second blocking finding on AC-1 stops the task before the limit of 3: {status:#}"
+    );
     let open = status["requests"]
         .as_array()
         .context("missing requests")?
@@ -1384,12 +1393,15 @@ fn one_more_attempt_grants_exactly_one_review() -> Result<()> {
         .context("missing decision")?;
     assert!(
         open.to_string()
-            .contains("3 reviews have asked for changes in all; plan v1: 3"),
+            .contains("2 reviews have asked for changes in all; plan v1: 2"),
         "the card states the whole history: {open:#}"
     );
     assert!(
         open.to_string()
-            .contains("AC-1 at out/a.txt was flagged as blocking 3 times")
+            .contains("AC-1 was flagged as blocking 2 times")
+            && open
+                .to_string()
+                .contains("The task's own checks pass on this commit")
             && open.to_string().contains("\"recommended_choice\":\"B\""),
         "a finding that keeps coming back points to the plan: {open:#}"
     );
@@ -1408,7 +1420,7 @@ fn one_more_attempt_grants_exactly_one_review() -> Result<()> {
     )?;
     repo.cli(2, &["resume", "demo"])?;
     let status = repo.status()?;
-    assert_eq!(attempts(&status, "review")?.len(), 4, "{status:#}");
+    assert_eq!(attempts(&status, "review")?.len(), 3, "{status:#}");
     assert_eq!(status["tasks"][0]["state"], "blocked", "{status:#}");
     let again = status["requests"]
         .as_array()
@@ -1419,8 +1431,36 @@ fn one_more_attempt_grants_exactly_one_review() -> Result<()> {
     assert!(
         again
             .to_string()
-            .contains("4 reviews have asked for changes in all; plan v1: 4"),
+            .contains("3 reviews have asked for changes in all; plan v1: 3"),
         "the count keeps growing after the counter is clamped: {again:#}"
+    );
+    Ok(())
+}
+
+/// A Reviewer that blames the check, not the product, stops the task for a
+/// decision on the first review and does not spend the review budget: another
+/// build attempt would only chase a measure that is wrong.
+fn a_cause_other_than_the_product_asks_the_person_first() -> Result<()> {
+    let repo = RepoFixture::new("review-measure-wrong")?;
+    repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 2, "commit", &[])?;
+    let status = repo.status()?;
+    assert_eq!(attempts(&status, "review")?.len(), 1, "{status:#}");
+    assert_eq!(status["tasks"][0]["state"], "blocked", "{status:#}");
+    let open = status["requests"]
+        .as_array()
+        .context("missing requests")?
+        .iter()
+        .find(|request| request["state"] == "open")
+        .context("missing decision")?;
+    let card = open.to_string();
+    assert!(
+        card.contains("the cause is measure_wrong")
+            && card.contains("\"recommended_choice\":\"B\""),
+        "the card names the cause and points to the plan: {open:#}"
+    );
+    assert_eq!(
+        status["findings"][0]["cause"], "measure_wrong",
+        "the cause is kept with the finding: {status:#}"
     );
     Ok(())
 }
