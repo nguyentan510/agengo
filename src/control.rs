@@ -2,6 +2,7 @@ use crate::{
     context,
     contract::{string_or_empty, text},
     engine::{holds, progress, reference, rows},
+    frame::{Frame, Mode},
     plan::{Plan, Task},
     process::Repo,
     store::{code, notice_json, parse, request_kind, show, waivable, Store, HANDOFFS, NOTICES},
@@ -174,6 +175,7 @@ fn status_json(store: &Store, id: &str, snapshot: Snapshot) -> Result<Value> {
         "paused_tasks":held,"findings":store.findings(id,None)?,"build_handoffs":handoffs,"attempts":attempts,
         "decisions":store.rows("SELECT * FROM decisions WHERE run_id=? ORDER BY id",&[&id])?,
         "waivers":store.rows("SELECT * FROM waivers WHERE run_id=? ORDER BY id",&[&id])?,
+        "decision_log":store.rows("SELECT * FROM decision_log WHERE run_id=? ORDER BY id",&[&id])?,
         "driven":resume.is_none() && run["state"] == "running","resume_command":resume}),
     )
 }
@@ -616,14 +618,121 @@ pub fn retry_incidents(store: &Store, id: &str, note: &str) -> Result<usize> {
                 continue;
             }
             let code = crate::store::code(&request).context("a request without a code")?;
-            respond(store, id, &code, Some("A"), Some(note), None)?;
+            respond(store, id, &code, Some("A"), Some(note), None, None)?;
             answered += 1;
         }
         Ok(answered)
     })
 }
 
+/// Answer a request. With `delegated` (the frame of a conductor answering for
+/// the person, `respond --by conductor`) the answer is limited by the frame:
+/// only decisions, only choice A or an amend that keeps the spec link, every
+/// acceptance criterion and the files the plan already owns, within the
+/// per-task amend cap. The answer is noted as the conductor's and logged in
+/// `decision_log`.
 pub fn respond(
+    store: &Store,
+    id: &str,
+    request_code: &str,
+    choice: Option<&str>,
+    note: Option<&str>,
+    replacement: Option<&Plan>,
+    delegated: Option<&Frame>,
+) -> Result<Value> {
+    let Some(frame) = delegated else {
+        return respond_as_person(store, id, request_code, choice, note, replacement);
+    };
+    let (_, number) = parse_request_code(request_code)?;
+    let request = store
+        .one(&format!("{NOTICES} AND n.id=?"), &[&id, &number])?
+        .filter(request_kind)
+        .with_context(|| format!("{request_code} is not a request in {id}"))?;
+    guard_delegated(store, id, &request, choice, replacement, frame)?;
+    let note = format!("[conductor] {}", note.unwrap_or_default());
+    let reply = respond_as_person(store, id, request_code, choice, Some(&note), replacement)?;
+    store.0.execute(
+        "INSERT INTO decision_log (run_id, task_id, request_id, decided_by, choice, note) \
+         VALUES (?,?,?,?,?,?)",
+        params![
+            id,
+            request["task_id"].as_str(),
+            number,
+            "conductor",
+            choice.unwrap_or(""),
+            note
+        ],
+    )?;
+    Ok(reply)
+}
+
+fn guard_delegated(
+    store: &Store,
+    id: &str,
+    request: &Value,
+    choice: Option<&str>,
+    replacement: Option<&Plan>,
+    frame: &Frame,
+) -> Result<()> {
+    if frame.mode != Mode::Delegate {
+        bail!("the frame is in supervise mode: the person answers (set `mode: delegate` in .agengo/frame.yaml)");
+    }
+    if request["kind"] != "decision" {
+        bail!("a conductor answers decisions only; approvals, actions and information are the person's");
+    }
+    if !matches!(choice, Some("A" | "B")) {
+        bail!(
+            "a conductor may choose A or B only; accepting an unmet criterion (C) is the person's"
+        );
+    }
+    let task = request["task_id"].as_str();
+    if let Some(plan) = replacement {
+        let run = store.run(id)?;
+        let current = store.plan(&run)?;
+        if plan.spec.is_none()
+            || serde_json::to_value(&plan.spec)? != serde_json::to_value(&current.spec)?
+        {
+            bail!("a conductor's replacement plan must keep the approved spec unchanged");
+        }
+        let owned: BTreeSet<&String> = current.tasks.iter().flat_map(|task| &task.owns).collect();
+        for task in &plan.tasks {
+            if let Some(extra) = task.owns.iter().find(|path| !owned.contains(path)) {
+                bail!(
+                    "a conductor may not widen file ownership: {} owns {extra}",
+                    task.id
+                );
+            }
+        }
+        for old in &current.tasks {
+            if let Some(new) = plan.tasks.iter().find(|task| task.id == old.id) {
+                if old
+                    .acceptance
+                    .iter()
+                    .any(|item| !new.acceptance.contains(item))
+                {
+                    bail!(
+                        "a conductor may not drop or weaken the acceptance criteria of {}",
+                        old.id
+                    );
+                }
+            }
+        }
+        let used: i64 = store.0.query_row(
+            "SELECT COUNT(*) FROM decision_log WHERE run_id=? AND task_id IS ? AND choice='B'",
+            params![id, task],
+            |row| row.get(0),
+        )?;
+        if used >= frame.limits.amends_per_task {
+            bail!(
+                "the amend cap of {} per task is used up; the person decides",
+                frame.limits.amends_per_task
+            );
+        }
+    }
+    Ok(())
+}
+
+fn respond_as_person(
     store: &Store,
     id: &str,
     request_code: &str,
@@ -915,6 +1024,7 @@ pub fn resolve_command(store: &Store, run: &Value, task: &str, note: &str) -> Re
             &code(&request).ok_or_else(|| anyhow!("missing request code"))?,
             (request["kind"] == "decision").then_some("A"),
             Some(note),
+            None,
             None,
         );
     }

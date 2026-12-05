@@ -47,7 +47,7 @@ agengo không viết code; nó quyết định khi nào kết quả của agent 
 2. **Xong nghĩa là đã kiểm tra.** Lệnh `verify` của bạn phải đạt trên worktree sạch, và `final_verify` phải đạt trên nhánh cuối.
 3. **Không ai tự review việc của mình.** Một Reviewer riêng kiểm tra đúng commit. Review có thể nhẹ hơn, nhưng không thể tắt.
 4. **Phạm vi được cưỡng chế.** Mỗi việc chỉ sửa các đường dẫn trong `owns`; các việc chồng phạm vi không bao giờ chạy cùng lúc.
-5. **Con người quyết, agent đề xuất.** Câu hỏi spec, các lần duyệt và yêu cầu `Y-xx` do con người trả lời, không bao giờ do agent.
+5. **Con người quyết, agent đề xuất.** Câu hỏi spec, các lần duyệt và yêu cầu `Y-xx` do con người trả lời. Bạn có thể ủy quyền các quyết định review cho điều phối viên qua `.agengo/frame.yaml`; ý định, ngoại lệ (lựa chọn C), kiểm tay và merge không bao giờ được ủy quyền.
 6. **Mỗi quyết định một nơi ghi.** Quyết định về sản phẩm nằm trong spec đã duyệt, khóa bằng digest.
 7. **Run nào cũng tiếp tục và kiểm toán được.** Trạng thái lưu bền; mỗi lượt giữ request, kết quả, thời gian, token và chi phí.
 8. **Agent nào cũng được, một giao thức.** agengo ghi lại model và chi phí agent báo; nó không chọn thay bạn.

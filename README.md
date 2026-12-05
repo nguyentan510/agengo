@@ -52,7 +52,7 @@ agengo does not write code; it decides when an agent's work is accepted. Eight r
 2. **Done means checked.** Your `verify` commands must pass in a clean worktree, and `final_verify` on the final branch.
 3. **Nobody reviews their own work.** A separate Reviewer checks the exact commit. Review can be lighter; it cannot be off.
 4. **Scope is enforced.** A task changes only the paths it `owns`; overlapping tasks never run at the same time.
-5. **People decide, agents propose.** Spec questions, approvals and `Y-xx` requests are answered by a person, never by an agent.
+5. **People decide, agents propose.** Spec questions, approvals and `Y-xx` requests are answered by a person. A person may delegate review decisions to a conductor through `.agengo/frame.yaml`; the intent, waivers (choice C), hand checks and the merge are never delegated.
 6. **One record per decision.** Product decisions live in the approved spec, locked by a digest.
 7. **Every run can be resumed and audited.** Durable state, and each attempt's request, result, timing, tokens and cost.
 8. **Any agent, one protocol.** agengo records the model and cost the agent reports; it does not pick them.

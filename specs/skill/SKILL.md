@@ -21,7 +21,10 @@ agengo's value is that "done" means checked and independently reviewed. Keep
 it that way (the full list is in the Principles section of the agengo README):
 
 - Never answer a spec question, approve a spec or plan, or answer a `Y-xx`
-  request on the user's behalf. Put each one to the user.
+  request on the user's behalf. Put each one to the user. The one exception: if
+  the user's `.agengo/frame.yaml` says `mode: delegate`, you may answer a review
+  decision (`D-xx`) with `respond … --choice A|B --by conductor --note "why"`,
+  never with C, and tell the user what you chose.
 - Never choose C (a waiver, accepting acceptance criteria as not met) on the user's behalf: put it to them with the reason it would need.
 - Never build the plan's tasks yourself, skip the review, or merge
   `agengo/<run-id>` into `main` without the user's say-so.

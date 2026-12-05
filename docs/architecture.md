@@ -27,6 +27,7 @@ agengo is one Rust binary (`src/main.rs` and the modules below) with no daemon. 
 | `integrity.rs` | Records Git hooks and configuration at the start and stops the run if an agent changed them |
 | `failure.rs` | Typed failures the engine branches on |
 | `control.rs` | `status` (and `--watch`), `pause`, `resolve`, `amend`, `respond` |
+| `frame.rs` | Reads `.agengo/frame.yaml`: what a person lets a conductor answer (`mode`, `limits`); `control.rs` enforces it for `respond --by conductor` |
 | `inbox.rs` | The decision inbox: requests as text or JSON, each with the command that answers it |
 | `metrics.rs` | `metrics ID` and `metrics --all`, including the reliability figures |
 | `usage.rs` | Token and cost accounting for attempts, from Claude Code or from an adapter |
