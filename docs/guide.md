@@ -30,7 +30,7 @@ npm and the shell and PowerShell installers download the binary for your platfor
 ## Quick start
 
 0. Once per repository, run `agengo init` so Claude Code, Codex and other agents working there know when to hand work to agengo (see [Agent integration](#agent-integration)).
-1. Write `.agengo/plans/demo.yaml` (one plan file per run, named after the run ID; see [Conventions](#naming)), or let the agent draft one with `agengo plan --goal "..." --format yaml > .agengo/plans/demo.yaml`. `agengo init` creates the `.agengo/plans/` folder. If the goal is still a rough idea, settle it first with `agengo spec` (see [Clarifying an idea](#clarifying-an-idea)).
+1. Write `.agengo/plans/demo.yaml` (one plan file per run, named after the run ID; see [Conventions](#naming)), or let the agent draft one with `agengo plan --goal "..." --format yaml > .agengo/plans/demo.yaml`. `agengo init` creates the `.agengo/plans/` folder. If the goal is still a rough idea, settle it first with `agengo spec` (see [Clarifying an idea](#clarifying-an-idea)). Not sure which step is next? `agengo go` looks at the spec, the plans and the runs and prints only the next step, stopping at each approval; `agengo go "<idea>"` starts the spec.
 
 ```yaml
 schema_version: 1

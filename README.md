@@ -149,6 +149,8 @@ git log --oneline main..agengo/demo                      # inspect the result be
 
 <img src="assets/demo-terminal.png" alt="Real agengo output after a Claude Code run: delivered branch, per-role tokens and cost, and the merge graph" width="100%">
 
+Not sure which step comes next? `agengo go` looks at the repository and does or prints only the next one (`agengo go "a booking app for my barbershop"` starts the spec), stopping at each approval; `agengo inbox demo --next` shows the one request to answer first.
+
 No plan yet? Let the agent draft one: `agengo plan --goal "Add a login API" --format yaml > .agengo/plans/p1-login.yaml`. Only a rough idea? Settle it first with `agengo spec --idea "a booking app for my barbershop"`, which writes `.agengo/spec.yaml`, then draft a plan that must cover it with `agengo plan --spec .agengo/spec.yaml` (see [Clarifying an idea](docs/guide.md#clarifying-an-idea)).
 
 Name each run `<phase>-<scope>` (`p1-login`, `p2-voucher`) and its plan file after it, so the plan, the branch `agengo/<run-id>` and the reports share one name.

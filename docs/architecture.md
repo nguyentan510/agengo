@@ -9,7 +9,7 @@ agengo is one Rust binary (`src/main.rs` and the modules below) with no daemon. 
 | Module | Responsibility |
 |---|---|
 | `main.rs` | The CLI (clap definitions), the dispatch of every command, exit codes, closed-pipe handling |
-| `commands/` | The commands that are more than a call into another module: `plan.rs` (`agengo plan`), `run.rs` (`agengo run`), `init.rs` (`agengo init`) |
+| `commands/` | The commands that are more than a call into another module: `plan.rs` (`agengo plan`), `run.rs` (`agengo run`), `init.rs` (`agengo init`), `go.rs` (`agengo go`: finds the next step from the files and state, and starts or prints it) |
 | `spec/` | `agengo spec`: the interview that turns an idea into a spec, question limits, approval digest and code, `--decision` (`mod.rs`); validation of the spec and its questions (`validate.rs`); saved plan drafts (`drafts.rs`); the C0–C4 coverage checks against a plan and the spec kept with a run (`plan_link.rs`) |
 | `contract.rs` | Validation of plans and role catalogs against the schemas in `specs/`, identifier and scope-path rules, `owns` overlap tests, embeds `specs/state.sql` and built-in prompts |
 | `plan.rs` | Typed view (`Plan`, `Task`, `Quality`, …) of a plan that `contract` has validated |
@@ -24,7 +24,7 @@ agengo is one Rust binary (`src/main.rs` and the modules below) with no daemon. 
 | `context.rs` | Builds the context packet an agent receives (decisions, related tasks, review findings, `last_failure`, spec excerpts) and records findings and their resolutions |
 | `quality.rs` | Duplicate-function detection (tree-sitter) and the whole-branch review at the end of a run |
 | `verification.rs` | The optional finding verifier (`quality.verify_findings`) |
-| `integrity.rs` | Records Git hooks and configuration at the start and stops the run if an agent changed them |
+| `guard.rs` | Records Git hooks and configuration at the start and stops the run if an agent changed them |
 | `failure.rs` | Typed failures the engine branches on |
 | `control.rs` | `status` (and `--watch`), `pause`, `resolve`, `amend`, `respond` |
 | `frame.rs` | Reads `.agengo/frame.yaml`: what a person lets a conductor answer (`mode`, `limits`); `control.rs` enforces it for `respond --by conductor` |

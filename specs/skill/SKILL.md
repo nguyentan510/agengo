@@ -49,6 +49,13 @@ to install, build and test, conventions, and anything agents must not do.
 Show the user the text and write the file only after they agree. Keep it
 short; it is read on every spec and plan.
 
+## Where is this repository?
+
+When you are unsure which step comes next (a spec, a plan, a run in progress),
+run `agengo go --json`. It looks at the files and the run state and reports the
+stage and the commands that follow; it never approves, runs or merges. With an
+idea and no spec yet, `agengo go "<idea>" --json` starts the spec.
+
 ## When the request is still a rough idea
 
 If the user describes an app or feature in a sentence or two, without saying

@@ -13,10 +13,10 @@ mod driver;
 mod engine;
 mod failure;
 mod frame;
+mod guard;
 mod handoff;
 mod inbox;
 mod init;
-mod integrity;
 mod metrics;
 mod offer;
 mod plan;
@@ -60,6 +60,16 @@ struct Cli {
 enum Command {
     /// Turn a rough idea into an approved spec by answering a few questions.
     Spec(Spec),
+    /// Find where this repository is (idea, spec, plan, run) and do or print the next step, stopping at each approval.
+    Go {
+        /// A rough idea in your own words; only for the first step.
+        idea: Option<String>,
+        #[arg(long)]
+        agent: Option<String>,
+        /// Print the step as JSON (the spec's own JSON while the spec is open), for a coding agent to read.
+        #[arg(long)]
+        json: bool,
+    },
     /// Validate a plan or draft one from a goal or existing plan.
     Plan(Plan),
     /// Start a run from a YAML or JSON plan.
@@ -102,6 +112,9 @@ enum Command {
         run_id: String,
         #[arg(long)]
         json: bool,
+        /// Show only the one request to answer first.
+        #[arg(long)]
+        next: bool,
     },
     /// Summarize recorded attempt durations, repeated assignments and reliability.
     #[command(group(ArgGroup::new("target").required(true).args(["run_id", "all"])))]
@@ -429,6 +442,7 @@ fn execution(cli: Cli) -> Result<i32> {
     let cwd = &cli.repo;
     match cli.command {
         Command::Spec(args) => spec_command(cwd, args),
+        Command::Go { idea, agent, json } => commands::go::go(cwd, idea, agent, json),
         Command::Plan(args) => commands::plan::plan(args, cwd),
         Command::Doctor { json, verbose } => Ok(if doctor::report(cwd, json, verbose)? {
             0
@@ -617,9 +631,9 @@ fn run_command(repo: &Repo, command: Command) -> Result<i32> {
             report::show(repo, &store, id, json)?;
             transaction.commit()?;
         }
-        Command::Inbox { json, .. } => {
+        Command::Inbox { json, next, .. } => {
             let transaction = store.0.unchecked_transaction()?;
-            inbox::view(&store, &repo.data, id, json)?;
+            inbox::view(&store, &repo.data, id, json, next)?;
             transaction.commit()?;
         }
         Command::Metrics { json, .. } => {
