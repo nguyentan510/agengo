@@ -138,6 +138,10 @@ fn main() -> Result<()> {
             a_waiver_accepts_a_criterion_and_the_task_is_reviewed_again,
         ),
         (
+            "a_stuck_task_does_not_stop_the_independent_ones",
+            a_stuck_task_does_not_stop_the_independent_ones,
+        ),
+        (
             "a_conductor_answers_only_within_the_frame",
             a_conductor_answers_only_within_the_frame,
         ),
@@ -1620,6 +1624,37 @@ fn a_waiver_accepts_a_criterion_and_the_task_is_reviewed_again() -> Result<()> {
         &["respond", "demo", code, "--choice", "c", "--note", "x"],
     )?;
     assert!(error.contains("does not offer choice C"), "{error}");
+    Ok(())
+}
+
+/// A task whose review stops for a decision is isolated: the tasks that do
+/// not depend on it are still built, reviewed and integrated.
+fn a_stuck_task_does_not_stop_the_independent_ones() -> Result<()> {
+    let repo = RepoFixture::new("review-one-stuck")?;
+    let plan = plan(vec![
+        task("a", "out/a.txt", &[]),
+        task("b", "out/b.txt", &[]),
+        task("c", "out/c.txt", &[]),
+    ]);
+    repo.launch(&plan, 2, "commit", &["--jobs", "2"])?;
+    let status = repo.status()?;
+    let state = |id: &str| {
+        status["tasks"]
+            .as_array()
+            .and_then(|tasks| tasks.iter().find(|task| task["id"] == id))
+            .map(|task| task["state"].clone())
+    };
+    assert_eq!(state("a"), Some(json!("integrated")), "{status:#}");
+    assert_eq!(state("b"), Some(json!("integrated")), "{status:#}");
+    assert_ne!(state("c"), Some(json!("integrated")), "{status:#}");
+    assert!(
+        status["requests"]
+            .as_array()
+            .context("missing requests")?
+            .iter()
+            .any(|request| request["state"] == "open" && request["task_id"] == "c"),
+        "{status:#}"
+    );
     Ok(())
 }
 

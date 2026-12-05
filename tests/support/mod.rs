@@ -672,7 +672,15 @@ pub fn adapter() -> Result<()> {
                     "finding_resolutions":[]})
             }
         }
-        Some("review") if scenario == "review-measure-wrong" => {
+        Some("review") if scenario == "review-one-stuck" && request["task"]["id"] != "c" => {
+            json!({"status":"pass", "head":head, "summary":"Fine", "findings":[], "finding_resolutions":[]})
+        }
+        Some("review")
+            if matches!(
+                scenario.as_str(),
+                "review-measure-wrong" | "review-one-stuck"
+            ) =>
+        {
             json!({"status":"changes_requested", "head":head, "summary":"The check misses it",
                 "findings":[{"acceptance_id":"AC-1","severity":"high","cause":"measure_wrong",
                     "location":request["task"]["owns"][0],
