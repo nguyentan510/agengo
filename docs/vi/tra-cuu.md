@@ -93,6 +93,8 @@ quality:
 
 ## Số liệu
 
+`agengo report ID` (thêm `--json`) liệt kê từng tiêu chí nghiệm thu của run và bằng chứng chứng minh nó. Tiêu chí có thể mang `check`: một lệnh trong `verify` của task, hoặc `manual`. Trạng thái là `machine_proven` khi lệnh đó đã pass do agengo chạy và task đã tích hợp, `manual_pending` với `manual`, `waived` khi bạn chấp nhận bằng lựa chọn C, và `unproven` trong các trường hợp còn lại (kể cả tiêu chí không có `check`). Các quyết định của điều phối viên được liệt kê sau cùng. Lệnh chỉ đọc cơ sở dữ liệu trạng thái.
+
 `agengo metrics ID` báo cáo một run; `agengo metrics --all` báo cáo mọi run trong cơ sở dữ liệu trạng thái. Cả hai chỉ đọc cơ sở dữ liệu trạng thái, không gọi agent nào. Thêm `--json` để lấy toàn bộ tài liệu JSON. Output dạng chữ in cùng các số liệu đó; với `metrics ID`, khối `[RELIABILITY]` nằm sau các dòng usage. Tỉ lệ nào bị lược khỏi JSON thì được in là `n/a`.
 
 `metrics ID --json` có các khoá `run_id`, `roles` (thời gian, số lượt và usage theo vai trò), `tasks` (số lượt build và review cùng usage theo đầu việc), `usage_total`, `additional_task_attempts` (số lượt build và review vượt quá lượt đầu tiên, theo từng đầu việc và vai trò) và `reliability`.

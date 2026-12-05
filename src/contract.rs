@@ -222,7 +222,7 @@ fn criteria(task: &Value) -> Result<Vec<Value>> {
         .enumerate()
         .map(|(index, item)| {
             let (id, message) = if item.is_object() {
-                fields(item, "acceptance item", &["id", "text", "refs"])?;
+                fields(item, "acceptance item", &["id", "text", "refs", "check"])?;
                 let id = text(&item["id"], "acceptance id")?;
                 identifier(id, "acceptance id")?;
                 (id.into(), text(&item["text"], "acceptance text")?)
@@ -244,9 +244,28 @@ fn criteria(task: &Value) -> Result<Vec<Value>> {
             if !array_or_empty(&refs).is_empty() {
                 criterion["refs"] = refs;
             }
+            if let Some(check) = item.get("check") {
+                criterion["check"] = acceptance_check(check, &id, &task["verify"])?;
+            }
             Ok(criterion)
         })
         .collect()
+}
+
+/// The `check` of an acceptance criterion: `"manual"`, or one of the task's
+/// own `verify` commands, so that the report can tie the criterion to the
+/// result agengo recorded for that command.
+fn acceptance_check(check: &Value, id: &str, verify: &Value) -> Result<Value> {
+    if check == "manual" {
+        return Ok(check.clone());
+    }
+    strings(check, "acceptance check", true).map_err(|_| {
+        anyhow!("check of {id} must be \"manual\" or one of the task's verify commands")
+    })?;
+    if !array_or_empty(verify).contains(check) {
+        bail!("check of {id} must be \"manual\" or one of the task's verify commands");
+    }
+    Ok(check.clone())
 }
 
 /// `FR-n` or `SC-n`, the spec items an acceptance criterion can check.

@@ -124,6 +124,7 @@ pub fn verify(engine: &Engine, path: &Path, commit: &str) -> Result<()> {
         id: id.into(),
         text: text.into(),
         refs: Vec::new(),
+        check: None,
     };
     let task = Task {
         id: QUALITY_TASK.into(),

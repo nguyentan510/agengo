@@ -92,7 +92,21 @@ pub enum Acceptance {
         /// criterion checks.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         refs: Vec<String>,
+        /// How the criterion is proven: one of the task's `verify` commands,
+        /// or `manual` for what only a person can check.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        check: Option<Check>,
     },
+}
+
+/// The proof of an acceptance criterion.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Check {
+    /// The literal `manual`: a person checks it.
+    Manual(String),
+    /// One of the task's `verify` commands.
+    Command(Argv),
 }
 
 /// An acceptance criterion with its resolved id.
@@ -102,6 +116,8 @@ pub struct Criterion {
     pub text: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<Check>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -416,11 +432,18 @@ impl Task {
                     id: format!("AC-{}", index + 1),
                     text: text.clone(),
                     refs: Vec::new(),
+                    check: None,
                 },
-                Acceptance::Item { id, text, refs } => Criterion {
+                Acceptance::Item {
+                    id,
+                    text,
+                    refs,
+                    check,
+                } => Criterion {
                     id: id.clone(),
                     text: text.clone(),
                     refs: refs.clone(),
+                    check: check.clone(),
                 },
             })
             .collect()
@@ -546,11 +569,13 @@ mod tests {
                     id: "AC-1".into(),
                     text: "Works".into(),
                     refs: Vec::new(),
+                    check: None,
                 },
                 Criterion {
                     id: "AC-X".into(),
                     text: "Fast".into(),
                     refs: Vec::new(),
+                    check: None,
                 },
             ]
         );

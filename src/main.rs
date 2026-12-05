@@ -23,6 +23,7 @@ mod platform;
 mod preflight;
 mod process;
 mod quality;
+mod report;
 mod sandbox;
 mod setup;
 mod spec;
@@ -88,6 +89,12 @@ enum Command {
         /// Seconds between two --watch reports.
         #[arg(long, value_name = "SECONDS", default_value = "10", value_parser = positive, requires = "watch")]
         interval: u64,
+    },
+    /// Show what proves each acceptance criterion of a run.
+    Report {
+        run_id: String,
+        #[arg(long)]
+        json: bool,
     },
     /// List decisions and replies awaiting action.
     Inbox {
@@ -557,6 +564,7 @@ fn run_command(repo: &Repo, command: Command) -> Result<i32> {
     let id = match &command {
         Command::Status { run_id, .. }
         | Command::Inbox { run_id, .. }
+        | Command::Report { run_id, .. }
         | Command::Metrics {
             run_id: Some(run_id),
             ..
@@ -584,6 +592,11 @@ fn run_command(repo: &Repo, command: Command) -> Result<i32> {
         Command::Status { json, .. } => {
             let transaction = store.0.unchecked_transaction()?;
             control::status(repo, &store, id, json)?;
+            transaction.commit()?;
+        }
+        Command::Report { json, .. } => {
+            let transaction = store.0.unchecked_transaction()?;
+            report::show(&store, id, json)?;
             transaction.commit()?;
         }
         Command::Inbox { json, .. } => {
