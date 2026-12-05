@@ -104,7 +104,7 @@ agengo spec .agengo/spec.yaml --decision "Không in hóa đơn"
 # [SPEC] … · ready to approve
 # Changed this round:
 #   + out_of_scope: Printed receipts
-# Command — agengo plan --spec .agengo/spec.yaml --approve-spec 3f9a2c71   (approve this version and draft the plan)
+# Command — agengo plan --spec .agengo/spec.yaml --approve-spec 3f9a2c71 --format yaml > .agengo/plans/<run-id>.yaml   (approve this version and draft the plan; the plan is printed, so save it)
 
 agengo plan --spec .agengo/spec.yaml --approve-spec 3f9a2c71 --format yaml > .agengo/plans/p1-sales.yaml
 ```

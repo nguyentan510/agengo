@@ -184,7 +184,27 @@ fn warn_about_coverage(plan: &Value, cwd: &std::path::Path) -> Result<()> {
             eprintln!("agengo: warning: {warning}");
         }
     }
+    if let Some(reference) = &typed.spec {
+        let spec = spec::load(&repo.root.join(&reference.path))?;
+        if let Some(note) = unplanned_note(&spec, &reference.stories, &reference.path) {
+            eprintln!("agengo: {note}");
+        }
+    }
     Ok(())
+}
+
+/// One line naming the spec stories this plan leaves out, and the command
+/// that plans them next.
+fn unplanned_note(spec: &Value, planned: &[String], path: &str) -> Option<String> {
+    let rest = spec::unplanned_stories(spec, planned);
+    if rest.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "not in this plan: {}. Plan them after this one is delivered with: agengo plan --spec {path} --stories {}",
+        rest.join(", "),
+        rest.join(",")
+    ))
 }
 
 /// The plan as a request for the user's approval, or as questions to answer.
@@ -352,6 +372,20 @@ fn settle_acceptance(draft: &mut Value, with_spec: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unplanned_note_names_the_stories_left_out() {
+        let spec = json!({"stories":[{"id":"US-1"},{"id":"US-2"}]});
+        let note = unplanned_note(&spec, &["US-1".to_owned()], ".agengo/spec.yaml");
+        assert_eq!(
+            note.as_deref(),
+            Some("not in this plan: US-2. Plan them after this one is delivered with: agengo plan --spec .agengo/spec.yaml --stories US-2")
+        );
+        assert_eq!(
+            unplanned_note(&spec, &["US-1".into(), "US-2".into()], "s"),
+            None
+        );
+    }
 
     #[test]
     fn the_planners_check_becomes_a_command_manual_or_nothing() {

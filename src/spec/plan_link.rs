@@ -159,6 +159,16 @@ pub fn assignment_view(store: &Store, run: &str, task: &Task) -> Result<Option<V
     Ok(Some(task_view(&spec, &stories, &refs)))
 }
 
+/// The spec's stories that a plan drafted from it leaves out: the plan
+/// names the stories it covers, the spec may hold more (for example P2).
+pub fn unplanned_stories(spec: &Value, planned: &[String]) -> Vec<String> {
+    array_or_empty(&spec["stories"])
+        .iter()
+        .map(|story| string_or_empty(&story["id"]).to_owned())
+        .filter(|id| !planned.contains(id))
+        .collect()
+}
+
 /// What a builder and reviewer see of the spec: the requirements the task
 /// refers to, plus the parts that bound all work.
 fn task_view(spec: &Value, stories: &[String], refs: &BTreeSet<String>) -> Value {
@@ -180,6 +190,16 @@ fn task_view(spec: &Value, stories: &[String], refs: &BTreeSet<String>) -> Value
 #[cfg(test)]
 mod view_tests {
     use super::*;
+
+    #[test]
+    fn unplanned_stories_lists_the_rest() {
+        let spec = json!({"stories":[{"id":"US-1"},{"id":"US-2"},{"id":"US-3"}]});
+        let planned = vec!["US-1".to_owned()];
+        assert_eq!(unplanned_stories(&spec, &planned), ["US-2", "US-3"]);
+        assert!(
+            unplanned_stories(&spec, &["US-1".into(), "US-2".into(), "US-3".into()]).is_empty()
+        );
+    }
 
     #[test]
     fn task_view_carries_assumptions_and_constraints() {

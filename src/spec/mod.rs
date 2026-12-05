@@ -854,7 +854,7 @@ fn report(spec: &Value, path: &Path, changes: Option<&[String]>, json: bool) -> 
     }
     if let Some(code) = code {
         println!("Command — agengo spec {file} --approve");
-        println!("Command — agengo plan --spec {file} --approve-spec {code}   (approve this version and draft the plan)");
+        println!("Command — agengo plan --spec {file} --approve-spec {code} --format yaml > .agengo/plans/<run-id>.yaml   (approve this version and draft the plan; the plan is printed, so save it)");
     }
     Ok(())
 }
