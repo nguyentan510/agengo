@@ -277,14 +277,12 @@ fn selection_check(
 /// Claude Code's sandbox and login, when it is installed.
 fn claude_checks(cwd: &Path, uses_claude: bool) -> Vec<(Level, String)> {
     use crate::sandbox::Support;
-    let status = run(
-        std::process::Command::new("claude")
-            .current_dir(cwd)
-            .args(["auth", "status"]),
-        None,
-        None,
-    )
-    .ok();
+    let mut auth_status = std::process::Command::new("claude");
+    auth_status.current_dir(cwd).args(["auth", "status"]);
+    if let Some(token) = crate::credentials::token_for_claude() {
+        auth_status.env(crate::credentials::AGENT_VARIABLE, token);
+    }
+    let status = run(&mut auth_status, None, None).ok();
     let sandbox = match crate::sandbox::claude_support(cwd) {
         Support::Enforced => (
             Level::Ok,
@@ -324,7 +322,35 @@ fn claude_checks(cwd: &Path, uses_claude: bool) -> Vec<(Level, String)> {
                 .into(),
         ),
     };
-    vec![sandbox, login]
+    vec![sandbox, token_check(), login]
+}
+
+/// Where the Claude token comes from (never its value).
+fn token_check() -> (Level, String) {
+    use crate::credentials::{self as c, Host, Source};
+    match c::current_source() {
+        Some(Source::AgentVariable) => (
+            Level::Ok,
+            format!("claude token: {} is set", c::AGENT_VARIABLE),
+        ),
+        Some(Source::Variable) => (
+            Level::Ok,
+            format!(
+                "claude token: {} is set; agengo passes it to Claude Code as {}",
+                c::TOKEN_VARIABLE,
+                c::AGENT_VARIABLE
+            ),
+        ),
+        Some(Source::File) => (
+            Level::Ok,
+            "claude token: found in the file `agengo auth claude` wrote; agengo passes it to Claude Code".into(),
+        ),
+        None if c::host() == Host::CloudVm => (Level::Warn, c::guidance(Host::CloudVm)),
+        None => (
+            Level::Ok,
+            "claude token: none set (fine when you use `/login`)".into(),
+        ),
+    }
 }
 
 /// agy's own settings file, where its permission rules live.
@@ -378,7 +404,11 @@ fn group_name(code: &str) -> &'static str {
         "environment" => "Machine",
         "git" | "git-identity" | "repository" | "working-tree" | "worktree-content" => "Git",
         "init-file" => "agengo files",
-        "agent-found" | "agent-selection" | "agent-login" | "api-key-in-environment" => "Agent",
+        "agent-found"
+        | "agent-selection"
+        | "agent-login"
+        | "agent-token"
+        | "api-key-in-environment" => "Agent",
         "sandbox" => "Sandbox",
         _ => "Other",
     }
@@ -405,6 +435,8 @@ fn code_for(text: &str) -> &'static str {
         "api-key-in-environment"
     } else if has("Windows program started through WSL interop") {
         "agent-is-windows-program"
+    } else if text.starts_with("claude token") || has("Claude token:") {
+        "agent-token"
     } else if has("logged in") || has("login") {
         "agent-login"
     } else if has("sandbox") {

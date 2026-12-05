@@ -35,6 +35,7 @@ agengo is one Rust binary (`src/main.rs` and the modules below) with no daemon. 
 | `init.rs` | `agengo init`: installs the skill, the `AGENTS.md` section, `.agengo/principles.md` and `.agengo/plans/` |
 | `detect.rs` | Guesses the project's stack and commands from files in its root, for the starting `principles.md` that `init` writes (suggestions, never facts) |
 | `offer.rs` | The yes/no questions `init` asks on a terminal (first commit, sandbox tools), and the check that holds back files that look like secrets |
+| `credentials.rs` | Where the Claude subscription token comes from: `AGENGO_CLAUDE_TOKEN` (mapped to `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code, because Claude Code Cloud drops that name), the private file `agengo auth claude` writes, and the Cloud-or-local host check |
 | `sandbox.rs` | Confining the agents: which agents have an OS sandbox agengo can switch on, the environment variables an agent is given, and wrapping a plan's own commands in bubblewrap (`--sandbox`, `sandbox:` in the config) |
 | `platform.rs` | Which environment agengo runs in (Linux, WSL2, container, macOS, Windows), how well it is supported and what to tell the user about it |
 | `preflight.rs` | What `init` checks before it writes anything: blocks and warnings, each with the command that fixes it |

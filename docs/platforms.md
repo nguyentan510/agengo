@@ -50,3 +50,12 @@ In Antigravity's Remote-WSL window the agent is a Linux `agy` that the IDE downl
 agengo does not trust that `bwrap` exists on `PATH`. It runs a command inside bubblewrap, and when that fails (it can on Ubuntu 24.04 if an AppArmor rule blocks unprivileged user namespaces) it reports the sandbox as unavailable, with bubblewrap's own message.
 
 Measurements behind this page (sandbox, speed, agent behaviour in WSL2) are in [the WSL2 trial](design/wsl2-trial.md).
+
+## Claude token
+
+Claude Code can use a subscription token from `claude setup-token` instead of `/login`. Where to put it depends on the host; agengo never prints the value, so rotate the token if it leaks.
+
+- **Claude Code Cloud.** The platform removes `CLAUDE_CODE_OAUTH_TOKEN` from a session's shell, so declaring that name does nothing. Add the token to the environment's variables as `AGENGO_CLAUDE_TOKEN`. agengo gives it to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN` (also inside the sandbox) and `--auth subscription` keeps it, because it only removes API keys. Install the sandbox tools with `agengo setup --apply` as on any Linux machine.
+- **WSL2, Linux, macOS.** Run `agengo auth claude` and paste the token. It is written to `~/.config/agengo/env` with mode 600, and a line in `~/.bashrc` (`~/.zshrc` for zsh) loads it. agengo reads the file itself, so it works before you open a new shell. Keep the repository in the Linux home folder, not under `/mnt/c`, which is slow.
+
+`agengo doctor` reports which of these is in use (`agent-token`).
