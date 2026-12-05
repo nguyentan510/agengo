@@ -175,6 +175,7 @@ const PROGRESS_LISTED: usize = 8;
 /// an agent crash, a timeout, or a reply that breaks the contract.
 fn incident_blocker(role: Role) -> Blocker {
     Blocker::decision(format!("Retry the {} attempt; add guidance with --note if needed.", role.as_str()))
+        .incident()
         .alternative("Approve a revised plan if the problem comes from the scope, the checks or the environment.")
         .reason("The previous attempt failed for a technical reason (agent error, timeout or a reply that breaks the contract). See status --json for details.")
 }
@@ -355,6 +356,9 @@ impl<'a> Engine<'a> {
                     "Changing commitments must be recorded in the plan."
                 }));
                 detail["options"] = json!([{"id":"A","label":a},{"id":"B","label":b}]);
+                if blocker.is_some_and(|blocker| blocker.incident) {
+                    detail["incident"] = json!(true);
+                }
                 detail["response"] = json!("Choose A with guidance, or B with a new plan.");
                 "decision"
             }

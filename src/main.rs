@@ -70,6 +70,11 @@ enum Command {
         /// (claude, codex, agy or a custom adapter path).
         #[arg(long, conflicts_with = "task")]
         agent: Option<String>,
+        /// First answer A ("try again") to every open request about a
+        /// technical failure (agent crash, timeout, a reply that broke the
+        /// contract), for example after the network or the login is back.
+        #[arg(long, conflicts_with = "task")]
+        retry_incidents: bool,
     },
     /// Show plan, tasks and evidence.
     Status {
@@ -578,8 +583,11 @@ fn run_command(repo: &Repo, command: Command) -> Result<i32> {
             transaction.commit()?;
         }
         Command::Resume {
-            task: None, agent, ..
-        } => return resume_command(repo, &store, id, agent.as_deref()),
+            task: None,
+            agent,
+            retry_incidents,
+            ..
+        } => return resume_command(repo, &store, id, agent.as_deref(), retry_incidents),
         Command::Resume {
             task: Some(task), ..
         } => pause_command(&store, id, &task, false)?,
@@ -630,7 +638,13 @@ fn pause_command(store: &Store, id: &str, task: &str, paused: bool) -> Result<()
 }
 
 /// Continue a run, with `--agent` switching the agent it uses from here on.
-fn resume_command(repo: &Repo, store: &Store, id: &str, agent: Option<&str>) -> Result<i32> {
+fn resume_command(
+    repo: &Repo,
+    store: &Store,
+    id: &str,
+    agent: Option<&str>,
+    retry_incidents: bool,
+) -> Result<i32> {
     let _lock = store::lock(&repo.data, id)?;
     let stored = store.run(id)?["agent"].as_str().map(str::to_owned);
     if let Some(flag) = agent {
@@ -650,6 +664,16 @@ fn resume_command(repo: &Repo, store: &Store, id: &str, agent: Option<&str>) -> 
         if let Some(note) = driver::resume_note(id, stored.as_deref(), &name) {
             eprintln!("{note}");
         }
+    }
+    if retry_incidents {
+        let answered = control::retry_incidents(
+            store,
+            id,
+            "Retry after a technical failure (resume --retry-incidents).",
+        )?;
+        eprintln!(
+            "agengo: answered A (try again) to {answered} request(s) about technical failures"
+        );
     }
     Ok(if engine::Engine::new(repo, store, id)?.execute()? {
         0
