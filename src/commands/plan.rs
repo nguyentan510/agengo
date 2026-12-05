@@ -78,7 +78,31 @@ fn draft_with_agent(args: &Plan, cwd: &std::path::Path) -> Result<Value> {
     if let Some(summary) = invocation.usage.as_ref().and_then(usage::describe_call) {
         eprintln!("agengo: plan drafting used {summary}");
     }
-    finish_draft(invocation.reply?, from_spec)
+    let first = invocation.reply?;
+    match finish_draft(first.clone(), from_spec.as_ref()) {
+        Ok(plan) => Ok(plan),
+        Err(error) => {
+            // One more try with the validator's message, as a person would
+            // do, instead of throwing the whole draft away.
+            eprintln!(
+                "agengo: the plan did not pass validation ({error:#}); asking the planner to fix exactly that"
+            );
+            request["repair"] = json!({"error":format!("{error:#}"),"previous":first});
+            let again = adapter::invoke_measured(
+                agent.as_deref(),
+                args.auth.into(),
+                &request,
+                &repo.root,
+                args.timeout,
+                &profile,
+                &config::load(&repo.root)?,
+            );
+            if let Some(summary) = again.usage.as_ref().and_then(usage::describe_call) {
+                eprintln!("agengo: the second plan draft used {summary}");
+            }
+            finish_draft(again.reply?, from_spec.as_ref())
+        }
+    }
 }
 
 /// Plan from an approved spec: add the spec's stories, and any earlier draft
@@ -135,8 +159,9 @@ fn request_from_goal(request: &mut Value, args: &Plan) -> Result<()> {
 /// Check the planner's reply and make it a plan. A draft that still asks is
 /// kept, so the next draft revises it instead of starting over; a complete
 /// one ends the exchange.
-fn finish_draft(mut draft: Value, from_spec: Option<SpecSource>) -> Result<Value> {
+fn finish_draft(mut draft: Value, from_spec: Option<&SpecSource>) -> Result<Value> {
     contract::validate_version(&draft)?;
+    contract::normalize_scope_paths(&mut draft);
     if let Some(questions) = draft.get("questions") {
         if !questions.is_array() {
             bail!("questions must be a list");
@@ -149,7 +174,7 @@ fn finish_draft(mut draft: Value, from_spec: Option<SpecSource>) -> Result<Value
     let Some(source) = from_spec else {
         return finished(draft);
     };
-    draft["spec"] = source.reference;
+    draft["spec"] = source.reference.clone();
     let complete = array_or_empty(&draft["questions"]).is_empty();
     let draft = finished(draft)?;
     let kept = if complete {
@@ -174,11 +199,24 @@ fn finished(draft: Value) -> Result<Value> {
 
 /// Warn about spec requirements the plan does not cover.
 fn warn_about_coverage(plan: &Value, cwd: &std::path::Path) -> Result<()> {
-    if !array_or_empty(&plan["questions"]).is_empty() || plan.get("spec").is_none() {
+    if !array_or_empty(&plan["questions"]).is_empty() {
         return Ok(());
     }
     let typed = plan::Plan::from_value(plan.clone())?;
     let repo = Repo::open(cwd)?;
+    let tracked = |path: &str| {
+        std::process::Command::new("git")
+            .args(["ls-files", "--error-unmatch", "--", path])
+            .current_dir(&repo.root)
+            .output()
+            .is_ok_and(|out| out.status.success())
+    };
+    for warning in spec::lint_order(&typed, &tracked) {
+        eprintln!("agengo: warning: {warning}");
+    }
+    if plan.get("spec").is_none() {
+        return Ok(());
+    }
     if let Some((_, warnings)) = spec::coverage(&typed, &repo.root)? {
         for warning in warnings {
             eprintln!("agengo: warning: {warning}");

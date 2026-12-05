@@ -207,6 +207,10 @@ fn main() -> Result<()> {
             go_does_the_next_step_and_stops_at_each_approval,
         ),
         ("spec_depth_sets_the_limits", spec_depth_sets_the_limits),
+        (
+            "a_planner_slash_is_trimmed_and_an_invalid_draft_is_repaired_once",
+            a_planner_slash_is_trimmed_and_an_invalid_draft_is_repaired_once,
+        ),
         ("plan_from_spec_is_traced", plan_from_spec_is_traced),
         ("principles_reach_the_agents", principles_reach_the_agents),
         (
@@ -2606,6 +2610,26 @@ fn approved_spec(repo: &RepoFixture) -> Result<()> {
         serde_json::to_vec_pretty(&spec)?,
     )?;
     repo.cli(0, &["spec", "spec.yaml", "--approve"])?;
+    Ok(())
+}
+
+fn a_planner_slash_is_trimmed_and_an_invalid_draft_is_repaired_once() -> Result<()> {
+    let adapter = env::current_exe()?;
+    let agent = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+    // `out/` is accepted as `out` without a second planner call.
+    let slash = RepoFixture::new("slash")?;
+    approved_spec(&slash)?;
+    let draft: Value =
+        serde_json::from_str(&slash.cli(0, &["plan", "--spec", "spec.yaml", "--agent", agent])?)?;
+    assert_eq!(draft["tasks"][0]["owns"], json!(["out"]));
+    // An invalid first draft is sent back with the error and fixed.
+    let repair = RepoFixture::new("repair")?;
+    approved_spec(&repair)?;
+    let draft: Value =
+        serde_json::from_str(&repair.cli(0, &["plan", "--spec", "spec.yaml", "--agent", agent])?)?;
+    assert_eq!(draft["tasks"][0]["owns"], json!(["out/a.txt"]));
     Ok(())
 }
 

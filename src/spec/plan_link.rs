@@ -187,9 +187,160 @@ fn task_view(spec: &Value, stories: &[String], refs: &BTreeSet<String>) -> Value
     })
 }
 
+/// Rule C5 (a warning): a command that uses a file which only a task it does
+/// not wait for creates. `integration_verify` runs after **every** task is
+/// merged, so a path owned by one task fails until that task has landed
+/// unless every other task depends on it (or the file is already in the
+/// repository, which `tracked` tells). A task's own `verify` has the same
+/// problem with a path owned by a task it does not depend on.
+pub fn lint_order(plan: &Plan, tracked: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let index: std::collections::BTreeMap<&str, &crate::plan::Task> = plan
+        .tasks
+        .iter()
+        .map(|task| (task.id.as_str(), task))
+        .collect();
+    let ancestors = |id: &str| -> BTreeSet<String> {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![id.to_owned()];
+        while let Some(next) = stack.pop() {
+            for dep in index
+                .get(next.as_str())
+                .map(|t| &t.depends)
+                .into_iter()
+                .flatten()
+            {
+                if seen.insert(dep.clone()) {
+                    stack.push(dep.clone());
+                }
+            }
+        }
+        seen
+    };
+    let mut warnings = Vec::new();
+    let path_of = |token: &str| -> Option<String> {
+        let token = token.strip_prefix("./").unwrap_or(token);
+        // Only what looks like a file: `npm test` must not match a `test` directory.
+        (!token.starts_with('-')
+            && !token.contains("://")
+            && (token.contains('/') || token.contains('.')))
+        .then(|| token.to_owned())
+    };
+    // Owners of a path, other than the tasks in `except`.
+    let owners = |path: &str, except: &BTreeSet<String>| -> Vec<&str> {
+        plan.tasks
+            .iter()
+            .filter(|task| !except.contains(&task.id) && crate::contract::owns(path, &task.owns))
+            .map(|task| task.id.as_str())
+            .collect()
+    };
+    for command in &plan.integration_verify {
+        for token in command.iter().skip(1).filter_map(|token| path_of(token)) {
+            let all: BTreeSet<String> = BTreeSet::new();
+            let owning = owners(&token, &all);
+            if owning.is_empty() || tracked(&token) {
+                continue;
+            }
+            // Fine when one owner is an ancestor of every other task.
+            let first_for_all = owning.iter().any(|owner| {
+                plan.tasks
+                    .iter()
+                    .filter(|task| task.id != *owner)
+                    .all(|task| ancestors(&task.id).contains(*owner))
+            });
+            if !first_for_all {
+                warnings.push(format!(
+                    "C5: integration_verify runs `{}`, which uses {token} (owned by {}); it runs after every task is merged, so it fails until then. Move it to final_verify, or make every other task depend on {}",
+                    command.join(" "),
+                    owning.join(", "),
+                    owning.join(" or ")
+                ));
+            }
+        }
+    }
+    for task in &plan.tasks {
+        let mut except = ancestors(&task.id);
+        except.insert(task.id.clone());
+        for command in &task.verify {
+            for token in command.iter().skip(1).filter_map(|token| path_of(token)) {
+                let owning = owners(&token, &except);
+                if !owning.is_empty()
+                    && !crate::contract::owns(&token, &task.owns)
+                    && !tracked(&token)
+                {
+                    warnings.push(format!(
+                        "C5: {}'s verify runs `{}`, which uses {token} (owned by {}, which {} does not depend on)",
+                        task.id,
+                        command.join(" "),
+                        owning.join(", "),
+                        task.id
+                    ));
+                }
+            }
+        }
+    }
+    warnings
+}
+
 #[cfg(test)]
 mod view_tests {
     use super::*;
+
+    fn lint_plan(depends_t1: &[&str], integration: Vec<&str>) -> Plan {
+        let task = |id: &str, owns: &str, depends: &[&str], verify: Vec<&str>| {
+            json!({"id":id,"title":id,"goal":id,"depends":depends,"owns":[owns],
+                "acceptance":["works"],"verify":[verify]})
+        };
+        Plan::from_value(
+            crate::contract::validate_plan(json!({
+                "schema_version":1,"goal":"g",
+                "tasks":[
+                    task("T1","bin",depends_t1,vec!["node","--test","bin"]),
+                    task("T2","samples",&["T1"],vec!["node","--test","samples"]),
+                ],
+                "integration_verify":[integration],
+                "final_verify":[["node","--test"]]
+            }))
+            .expect("plan"),
+        )
+        .expect("typed plan")
+    }
+
+    #[test]
+    fn integration_verify_using_a_later_tasks_file_is_flagged() {
+        // The invoice case: T1 runs after T1 merges, but the file is T2's.
+        let plan = lint_plan(&[], vec!["node", "bin/invoice.js", "samples/orders.csv"]);
+        let warnings = lint_order(&plan, &|_| false);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with("C5:") && warnings[0].contains("samples/orders.csv"));
+    }
+
+    #[test]
+    fn integration_verify_is_fine_when_the_file_is_tracked_or_belongs_to_the_first_task() {
+        let plan = lint_plan(&[], vec!["node", "bin/invoice.js"]);
+        assert!(lint_order(&plan, &|_| false).is_empty());
+        let late = lint_plan(&[], vec!["node", "samples/orders.csv"]);
+        assert!(lint_order(&late, &|path| path.starts_with("samples")).is_empty());
+    }
+
+    #[test]
+    fn a_tasks_verify_using_a_file_of_a_task_it_does_not_wait_for_is_flagged() {
+        let plan = Plan::from_value(
+            crate::contract::validate_plan(json!({
+                "schema_version":1,"goal":"g",
+                "tasks":[
+                    {"id":"T1","title":"a","goal":"a","owns":["lib"],"acceptance":["x"],
+                     "verify":[["node","--test","tests/b.test.js"]]},
+                    {"id":"T2","title":"b","goal":"b","owns":["tests"],"acceptance":["x"],
+                     "verify":[["node","--test","tests"]]}],
+                "final_verify":[["node","--test"]]
+            }))
+            .expect("plan"),
+        )
+        .expect("typed plan");
+        let warnings = lint_order(&plan, &|_| false);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].starts_with("C5: T1"));
+    }
 
     #[test]
     fn unplanned_stories_lists_the_rest() {

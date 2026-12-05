@@ -189,6 +189,40 @@ pub fn scope_path(path: &str) -> Result<()> {
     }
     Ok(())
 }
+/// Drop the slash a planner writes after a directory (`web/lib/` for
+/// `web/lib`) from every scope path of a drafted plan: `owns`, `refs` and
+/// `quality.ignore_paths`. Only a trailing `/` on a longer path is removed; any
+/// other mistake is left for `validate_plan` to report. Plans a person writes
+/// are not touched, so they keep getting the strict error.
+pub fn normalize_scope_paths(draft: &mut Value) {
+    fn trim(list: &mut Value) {
+        for item in list.as_array_mut().into_iter().flatten() {
+            if let Some(path) = item.as_str() {
+                let trimmed = path.trim_end_matches('/');
+                if !trimmed.is_empty() && trimmed.len() != path.len() {
+                    *item = Value::String(trimmed.to_owned());
+                }
+            }
+        }
+    }
+    fn walk(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                for (key, inner) in map.iter_mut() {
+                    if matches!(key.as_str(), "owns" | "refs" | "ignore_paths") {
+                        trim(inner);
+                    } else {
+                        walk(inner);
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    walk(draft);
+}
+
 /// Whether `path` equals one of `scopes` or lies below one of them.
 pub fn owns<S: AsRef<str>>(path: &str, scopes: &[S]) -> bool {
     scopes.iter().any(|scope| {
@@ -649,6 +683,25 @@ pub fn load_plan(path: &Path) -> Result<Plan> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trailing_slash_is_trimmed_from_drafted_scope_paths_only() {
+        let mut draft = json!({
+            "tasks":[{"owns":["web/lib/","web//","/","src/a.js"],
+                "acceptance":[{"refs":["FR-1"]}],
+                "related_to":[{"refs":["docs/"]}]}],
+            "quality":{"ignore_paths":["dist/"]}});
+        normalize_scope_paths(&mut draft);
+        assert_eq!(
+            draft["tasks"][0]["owns"],
+            json!(["web/lib", "web", "/", "src/a.js"])
+        );
+        assert_eq!(draft["tasks"][0]["acceptance"][0]["refs"], json!(["FR-1"]));
+        assert_eq!(draft["tasks"][0]["related_to"][0]["refs"], json!(["docs"]));
+        assert_eq!(draft["quality"]["ignore_paths"], json!(["dist"]));
+        // A hand-written path stays strict.
+        assert!(scope_path("web/lib/").is_err());
+    }
 
     #[test]
     fn duplicate_mode_defaults_to_warn_and_maps_legacy_booleans() -> Result<()> {

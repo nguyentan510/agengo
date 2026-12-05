@@ -507,6 +507,25 @@ fn plan_draft(request: &Value, scenario: &str) -> Result<Value> {
         acceptance.push(json!({"id":"AC-2","text":"Stock drops","refs":["FR-2"]}));
     }
     acceptance.push(json!({"id":"AC-3","text":"File is present","refs":[]}));
+    // `slash`: the planner writes a directory with a trailing slash.
+    // `repair`: the first draft is invalid; the second must come with the
+    // validator's message and the first draft.
+    let owns = match scenario {
+        "slash" => "out/",
+        "repair" if request["repair"].is_null() => "../escape",
+        "repair" => {
+            ensure!(
+                request["repair"]["error"]
+                    .as_str()
+                    .is_some_and(|error| error.contains("invalid repository-relative path"))
+                    && request["repair"]["previous"]["tasks"][0]["id"] == "a",
+                "the repair request must carry the error and the first draft: {}",
+                request["repair"]
+            );
+            "out/a.txt"
+        }
+        _ => "out/a.txt",
+    };
     Ok(json!({
         "goal":"Shop sales", "setup":[], "integration_verify":[], "final_verify":[["true"]],
         "questions":questions,
@@ -514,7 +533,7 @@ fn plan_draft(request: &Value, scenario: &str) -> Result<Value> {
             {"text":"Sales are kept in a local file","impact":"medium","if_wrong":"Storage moves to a database"},
             {"text":"File names use lower case","impact":"low","if_wrong":"Rename the files"}],
         "tasks":[{"id":"a", "title":"Sales", "goal":"Create out/a.txt", "depends":[],
-            "owns":["out/a.txt"], "acceptance":acceptance, "setup":[],
+            "owns":[owns], "acceptance":acceptance, "setup":[],
             "verify":[["test","-s","out/a.txt"]], "dependency_context":[], "related_to":[]}],
     }))
 }

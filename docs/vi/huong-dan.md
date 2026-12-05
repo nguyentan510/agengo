@@ -96,6 +96,7 @@ Planner chỉ thấy các story được chọn và yêu cầu của chúng, cù
 | C2 | Mọi yêu cầu của các story được chọn đều nằm trong `refs` của ít nhất một tiêu chí nghiệm thu | lỗi |
 | C3 | Một ref trỏ tới yêu cầu của story khác | cảnh báo |
 | C4 | Một tiêu chí nghiệm thu không có `refs` | cảnh báo |
+| C5 | Một lệnh dùng tệp mà chỉ một đầu việc nó không chờ mới tạo ra: trong `integration_verify` (chạy sau mọi đầu việc) hoặc trong `verify` của một đầu việc. Tệp đã có sẵn trong repo không bị báo; kiểm tra này không cần spec | cảnh báo |
 
 Khi có spec, planner tự quyết các chuyện kỹ thuật và cách kiểm tra. Nếu một phần kết quả không thể kiểm tra ở nơi agent chạy (ví dụ chương trình Windows dựng trên Linux), kế hoạch tự động kiểm tra những gì kiểm được, và mục tiêu của đầu việc ghi rõ bạn phải tự kiểm tra gì bằng tay. Planner chỉ hỏi khi câu trả lời làm đổi thứ bạn nhận được hoặc cách chấm tiêu chí thành công. Nếu bản nháp vẫn còn `questions`, `plan --spec` in bản nháp, liệt kê câu hỏi ra stderr kèm bước tiếp theo, và thoát với mã `2`; `agengo run` không chạy bản nháp như vậy. Hãy ghi câu trả lời vào spec, để spec đã duyệt vẫn là nơi duy nhất lưu các quyết định:
 

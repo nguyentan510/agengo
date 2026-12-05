@@ -97,6 +97,7 @@ The planner sees only the chosen stories and their requirements, plus the succes
 | C2 | Every requirement of the chosen stories is in the refs of at least one acceptance criterion | error |
 | C3 | A ref names a requirement of another story | warning |
 | C4 | An acceptance criterion has no refs | warning |
+| C5 | A command uses a file that only a task it does not wait for creates: in `integration_verify` (which runs after every task) or in a task's `verify`. Files already in the repository are not flagged; this check needs no spec | warning |
 
 With a spec, the planner decides technical and verification matters itself. When part of the result cannot be checked where the agents run (a Windows program built on Linux, for example), the plan checks automatically what it can and the task's goal says what you must check by hand. It asks only when the answer would change what you get or how the success criteria are judged. If a draft still has `questions`, `plan --spec` prints the draft, lists the questions on stderr with the next step, and exits with code `2`; `agengo run` refuses such a draft. Record the answer in the spec, so the approved spec stays the one place where decisions live:
 
