@@ -526,7 +526,8 @@ pub fn adapter() -> Result<()> {
         let marker = PathBuf::from(marker);
         let release = with_suffix(&marker, ".release");
         if !release.exists() {
-            fs::write(&marker, "")?;
+            // The pid lets a test check that agengo stopped this process.
+            fs::write(&marker, std::process::id().to_string())?;
             let started = Instant::now();
             while !release.exists() && started.elapsed() < Duration::from_secs(120) {
                 thread::sleep(Duration::from_millis(50));

@@ -39,7 +39,7 @@ In Antigravity's Remote-WSL window the agent is a Linux `agy` that the IDE downl
 
 **PATH.** WSL appends the Windows folders to `PATH`, so a Windows `agengo`, `claude`, `codex` or `agy` can come before the Linux one. `agengo doctor` warns when that happens. Install the Linux version inside Ubuntu and put its folder first in `~/.profile`, for example `export PATH="$HOME/.npm-global/bin:$HOME/.gemini/bin:$PATH"` (`~/.npm-global/bin` for npm global installs, `~/.gemini/bin` for the `agy` that Antigravity downloads). Open a new terminal and check with `command -v agengo` that the path is under `/home/`, not `/mnt/c/`.
 
-**Long runs.** A run takes minutes, and closing the terminal sends SIGHUP to everything it started, `nohup` included in some setups, which stops the run. Start it in `tmux` (`tmux new -s run`, then `agengo run ...`, detach with Ctrl-b d) or with `setsid agengo run ... > run.log 2>&1 < /dev/null &`. If a run was interrupted anyway, `agengo status` shows it as interrupted and `agengo resume` continues from the last finished step.
+**Long runs.** A run takes minutes, and closing the terminal sends SIGHUP to everything it started, `nohup` included in some setups. agengo stops its agents and exits when it gets SIGHUP or SIGTERM, so the run is interrupted but not lost; `agengo resume` continues it. To keep it going without the terminal, start it in `tmux` (`tmux new -s run`, then `agengo run ...`, detach with Ctrl-b d) or with `setsid agengo run ... > run.log 2>&1 < /dev/null &`. If a run was interrupted anyway, `agengo status` shows it as interrupted and `agengo resume` continues from the last finished step.
 
 ## Dev containers
 

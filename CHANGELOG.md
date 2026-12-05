@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- **Closing the terminal or stopping the service now stops the run cleanly.** `SIGTERM` and `SIGHUP` (an ssh session that drops, `systemctl stop`, a closed terminal) are handled like Ctrl+C: agengo stops the agents it started, exits with code 130 and `agengo resume` continues. Before, only Ctrl+C was handled, and the agents kept running (and spending tokens) after agengo was gone.
+
 ### Changed
 - **`setup` is skipped when it has nothing to prepare.** At integration and in the final checks, `setup` runs only if at least one of the step's commands has to run; when every command was reused (see the entry below), the worktree is not prepared. A step with a command that has to run still runs `setup` first, as before, and the Builder, verify and Reviewer worktrees are unchanged.
 - **A check that already passed is not run again on the same files.** At integration and in the final checks, a `verify`, `integration_verify`, `final_verify` or `quality.checks` command that already passed in the run on exactly the same files (same Git tree, same `setup`) is recorded as an attempt with state `reused` and `result.reused_from` pointing at the run that proved it, instead of running again. This is the case for a task built on the current tip when it is integrated, and for `final_verify` commands that `integration_verify` already ran on the last integrated tree. The first verify of every build, and the checks run after you act on an `action` request, always run. A failed or timed-out check is never reused, and a run started before this change reuses nothing. Checks must give the same answer for the same files.
