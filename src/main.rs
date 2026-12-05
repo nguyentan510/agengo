@@ -66,6 +66,9 @@ enum Command {
         idea: Option<String>,
         #[arg(long)]
         agent: Option<String>,
+        /// Print the step as JSON (the spec's own JSON while the spec is open), for a coding agent to read.
+        #[arg(long)]
+        json: bool,
     },
     /// Validate a plan or draft one from a goal or existing plan.
     Plan(Plan),
@@ -439,7 +442,7 @@ fn execution(cli: Cli) -> Result<i32> {
     let cwd = &cli.repo;
     match cli.command {
         Command::Spec(args) => spec_command(cwd, args),
-        Command::Go { idea, agent } => commands::go::go(cwd, idea, agent),
+        Command::Go { idea, agent, json } => commands::go::go(cwd, idea, agent, json),
         Command::Plan(args) => commands::plan::plan(args, cwd),
         Command::Doctor { json, verbose } => Ok(if doctor::report(cwd, json, verbose)? {
             0

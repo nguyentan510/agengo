@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- **`agengo go [IDEA]`: one entry point for the two phases.** It looks at where the repository is (no spec, an unapproved spec, an approved spec without a plan, a plan without a run, a run) and does or prints only the next step. With an idea and no spec it starts `agengo spec`; every later step is printed as a `Command —` line, so approvals, the spec digest and every invariant stay exactly as they are.
+- **`agengo go [IDEA]`: one entry point for the two phases.** It looks at where the repository is (no spec, an unapproved spec, an approved spec without a plan, a plan without a run, a run) and does or prints only the next step. With an idea and no spec it starts `agengo spec`; `--json` reports the stage for a coding agent, and the skill mentions it; every later step is printed as a `Command —` line, so approvals, the spec digest and every invariant stay exactly as they are.
 - **`agengo inbox ID --next`** shows only the request to answer first (`--json` gives `{run_id, next, resume_command}`).
 
 ### Changed

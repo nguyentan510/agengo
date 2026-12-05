@@ -136,6 +136,8 @@ git log --oneline main..agengo/demo                      # xem kết quả trư�
 
 <img src="assets/demo-terminal.png" alt="Output thật của agengo sau một lần chạy với Claude Code" width="100%">
 
+Không chắc bước kế tiếp là gì? `agengo go` xem repo đang ở đâu rồi làm hoặc in đúng bước kế tiếp (`agengo go "app đặt lịch cho tiệm cắt tóc"` bắt đầu spec), dừng ở mỗi cổng duyệt; `agengo inbox demo --next` cho biết yêu cầu cần trả lời trước.
+
 Chưa có kế hoạch? Nhờ agent soạn nháp: `agengo plan --goal "Thêm API đăng nhập" --format yaml > .agengo/plans/p1-login.yaml`. Mới chỉ có ý tưởng? Chốt nó trước bằng `agengo spec --idea "app đặt lịch cho tiệm cắt tóc"` (ghi ra `.agengo/spec.yaml`), rồi soạn kế hoạch buộc phải phủ spec đó bằng `agengo plan --spec .agengo/spec.yaml` (xem [Làm rõ ý tưởng](docs/vi/huong-dan.md#làm-rõ-ý-tưởng)).
 
 Đặt tên mỗi run theo dạng `<giai-đoạn>-<phạm-vi>` (`p1-login`, `p2-voucher`) và đặt tên file kế hoạch theo run đó, để kế hoạch, nhánh `agengo/<run-id>` và các báo cáo dùng chung một tên.

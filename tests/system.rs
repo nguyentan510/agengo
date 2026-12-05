@@ -3259,6 +3259,9 @@ fn go_does_the_next_step_and_stops_at_each_approval() -> Result<()> {
     let agent = adapter
         .to_str()
         .context("test executable path is not UTF-8")?;
+    let report: Value = serde_json::from_str(&repo.cli(0, &["go", "--json"])?)?;
+    assert_eq!(report["stage"], "no_spec");
+    assert_eq!(report["phase"], "scope");
     let text = repo.cli(0, &["go"])?;
     assert!(
         text.contains("[GO] Step 1 of 2") && text.contains("agengo go \""),
