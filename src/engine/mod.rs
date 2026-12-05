@@ -154,11 +154,22 @@ pub fn progress(plan: &Plan, rows: &BTreeMap<String, Value>, held: &BTreeSet<Str
         ("Paused", held.iter().map(String::as_str).collect()),
     ] {
         if !ids.is_empty() {
-            result.push_str(&format!(" {label}: {}.", ids.join(", ")));
+            let more = ids.len().saturating_sub(PROGRESS_LISTED);
+            let shown = ids[..ids.len() - more].join(", ");
+            let tail = if more > 0 {
+                format!(" and {more} more")
+            } else {
+                String::new()
+            };
+            result.push_str(&format!(" {label}: {shown}{tail}."));
         }
     }
     result
 }
+
+/// Task ids named per group in a progress line; the rest are counted. A plan
+/// with hundreds of tasks would otherwise print every id at every milestone.
+const PROGRESS_LISTED: usize = 8;
 
 /// Decision offered when an assignment fails for a technical reason such as
 /// an agent crash, a timeout, or a reply that breaks the contract.
@@ -997,6 +1008,30 @@ mod tests {
         assert!(!can_start(b, "pending", &pending, &none, &idle));
         let done = states("integrated", "pending");
         assert!(can_start(b, "pending", &done, &none, &idle));
+    }
+
+    #[test]
+    fn a_progress_line_names_only_a_few_tasks_of_a_large_plan() {
+        let tasks: Vec<Value> = (0..200)
+            .map(|index| {
+                json!({"id":format!("t{index}"),"goal":"G","owns":[format!("out/t{index}.txt")],
+                    "depends":[],"acceptance":["x"],"verify":[["true"]]})
+            })
+            .collect();
+        let plan = json!({"schema_version":1,"goal":"g","final_verify":[["true"]],"tasks":tasks});
+        let plan = Plan::from_value(crate::contract::validate_plan(plan).unwrap()).unwrap();
+        let rows: BTreeMap<String, Value> = plan
+            .tasks
+            .iter()
+            .map(|task| (task.id.clone(), json!({"state":"pending"})))
+            .collect();
+        let line = progress(&plan, &rows, &BTreeSet::new());
+        assert!(
+            line.starts_with("Integrated 0/200 tasks. Ready: t0, t1"),
+            "{line}"
+        );
+        assert!(line.ends_with("and 192 more."), "{line}");
+        assert!(line.len() < 200, "{line}");
     }
 
     #[test]

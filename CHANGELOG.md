@@ -10,6 +10,9 @@
 - **Closing the terminal or stopping the service now stops the run cleanly.** `SIGTERM` and `SIGHUP` (an ssh session that drops, `systemctl stop`, a closed terminal) are handled like Ctrl+C: agengo stops the agents it started, exits with code 130 and `agengo resume` continues. Before, only Ctrl+C was handled, and the agents kept running (and spending tokens) after agengo was gone.
 - **Tasks whose `owns` differ only in letter case no longer run at the same time.** `Out/a.txt` and `out/a.txt` are one file on macOS, Windows and a WSL2 `/mnt/c` drive, so two tasks owning them would conflict at integration. The scheduler and the parallelism estimate behind `--jobs auto` now treat such scopes as overlapping. What a Builder may change is still compared exactly.
 
+### Changed
+- **Less noise and less growth in big runs, and a hint when the disk is full.** A progress line names at most 8 tasks per group and counts the rest (a 200-task plan printed every id at every milestone). A finding's `evidence` and `required_outcome` that go back to an agent are cut at 4,000 characters (the whole text stays in `status --json`), so a long finding no longer makes every later request bigger. When an error says the disk is full, agengo says how to free space and continue with `agengo resume`.
+
 ## 0.5.7 - 2026-12-04
 
 ### Changed
