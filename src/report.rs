@@ -62,6 +62,7 @@ pub fn build(store: &Store, id: &str, spec: Option<&Value>) -> Result<Value> {
         }
     }
     let intent = spec.map(|spec| intent(spec, &report));
+    let warnings = warnings(&report);
     let count = |status: &str| report.iter().filter(|row| row["status"] == status).count();
     Ok(json!({
         "run": id,
@@ -74,11 +75,49 @@ pub fn build(store: &Store, id: &str, spec: Option<&Value>) -> Result<Value> {
         },
         "criteria": report,
         "intent": intent,
+        "warnings": warnings,
         "decision_log": store.rows(
             "SELECT task_id,request_id,decided_by,choice,note FROM decision_log WHERE run_id=? ORDER BY id",
             &[&id],
         )?,
     }))
+}
+
+/// Signs that a criterion may not be measured: no `check`, or one command
+/// offered as the proof of several criteria of a task.
+fn warnings(criteria: &[Value]) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for row in criteria {
+        if row["status"] == "unproven" && row.get("check").is_none() {
+            warnings.push(format!(
+                "{} {} has no check: nothing shows it is met",
+                string_or_empty(&row["task"]),
+                string_or_empty(&row["criterion"])
+            ));
+        }
+    }
+    for (index, row) in criteria.iter().enumerate() {
+        let Some(check) = row.get("check") else {
+            continue;
+        };
+        let shared: Vec<&str> = criteria[index..]
+            .iter()
+            .filter(|other| other["task"] == row["task"] && other.get("check") == Some(check))
+            .map(|other| string_or_empty(&other["criterion"]))
+            .collect();
+        // Report each group once, from its first criterion.
+        let first = criteria[..index]
+            .iter()
+            .any(|other| other["task"] == row["task"] && other.get("check") == Some(check));
+        if shared.len() > 1 && !first {
+            warnings.push(format!(
+                "{} {} use the same check, so it cannot tell them apart",
+                string_or_empty(&row["task"]),
+                shared.join(", ")
+            ));
+        }
+    }
+    warnings
 }
 
 /// Each `done_when` statement of the spec with the status of the criteria
@@ -164,6 +203,9 @@ pub fn show(repo: &Repo, store: &Store, id: &str, json_output: bool) -> Result<(
             println!("    waived: {reason}");
         }
     }
+    for warning in report["warnings"].as_array().into_iter().flatten() {
+        println!("! {}", string_or_empty(warning));
+    }
     for row in report["intent"].as_array().into_iter().flatten() {
         println!(
             "- intent {} [{}] {}",
@@ -187,6 +229,20 @@ pub fn show(repo: &Repo, store: &Store, id: &str, json_output: bool) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warnings_name_criteria_without_a_check_and_checks_shared_by_several() {
+        let criteria = [
+            json!({"task":"a","criterion":"AC-1","status":"machine_proven","check":["t"]}),
+            json!({"task":"a","criterion":"AC-2","status":"machine_proven","check":["t"]}),
+            json!({"task":"a","criterion":"AC-3","status":"unproven"}),
+            json!({"task":"b","criterion":"AC-1","status":"machine_proven","check":["t"]}),
+        ];
+        let found = warnings(&criteria);
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found[0].contains("a AC-3 has no check"));
+        assert!(found[1].contains("a AC-1, AC-2 use the same check"));
+    }
 
     #[test]
     fn an_intent_is_as_proven_as_its_weakest_criterion() {
