@@ -2,13 +2,13 @@
 
 ## Unreleased
 
-## 0.6.0 - 2026-12-05
-
 ### Added
 - **`agengo run` and `agengo doctor` warn when the disk is too small for the worktrees.** On Linux and macOS, agengo compares the free space where agent worktrees go with the size of the committed files times `--jobs` plus one, and warns when it is less. This is a floor: builds and dependency installs need more, which agengo cannot know. Nothing is blocked. Windows is not checked yet.
 
 ### Changed
 - **A rate limit lowers the number of parallel attempts.** When an agent is refused with `429`, `rate_limit`, "too many requests" or "overloaded", agengo halves the number of attempts it runs at once (never below 1) for the rest of that run process, and says so. Several refusals within a minute count once. Network problems do not lower it. `resume` starts again from `--jobs`.
+
+## 0.6.0 - 2026-12-05
 
 ### Added
 - **A stuck review can end with a waiver (choice C).** When a review request names acceptance criteria (a review limit, a criterion that blocked twice, or a finding whose cause is not `product`), it also offers `agengo respond ID Y-xx --choice C --note "why they may stay unmet"`. agengo stores the reason in a new `waivers` table (listed as `waivers` in `status --json`), marks the open findings on those criteria `waived`, and reviews the task again with the criteria in `context.waived`; the Reviewer must still pass everything else. Only a person answers C, and there is no `--plan` with it. Older state databases get the new table when they are opened; nothing else in the schema changes.
