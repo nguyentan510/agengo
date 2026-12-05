@@ -123,6 +123,8 @@ final_verify: [["python3", "-m", "pytest", "-q"]]
 
 Chạy và theo dõi:
 
+Một tiêu chí cũng có thể là object gắn với một lệnh kiểm tra: `{id: A1, text: "…", check: ["python3", "-m", "pytest", "-q", "tests/test_greet.py"]}`. `check` là một lệnh trong `verify` của task, hoặc `manual`; `agengo report` sẽ hiện từng tiêu chí là `machine_proven` hoặc `manual_pending`.
+
 ```bash
 agengo init                                          # một lần cho mỗi repo: skill, .agengo/principles.md, .agengo/plans/
 agengo plan --file .agengo/plans/demo.yaml --brief   # kiểm tra kế hoạch, chưa gọi agent

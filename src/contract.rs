@@ -223,7 +223,15 @@ fn criteria(task: &Value) -> Result<Vec<Value>> {
         .map(|(index, item)| {
             let (id, message) = if item.is_object() {
                 fields(item, "acceptance item", &["id", "text", "refs", "check"])?;
-                let id = text(&item["id"], "acceptance id")?;
+                let id = text(
+                    &item["id"],
+                    &format!(
+                        "acceptance id of criterion {} in task {} (add e.g. `id: A{}`)",
+                        index + 1,
+                        task["id"].as_str().unwrap_or("?"),
+                        index + 1
+                    ),
+                )?;
                 identifier(id, "acceptance id")?;
                 (id.into(), text(&item["text"], "acceptance text")?)
             } else {

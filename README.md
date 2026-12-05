@@ -136,6 +136,8 @@ tasks:
 final_verify: [["python3", "-m", "pytest", "-q"]]
 ```
 
+A criterion can also be an object that ties it to a check: `{id: A1, text: "…", check: ["python3", "-m", "pytest", "-q", "tests/test_greet.py"]}`. `check` is one of the task's `verify` commands, or `manual`; `agengo report` then shows each criterion as `machine_proven` or `manual_pending` (see the [reference](docs/reference.md#metrics)).
+
 ```bash
 agengo init                                          # once per repository: skill, .agengo/principles.md, .agengo/plans/
 agengo plan --file .agengo/plans/demo.yaml --brief   # validate the plan without calling an agent
