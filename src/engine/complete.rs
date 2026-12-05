@@ -220,8 +220,11 @@ impl<'a> Engine<'a> {
         {
             bail!("action retry no longer targets the requested review commit");
         }
-        self.checks(
+        self.verify_checks(
             request.task.verify.iter(),
+            &self.setup_key(Some(&request.task)),
+            // The person acted so that the checks can run again: run them.
+            false,
             path,
             "action_verify",
             Some(request.task.id.as_str()),

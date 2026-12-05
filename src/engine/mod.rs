@@ -550,16 +550,67 @@ impl<'a> Engine<'a> {
         role: &str,
         task: Option<&str>,
     ) -> Result<()> {
+        self.run_checks(commands, path, role, task, &Value::Null, false)
+    }
+
+    /// The setup commands that prepare a worktree for `task`, as recorded
+    /// with its checks: a check result only carries over to a worktree
+    /// prepared the same way.
+    pub fn setup_key(&self, task: Option<&Task>) -> Value {
+        json!(self
+            .plan
+            .setup
+            .iter()
+            .chain(task.iter().flat_map(|task| &task.setup))
+            .collect::<Vec<_>>())
+    }
+
+    /// Run a task's or the run's checks after `setup`. With `reuse`, a
+    /// command that already passed in this run on exactly these files, after
+    /// the same setup, is not run again.
+    pub fn verify_checks<'b>(
+        &self,
+        commands: impl IntoIterator<Item = &'b Argv>,
+        setup: &Value,
+        reuse: bool,
+        path: &Path,
+        role: &str,
+        task: Option<&str>,
+    ) -> Result<()> {
+        self.run_checks(commands, path, role, task, setup, reuse)
+    }
+
+    fn run_checks<'b>(
+        &self,
+        commands: impl IntoIterator<Item = &'b Argv>,
+        path: &Path,
+        role: &str,
+        task: Option<&str>,
+        setup: &Value,
+        reuse: bool,
+    ) -> Result<()> {
         for command in commands {
             let key = id();
             let head = self.repo.sha_at("HEAD", path)?;
             let tree = self.repo.tree_at("HEAD", path)?;
-            self.attempt(
-                &key,
-                task,
-                role,
-                &json!({"command":command,"worktree":path,"head":head,"tree":tree}),
-            )?;
+            let mut request = json!({"command":command,"worktree":path,"head":head,"tree":tree});
+            if !setup.is_null() {
+                request["setup"] = setup.clone();
+            }
+            if reuse {
+                if let Some(earlier) =
+                    context::passed_before(self.store, self.id, command, &tree, setup)?
+                {
+                    self.attempt(&key, task, role, &request)?;
+                    self.store.atomic(|| {
+                        self.store
+                            .record_duration(&key, std::time::Duration::ZERO)?;
+                        self.result(&key, "reused", &json!({"exit":0,"reused_from":earlier}))
+                    })?;
+                    continue;
+                }
+            }
+            self.attempt(&key, task, role, &request)?;
             let started = Instant::now();
             // Setup commands keep the network (they install dependencies), also
             // when they run again on a candidate commit.

@@ -100,7 +100,14 @@ pub fn duplicate_audit(
 
 pub fn verify(engine: &Engine, path: &Path, commit: &str) -> Result<()> {
     let policy = engine.plan.quality();
-    engine.checks(&policy.checks, path, "quality_command", None)?;
+    engine.verify_checks(
+        &policy.checks,
+        &engine.setup_key(None),
+        true,
+        path,
+        "quality_command",
+        None,
+    )?;
     let base = string_or_empty(&engine.run["base"]);
     if policy.python_duplicates != DuplicateMode::Off {
         duplicate_audit(

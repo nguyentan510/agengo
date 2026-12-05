@@ -44,8 +44,10 @@ impl<'a> Engine<'a> {
                 "integration_setup",
                 Some(task_id),
             )?;
-            self.checks(
+            self.verify_checks(
                 task.verify.iter().chain(&self.plan.integration_verify),
+                &self.setup_key(Some(task)),
+                true,
                 &path,
                 "integration",
                 Some(task_id),
@@ -195,7 +197,14 @@ impl<'a> Engine<'a> {
         self.repo.worktree(&path, &commit, None)?;
         let verified = (|| -> Result<()> {
             self.checks(self.plan.setup.iter(), &path, "final_setup", None)?;
-            self.checks(self.plan.final_verify.iter(), &path, "final", None)?;
+            self.verify_checks(
+                self.plan.final_verify.iter(),
+                &self.setup_key(None),
+                true,
+                &path,
+                "final",
+                None,
+            )?;
             crate::quality::verify(self, &path, &commit)?;
             self.repo.snapshot(&path, &commit)?;
             if self.repo.current(&self.reference)?.as_deref() != Some(&commit) {
