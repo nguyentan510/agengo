@@ -276,17 +276,172 @@ pub(crate) fn init_command(
         output.warn(&findings);
     }
     let changes = init::install(&root, agents_md)?;
-    output.chosen_agent(&root);
     if json {
+        output.chosen_agent(&root);
         let steps = preflight::next_steps(&root, &environment);
         Output::print_json(true, &findings, &changes, &steps);
         return Ok(0);
     }
-    let next = output.print_done(&root, &changes);
-    if interactive() {
-        offer::first_commit(&root)?;
-        offer_sandbox_tools(&root, &environment)?;
+    if verbose {
+        output.chosen_agent(&root);
+        let next = output.print_done(&root, &changes);
+        if interactive() {
+            offer::first_commit(&root)?;
+            offer_sandbox_tools(&root, &environment)?;
+        }
+        output.print_next(next, preflight::next_steps(&root, &environment));
+        return Ok(0);
     }
-    output.print_next(next, preflight::next_steps(&root, &environment));
+    short(&root, &environment, &findings, &changes)?;
     Ok(0)
+}
+
+fn has_commit(root: &std::path::Path) -> bool {
+    process::run(
+        process::git_command()
+            .current_dir(root)
+            .args(["rev-parse", "--verify", "--quiet", "HEAD"]),
+        None,
+        None,
+    )
+    .is_ok_and(|o| o.status.success())
+}
+
+fn sandbox_tools_missing(root: &std::path::Path, environment: &platform::Environment) -> bool {
+    use platform::Environment;
+    matches!(
+        environment,
+        Environment::Linux | Environment::Wsl2(_) | Environment::Container
+    ) && ["bwrap", "socat"]
+        .into_iter()
+        .any(|program| process::resolve(std::ffi::OsStr::new(program), root).is_none())
+}
+
+/// The agent line, asking once when several are installed and a person can
+/// answer. The answer is stored like `agengo agent use NAME`.
+fn agent_line(root: &std::path::Path) -> (Option<String>, (&'static str, String)) {
+    use driver::Selection;
+    let installed = driver::installed(root);
+    let preferred = |names: &[String]| {
+        names
+            .iter()
+            .position(|n| Some(n.as_str()) == driver::host())
+            .or_else(|| names.iter().position(|n| n == driver::CLAUDE))
+            .unwrap_or(0)
+    };
+    match driver::selection(None, root) {
+        Ok(Selection::Chosen { name, .. }) => (Some(name.clone()), ("✓", format!("Agent      {name}"))),
+        Ok(Selection::Several(names)) => {
+            let default = preferred(&names);
+            if interactive() {
+                if let Ok(index) = offer::choose("Which agent should agengo use?", &names, default)
+                {
+                    let name = names[index].clone();
+                    if config::set_agent(root, Some(&name)).is_ok() {
+                        return (Some(name.clone()), ("✓", format!("Agent      {name}")));
+                    }
+                }
+            }
+            (
+                None,
+                (
+                    "✗",
+                    format!("Agent      run `agengo agent use {}` ({} installed)", names[default], names.join(", ")),
+                ),
+            )
+        }
+        Ok(Selection::Nothing) | Err(_) if installed.is_empty() => (
+            None,
+            (
+                "✗",
+                "Agent      none found: `npm install -g @anthropic-ai/claude-code`, then `agengo init`".to_owned(),
+            ),
+        ),
+        _ => (None, ("✗", "Agent      run `agengo agent use NAME`".to_owned())),
+    }
+}
+
+/// The short form: Files, Agent, what is missing to log in, and one next step.
+/// Each `✗` or `!` line carries one command; the rest is left to `doctor`.
+fn short(
+    root: &std::path::Path,
+    environment: &platform::Environment,
+    findings: &[preflight::Finding],
+    changes: &[(String, init::Change)],
+) -> Result<()> {
+    use credentials::Host;
+    let count = |label: &str| changes.iter().filter(|(_, c)| c.label() == label).count();
+    let (created, updated) = (count("created"), count("updated"));
+    let files = match (created, updated) {
+        (0, 0) => "up to date".to_owned(),
+        (c, 0) => format!("{c} created"),
+        (0, u) => format!("{u} updated"),
+        (c, u) => format!("{c} created, {u} updated"),
+    };
+    let mut status = vec![("✓", format!("Files      {files}"))];
+    if changes.iter().any(|(path, _)| path.ends_with(".bak")) {
+        status.push((
+            "!",
+            "Skill      yours was replaced; the old text is the .bak file".to_owned(),
+        ));
+    }
+    for found in findings {
+        match found.code {
+            "environment" if environment.tier() == 3 => status.push((
+                "!",
+                "Machine    native Windows is experimental: use WSL2 (`wsl --install -d Ubuntu-24.04`; docs/platforms.md)".to_owned(),
+            )),
+            "git-identity" => status.push((
+                "!",
+                "Git        run `git config --global user.name \"Your Name\"` and `git config --global user.email you@example.com`".to_owned(),
+            )),
+            "git-is-windows-program" => status.push(("!", found.text.clone())),
+            _ => {}
+        }
+    }
+    let (agent, line) = agent_line(root);
+    status.push(line);
+    if agent.as_deref() == Some(driver::CLAUDE) && credentials::current_source().is_none() {
+        if credentials::host() == Host::CloudVm {
+            status.push((
+                "!",
+                format!(
+                    "Token      add {} to this Environment (value from `claude setup-token`)",
+                    credentials::TOKEN_VARIABLE
+                ),
+            ));
+        } else if doctor::claude_login(root) == Some(false) {
+            status.push((
+                "✗",
+                "Login      run `claude`, then `/login` (or `agengo auth claude`)".to_owned(),
+            ));
+        }
+    }
+    if interactive() {
+        offer::first_commit(root)?;
+        offer_sandbox_tools(root, environment)?;
+    }
+    if !has_commit(root) {
+        status.push((
+            "!",
+            "Commit     git add -A && git commit -m \"Initial commit\"".to_owned(),
+        ));
+    }
+    if sandbox_tools_missing(root, environment) {
+        status.push((
+            "!",
+            "Sandbox    run `agengo setup --apply` (bubblewrap, socat)".to_owned(),
+        ));
+    }
+    status.sort_by_key(|(mark, _)| match *mark {
+        "✓" => 0,
+        "!" => 1,
+        _ => 2,
+    });
+    println!("agengo init · {}", root.display());
+    for (mark, text) in &status {
+        println!("  {mark} {text}");
+    }
+    println!("Next: agengo doctor (`git add .agengo` to share these files)");
+    Ok(())
 }
