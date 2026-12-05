@@ -30,6 +30,7 @@ agengo is one Rust binary (`src/main.rs` and the modules below) with no daemon. 
 | `frame.rs` | Reads `.agengo/frame.yaml`: what a person lets a conductor answer (`mode`, `limits`); `control.rs` enforces it for `respond --by conductor` |
 | `inbox.rs` | The decision inbox: requests as text or JSON, each with the command that answers it |
 | `report.rs` | `report ID`: what proves each acceptance criterion (its `check`, waivers, conductor decisions) |
+| `estimate.rs` | `run --estimate`: a cost range for a plan from what the repository's earlier integrated tasks cost as agents reported it (median and extremes or quartiles, per task and per criterion); never a price list |
 | `metrics.rs` | `metrics ID` and `metrics --all`, including the reliability figures |
 | `usage.rs` | Token and cost accounting for attempts, from Claude Code or from an adapter |
 | `init.rs` | `agengo init`: installs the skill, the `AGENTS.md` section, `.agengo/principles.md` and `.agengo/plans/` |
