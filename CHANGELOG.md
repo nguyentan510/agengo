@@ -21,6 +21,8 @@
 
 - **`agengo report` warns about criteria that may not be measured.** A criterion with no `check` is flagged, and so are criteria of one task that name the same command, since that command cannot tell them apart.
 
+- **The skill describes how a conductor works under a frame.** When `.agengo/frame.yaml` says `mode: delegate`, the installed skill tells the agent which review decisions it may answer and how, what it must never answer, and to finish with `agengo report` and a list of its own decisions.
+
 ### Changed
 - **A rate limit lowers the number of parallel attempts.** When an agent is refused with `429`, `rate_limit`, "too many requests" or "overloaded", agengo halves the number of attempts it runs at once (never below 1) for the rest of that run process, and says so. Several refusals within a minute count once. Network problems do not lower it. `resume` starts again from `--jobs`.
 - **A Reviewer finding now says why it exists, and some causes stop the task at once.** Each new finding carries a `cause`: `product` (the change does not meet the criterion), `measure_wrong` (the check does not measure what the criterion says), `requirement_wrong`, `infeasible` or `env` (the machine, not the work). An adapter that omits it gets `product`. A blocking finding with any other cause stops the task for a decision on that review, recommends revising the plan (choice B), and does not use `--review-limit`, because another build attempt cannot fix it. `metrics` shows `findings.by_cause`. See the [reference](docs/reference.md).

@@ -179,6 +179,30 @@ Never answer the spec's questions or approve the spec on the user's behalf.
    run ends or needs the user); `agengo metrics <run-id>` shows
    tokens and cost.
 
+## When the user has delegated review decisions
+
+Read `.agengo/frame.yaml`. Without it, or with `mode: supervise`, nothing is
+delegated: put every `Y-xx` to the user. With `mode: delegate` you act as the
+user's conductor for review decisions only:
+
+- Group the open requests (`agengo inbox ID --json`) and answer a `D-xx`
+  decision with `agengo respond ID D-xx --choice A|B --by conductor --note
+  "why"`. Choose A when another attempt can fix the finding. Choose B, with a
+  replacement `--plan`, when the finding says the criterion or its check is
+  wrong (`cause` is `measure_wrong`, `requirement_wrong` or `infeasible`). Keep
+  the spec link, every acceptance criterion and the files the plan owns; agengo
+  refuses a plan that drops one, and caps the replacements per task.
+- Never answer approvals, actions, information requests or choice C, and never
+  edit the spec. Those stay with the user, together with the intent ("what do
+  I see when it is done"), a hand check of what the machine cannot check, and
+  the merge.
+- When an answer is refused, do not look for another way around it: put the
+  request to the user with what agengo said.
+- Before you finish, run `agengo report ID` and tell the user in a few lines
+  what is `machine_proven`, what is `manual_pending` and needs their eyes,
+  what was `waived`, which warnings it printed, and every decision you made for
+  them (`decision_log`).
+
 ## If agengo fails
 
 Report the failure to the user and stop. Do not build the plan's tasks
