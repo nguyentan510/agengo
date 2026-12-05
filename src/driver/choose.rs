@@ -18,6 +18,8 @@ pub enum Source {
     Flag,
     Env,
     Config,
+    /// The choice kept for this clone only (never committed).
+    Local,
     /// The coding agent whose shell is running agengo.
     Host,
     OnlyOneInstalled,
@@ -29,6 +31,7 @@ impl Source {
             Self::Flag => "--agent",
             Self::Env => ENV,
             Self::Config => config::PATH,
+            Self::Local => "this clone's own choice",
             Self::Host => "the agent running this command",
             Self::OnlyOneInstalled => "the only agent installed",
         }
@@ -137,10 +140,61 @@ pub fn decide(
     }
 }
 
+fn local_file(root: &Path) -> Option<std::path::PathBuf> {
+    let output = crate::process::run(
+        crate::process::git_command().current_dir(root).args([
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ]),
+        None,
+        None,
+    )
+    .ok()
+    .filter(|output| output.status.success())?;
+    let dir = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    Some(Path::new(&dir).join("agengo").join("agent"))
+}
+
+/// The agent chosen for this clone only: it lives in the Git folder, which
+/// is never committed, so one person's choice cannot bind the team.
+pub fn local_agent(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(local_file(root)?).ok()?;
+    let name = text.trim();
+    (!name.is_empty() && name != AUTO).then(|| name.to_owned())
+}
+
+/// Keep `name` as this clone's agent (`None` removes it).
+pub fn set_local_agent(root: &Path, name: Option<&str>) -> Result<()> {
+    let path = local_file(root).ok_or_else(|| anyhow::anyhow!("not a Git repository"))?;
+    match name {
+        Some(name) => {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::write(&path, format!("{name}\n"))?;
+        }
+        None => {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    Ok(())
+}
+
 /// Look at the real flag, environment, configuration and PATH.
 pub fn selection(flag: Option<&str>, root: &Path) -> Result<Selection> {
     let configured = config::load(root)?.agent;
     let env = std::env::var(ENV).ok();
+    let named =
+        |value: Option<&str>| value.is_some_and(|v| !v.trim().is_empty() && v.trim() != AUTO);
+    if !named(flag) && !named(env.as_deref()) {
+        if let Some(name) = local_agent(root) {
+            return Ok(Selection::Chosen {
+                name,
+                source: Source::Local,
+            });
+        }
+    }
     Ok(decide(
         flag,
         env.as_deref(),
@@ -179,6 +233,8 @@ pub fn show(root: &Path) -> Result<()> {
 /// `agengo agent use NAME`: keep the choice in `.agengo/config.yaml`.
 /// `auto` removes it, so the only agent installed is used again.
 pub fn use_agent(root: &Path, name: &str) -> Result<()> {
+    // An explicit repository choice replaces this clone's own one.
+    set_local_agent(root, None)?;
     if name == AUTO {
         config::set_agent(root, None)?;
         println!(
@@ -397,5 +453,22 @@ mod tests {
             assert!(program(&name).is_some(), "{name}");
         }
         assert_eq!(program("./adapter"), None);
+    }
+
+    #[test]
+    fn a_clone_keeps_its_own_choice_in_the_git_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::process::Command::new("git")
+            .current_dir(dir.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        assert_eq!(local_agent(dir.path()), None);
+        set_local_agent(dir.path(), Some("codex")).unwrap();
+        assert_eq!(local_agent(dir.path()).as_deref(), Some("codex"));
+        assert!(dir.path().join(".git/agengo/agent").is_file());
+        assert!(!dir.path().join(".agengo").exists());
+        set_local_agent(dir.path(), None).unwrap();
+        assert_eq!(local_agent(dir.path()), None);
     }
 }
