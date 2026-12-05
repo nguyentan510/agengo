@@ -659,11 +659,16 @@ impl<'a> Engine<'a> {
                 self.warn_slow(task, command, elapsed)?;
             }
             if !success {
-                let message = format!(
+                let mut message = format!(
                     "check failed ({})\n{}",
                     json!(command),
                     context::last_chars(context::failure_text(&report), 1500)
                 );
+                if !crate::preflight::worktree_gaps(&self.repo.root).is_empty() {
+                    message.push_str(
+                        "\n(This repository has submodules or Git LFS files that agent worktrees do not contain; `agengo doctor` says how to add them to `setup`.)",
+                    );
+                }
                 if let Err(error) = result {
                     // Out of time is a limit of this machine or setting, not
                     // a defect the Builder can fix, so ask the person instead.

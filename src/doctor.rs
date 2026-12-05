@@ -141,6 +141,9 @@ fn checks(cwd: &Path) -> Vec<(Level, String)> {
             _ => out.push((Level::Ok, "working tree: clean".into())),
         }
         if let Some(top) = git(cwd, &["rev-parse", "--show-toplevel"]) {
+            for (_, warning) in crate::preflight::worktree_gaps(Path::new(&top)) {
+                out.push((Level::Warn, format!("worktrees: {warning}")));
+            }
             out.extend(init_files(cwd, Path::new(&top)));
         }
     }
@@ -370,7 +373,7 @@ fn agy_permission_check(settings: Option<&Path>) -> (Level, String) {
 fn group_name(code: &str) -> &'static str {
     match code {
         "environment" => "Machine",
-        "git" | "git-identity" | "repository" | "working-tree" => "Git",
+        "git" | "git-identity" | "repository" | "working-tree" | "worktree-content" => "Git",
         "init-file" => "agengo files",
         "agent-found" | "agent-selection" | "agent-login" | "api-key-in-environment" => "Agent",
         "sandbox" => "Sandbox",
@@ -393,6 +396,8 @@ fn code_for(text: &str) -> &'static str {
         "repository"
     } else if text.starts_with("working tree:") {
         "working-tree"
+    } else if text.starts_with("worktrees:") {
+        "worktree-content"
     } else if text.starts_with("ANTHROPIC_API_KEY") {
         "api-key-in-environment"
     } else if has("Windows program started through WSL interop") {
@@ -509,6 +514,10 @@ mod tests {
         assert_eq!(
             code_for("AGENTS.md: has no agengo section; run `agengo init` to add it"),
             "init-file"
+        );
+        assert_eq!(
+            code_for("worktrees: this repository has submodules"),
+            "worktree-content"
         );
         assert_eq!(code_for("something new"), "other");
     }
