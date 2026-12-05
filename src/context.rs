@@ -177,6 +177,16 @@ pub fn decisions(store: &Store, run: &str, task: Option<&str>) -> Result<Vec<Val
     Ok(decisions)
 }
 
+/// A finding's text cut to `FINDING_CHARS`, or `None` when it is short enough.
+fn cut_long_finding_text(text: &str) -> Option<String> {
+    (text.chars().count() > FINDING_CHARS).then(|| {
+        format!(
+            "{} … (cut here; the whole text is in `agengo status --json`)",
+            text.chars().take(FINDING_CHARS).collect::<String>()
+        )
+    })
+}
+
 pub fn packet(store: &Store, run: &str, task: &Task) -> Result<Value> {
     let id = task.id.as_str();
     let decisions = decisions(store, run, Some(id))?;
@@ -198,6 +208,11 @@ pub fn packet(store: &Store, run: &str, task: &Task) -> Result<Value> {
             "required_outcome",
         ] {
             item[key] = finding[key].clone();
+        }
+        for key in ["evidence", "required_outcome"] {
+            if let Some(shorter) = item[key].as_str().and_then(cut_long_finding_text) {
+                item[key] = json!(shorter);
+            }
         }
         open_findings.push(item);
     }
@@ -346,6 +361,11 @@ const DELETED_LISTED: usize = 20;
 
 /// Characters of a failed host check's output shown to a reviewer.
 const HOST_CHECK_CHARS: usize = 2000;
+
+/// Characters of one finding's evidence or required outcome that go back to an
+/// agent; a longer text is cut so each review round does not grow the request
+/// without limit.
+const FINDING_CHARS: usize = 4000;
 
 /// Characters of a failed check's output kept for the Builder.
 const LAST_FAILURE_CHARS: usize = 4000;
@@ -517,6 +537,14 @@ pub fn supersede(store: &Store, id: &str, before: &Task, after: Option<&Task>) -
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_finding_is_cut_before_it_goes_back_to_an_agent() {
+        assert_eq!(cut_long_finding_text(&"x".repeat(FINDING_CHARS)), None);
+        let cut = cut_long_finding_text(&"é".repeat(FINDING_CHARS + 1)).unwrap();
+        assert!(cut.starts_with(&"é".repeat(FINDING_CHARS)));
+        assert!(cut.contains("cut here"));
+    }
+
     use super::*;
     use crate::contract::validate_plan;
     use anyhow::Context;

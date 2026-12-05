@@ -755,7 +755,11 @@ fn main() {
         match result {
             Ok(code) => code,
             Err(error) => {
-                eprintln!("agengo: {error:#}");
+                let text = format!("{error:#}");
+                eprintln!("agengo: {text}");
+                if disk_full(&text) {
+                    eprintln!("agengo: the disk is full. Free some space (finished runs: `agengo clean ID`), then continue an unfinished run with `agengo resume ID`; nothing it had already recorded is lost.");
+                }
                 1
             }
         }
@@ -763,9 +767,30 @@ fn main() {
     std::process::exit(code);
 }
 
+/// Whether an error says the disk has no room left, on Linux, macOS or
+/// Windows, or in SQLite's own words.
+fn disk_full(text: &str) -> bool {
+    let text = text.to_lowercase();
+    [
+        "no space left on device",
+        "database or disk is full",
+        "not enough space on the disk",
+        "there is not enough space",
+    ]
+    .iter()
+    .any(|pattern| text.contains(pattern))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::closed_output;
+    use super::{closed_output, disk_full};
+
+    #[test]
+    fn a_full_disk_is_recognised() {
+        assert!(disk_full("agengo: No space left on device (os error 28)"));
+        assert!(disk_full("database or disk is full: Error code 13"));
+        assert!(!disk_full("permission denied"));
+    }
 
     #[test]
     fn only_printing_to_a_closed_stream_exits_quietly() {
