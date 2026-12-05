@@ -56,6 +56,9 @@ pub(crate) fn start(repo: &Repo, args: Run) -> Result<bool> {
     let base = check_start_point(repo, &args, agent.as_deref())?;
     check_plan_runs_here(&plan, repo)?;
     let requested = choose_jobs(&plan, args.jobs);
+    if let Some(warning) = crate::preflight::low_disk(&repo.root, requested) {
+        eprintln!("agengo: warning: {warning}");
+    }
     let jobs = i64::try_from(requested).context("--jobs is too large")?;
     let timeout = i64::try_from(args.timeout).context("--timeout is too large")?;
     let review_limit = i64::try_from(args.review_limit).context("--review-limit is too large")?;
