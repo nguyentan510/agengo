@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixed
+- **On Windows a killed coordinator no longer leaves its agents running.** Each command already ran in a Job Object so that a timeout could stop it with everything it started; the job now also ends all its processes when the last handle closes, which Windows does when agengo itself is killed or crashes. The agent is gone with the coordinator, so there is nothing for `resume` to stop. Linux and macOS are unchanged (they use the listing from 0.6.0).
+
 ## 0.6.0 - 2026-12-05
 
 ### Added

@@ -470,7 +470,11 @@ mod group {
                 CreateToolhelp32Snapshot, Thread32First, Thread32Next, TH32CS_SNAPTHREAD,
                 THREADENTRY32,
             },
-            JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject},
+            JobObjects::{
+                AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+                SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+                JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+            },
             Threading::{
                 OpenThread, ResumeThread, CREATE_NEW_PROCESS_GROUP, CREATE_SUSPENDED,
                 THREAD_SUSPEND_RESUME,
@@ -497,9 +501,23 @@ mod group {
         let process = child.as_raw_handle() as HANDLE;
         // Owned by the returned Group, which closes it.
         let job = unsafe { CreateJobObjectW(ptr::null(), ptr::null()) };
+        // When the last handle to the job closes, Windows ends every process in
+        // it. That includes the case where agengo itself is killed, so a
+        // command cannot outlive its coordinator.
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         let job = if job.is_null() {
             None
-        } else if unsafe { AssignProcessToJobObject(job, process) } == 0 {
+        } else if unsafe {
+            SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&raw const limits).cast(),
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            )
+        } == 0
+            || unsafe { AssignProcessToJobObject(job, process) } == 0
+        {
             unsafe { CloseHandle(job) };
             None
         } else {
@@ -554,7 +572,8 @@ mod group {
     impl Drop for Group {
         fn drop(&mut self) {
             if let Some(job) = self.job {
-                // Closing the job does not stop its processes.
+                // Closing the last handle ends the processes still in the job
+                // (kill on close), as stopping the group does on Unix.
                 unsafe { CloseHandle(job) };
             }
         }
