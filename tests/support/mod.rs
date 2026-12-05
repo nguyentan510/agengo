@@ -261,8 +261,15 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 
 pub fn release(marker: &Path) -> Result<()> {
     fs::write(with_suffix(marker, ".release"), "")?;
-    // The builder leaves its worktree before agengo may remove it.
-    wait_for(&with_suffix(marker, ".gone"))?;
+    // The builder leaves its worktree before agengo may remove it. Every
+    // caller has killed the coordinator first; on Windows that already ended
+    // the builder (its Job Object kills on close), so it cannot write the
+    // marker.
+    if cfg!(windows) {
+        thread::sleep(Duration::from_millis(500));
+    } else {
+        wait_for(&with_suffix(marker, ".gone"))?;
+    }
     thread::sleep(Duration::from_millis(200));
     Ok(())
 }
