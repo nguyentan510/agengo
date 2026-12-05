@@ -133,6 +133,8 @@ Every request has a `Y-xx` code. `status`, `inbox` and notices print a `Command 
 
 After answering, run `agengo resume ID`.
 
+When several tasks stopped for the same technical reason (the network was down, the login expired) and the cause is gone, `agengo resume ID --retry-incidents` answers choice A to every agent-incident request at once and continues the run. A rate limit or a network error is already tried again by agengo up to three times before a request is raised.
+
 ## Agent integration
 
 Coding agents only use tools they know about. `agengo init` installs the agengo skill ([specs/skill/SKILL.md](../specs/skill/SKILL.md)) in two places:

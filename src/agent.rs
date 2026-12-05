@@ -180,6 +180,10 @@ pub struct Blocker {
     pub recommended_choice: Option<Choice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alternative: Option<String>,
+    /// Set by agengo, never read from an agent's reply: this request asks
+    /// what to do about a technical failure, not about the work itself.
+    #[serde(skip)]
+    pub incident: bool,
 }
 
 impl Blocker {
@@ -190,6 +194,7 @@ impl Blocker {
             reason: None,
             recommended_choice: None,
             alternative: None,
+            incident: false,
         }
     }
     pub fn action(recommendation: impl Into<String>, reason: impl Into<String>) -> Self {
@@ -199,6 +204,7 @@ impl Blocker {
             reason: Some(reason.into()),
             recommended_choice: None,
             alternative: None,
+            incident: false,
         }
     }
     pub fn alternative(mut self, alternative: impl Into<String>) -> Self {
@@ -207,6 +213,11 @@ impl Blocker {
     }
     pub fn reason(mut self, reason: impl Into<String>) -> Self {
         self.reason = Some(reason.into());
+        self
+    }
+    /// Mark this as the request for a technical failure.
+    pub fn incident(mut self) -> Self {
+        self.incident = true;
         self
     }
     pub fn recommend_b(mut self) -> Self {
