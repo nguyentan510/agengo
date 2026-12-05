@@ -114,7 +114,7 @@ def agengo_wait(ag, d, run_id, env, limit_s):
             time.sleep(10)
             continue
         state = st.get("state") or st.get("run", {}).get("state")
-        if state in ("delivered", "blocked", "failed", "stopped", "awaiting_approval"):
+        if state in ("delivered", "done", "blocked", "failed", "stopped", "awaiting_approval"):
             return state, st
         time.sleep(15)
     return "timeout", {}
@@ -188,7 +188,7 @@ def run_agengo(task, brief, ag, jobs, sandbox):
     cost += run_cost
     log.update(run_cost_usd=round(run_cost, 4), cost_usd=round(cost, 4), run_state=state,
                wall_s=round(time.time() - t_all, 1), interventions=interventions,
-               outcome="delivered" if state == "delivered" else state)
+               outcome="delivered" if state in ("delivered", "done") else state)
     # tests run on the delivered branch
     tree = tempfile.mkdtemp(prefix="bench-tree-")
     shutil.rmtree(tree)
