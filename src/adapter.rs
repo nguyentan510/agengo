@@ -290,6 +290,31 @@ fn transient_failure(text: &str) -> bool {
         .any(|pattern| text.contains(pattern))
 }
 
+/// The failure is a refusal for sending too much (rate limit or overload),
+/// where fewer parallel agents help, unlike a network problem.
+fn rate_limited(text: &str) -> bool {
+    let text = text.to_lowercase();
+    ["429", "529"].iter().any(|code| {
+        text.match_indices(code).any(|(at, _)| {
+            !text[..at]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric)
+                && !text[at + 3..]
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphanumeric)
+        })
+    }) || [
+        "rate_limit",
+        "rate limit",
+        "too many requests",
+        "overloaded",
+    ]
+    .iter()
+    .any(|pattern| text.contains(pattern))
+}
+
 /// How long to wait before retry number `attempt` (from 0): the base wait with
 /// up to 20% added or taken off, scaled by `AGENGO_RETRY_WAIT_PERCENT`
 /// (100 by default; the system tests set 0 so they do not wait).
@@ -411,6 +436,9 @@ fn drive(
             wait.as_secs(),
             retries.len() + 1
         );
+        if rate_limited(message) && crate::process::note_rate_limit() {
+            eprintln!("agengo: the service is limiting requests; running fewer attempts at once for the rest of this run");
+        }
         retries.push(serde_json::json!({"reason": reason, "waited_seconds": wait.as_secs()}));
         wait_to_retry(wait)
     };
@@ -638,6 +666,21 @@ mod tests {
             json!({"anthropic":"sk-ant-test","openai":"sk-openai-test","oauth":"oauth-test"})
         );
         Ok(())
+    }
+
+    #[test]
+    fn only_refusals_for_sending_too_much_lower_the_parallelism() {
+        for text in [
+            "HTTP 429",
+            "rate_limit_error",
+            "API overloaded",
+            "Too Many Requests",
+        ] {
+            assert!(rate_limited(text), "{text}");
+        }
+        for text in ["ECONNRESET", "503 service unavailable", "file-4290.txt"] {
+            assert!(!rate_limited(text), "{text}");
+        }
     }
 
     #[test]

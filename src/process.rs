@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
     },
     thread,
@@ -16,6 +16,33 @@ use std::{
 
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 pub static CANCEL_ASSIGNMENTS: AtomicBool = AtomicBool::new(false);
+
+/// How many times a rate limit has lowered the number of parallel attempts
+/// in this process.
+static RATE_LIMIT_STEPS: AtomicUsize = AtomicUsize::new(0);
+static LAST_RATE_LIMIT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+/// Rate limits seen within this time of the last one count as the same event,
+/// so a burst from several parallel attempts lowers the number only once.
+const RATE_LIMIT_WINDOW: Duration = Duration::from_secs(60);
+
+/// Record that an agent was refused for sending too much. Returns true when
+/// this lowered the number of parallel attempts (see `parallel_jobs`).
+pub fn note_rate_limit() -> bool {
+    let mut last = LAST_RATE_LIMIT.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|at| at.elapsed() < RATE_LIMIT_WINDOW) {
+        return false;
+    }
+    *last = Some(Instant::now());
+    RATE_LIMIT_STEPS.fetch_add(1, Ordering::Relaxed);
+    true
+}
+
+/// The number of attempts to run at once: `jobs`, halved (never below 1) for
+/// each rate limit seen by this process.
+pub fn parallel_jobs(jobs: usize) -> usize {
+    let steps = RATE_LIMIT_STEPS.load(Ordering::Relaxed).min(16);
+    (jobs >> steps).max(1)
+}
 
 const OUTPUT_LIMIT: usize = 16 * 1024 * 1024;
 
@@ -659,7 +686,7 @@ pub fn artifact_root(path: &str) -> Option<&str> {
 
 pub const WORKTREES_ENV: &str = "AGENGO_WORKTREES";
 
-fn worktree_base() -> Result<PathBuf> {
+pub fn worktree_base() -> Result<PathBuf> {
     if let Some(base) = std::env::var_os(WORKTREES_ENV).filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(base));
     }

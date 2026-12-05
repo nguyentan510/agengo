@@ -144,6 +144,9 @@ fn checks(cwd: &Path) -> Vec<(Level, String)> {
             for (_, warning) in crate::preflight::worktree_gaps(Path::new(&top)) {
                 out.push((Level::Warn, format!("worktrees: {warning}")));
             }
+            if let Some(warning) = crate::preflight::low_disk(Path::new(&top), 2) {
+                out.push((Level::Warn, format!("disk: {warning}")));
+            }
             out.extend(init_files(cwd, Path::new(&top)));
         }
     }
