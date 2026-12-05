@@ -2093,7 +2093,7 @@ fn init_checks_before_it_writes() -> Result<()> {
         String::from_utf8_lossy(&out.stderr)
     );
     let text = String::from_utf8_lossy(&out.stdout);
-    assert!(text.contains("no commits yet"), "{text}");
+    assert!(text.contains("Initial commit"), "{text}");
     assert!(dir.path().join(".agengo/plans/.gitkeep").is_file());
     let out = run(dir.path(), None, &["--json"])?;
     let reply: Value = serde_json::from_slice(&out.stdout)?;
@@ -3032,7 +3032,16 @@ fn host_agent_is_used_but_not_stored_by_init() -> Result<()> {
     )?;
     assert!(init.status.success(), "{}", text_of(&init));
     assert!(
-        text_of(&init).contains("Agent      codex (the agent running this command)"),
+        text_of(&init).contains("Agent      codex"),
+        "{}",
+        text_of(&init)
+    );
+    assert!(!repo.path("repo/.agengo/config.yaml").exists());
+    // Without a host and without a terminal, init asks nothing and prints
+    // the one command that fixes it.
+    let init = repo.cli_with_agents(&bin, &["init", "--skip-checks"])?;
+    assert!(
+        text_of(&init).contains("Agent      run `agengo agent use claude`"),
         "{}",
         text_of(&init)
     );

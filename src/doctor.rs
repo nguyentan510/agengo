@@ -274,15 +274,30 @@ fn selection_check(
     }
 }
 
-/// Claude Code's sandbox and login, when it is installed.
-fn claude_checks(cwd: &Path, uses_claude: bool) -> Vec<(Level, String)> {
-    use crate::sandbox::Support;
+/// The output of `claude auth status`, when it can be run.
+fn claude_auth_status(cwd: &Path) -> Option<std::process::Output> {
     let mut auth_status = std::process::Command::new("claude");
     auth_status.current_dir(cwd).args(["auth", "status"]);
     if let Some(token) = crate::credentials::token_for_claude() {
         auth_status.env(crate::credentials::AGENT_VARIABLE, token);
     }
-    let status = run(&mut auth_status, None, None).ok();
+    run(&mut auth_status, None, None).ok()
+}
+
+fn claude_logged_in(status: &Option<std::process::Output>) -> Option<bool> {
+    let o = status.as_ref().filter(|o| o.status.success())?;
+    Some(!String::from_utf8_lossy(&o.stdout).contains("\"loggedIn\": false"))
+}
+
+/// Whether Claude Code says it is logged in; `None` when that cannot be told.
+pub fn claude_login(cwd: &Path) -> Option<bool> {
+    claude_logged_in(&claude_auth_status(cwd))
+}
+
+/// Claude Code's sandbox and login, when it is installed.
+fn claude_checks(cwd: &Path, uses_claude: bool) -> Vec<(Level, String)> {
+    use crate::sandbox::Support;
+    let status = claude_auth_status(cwd);
     let sandbox = match crate::sandbox::claude_support(cwd) {
         Support::Enforced => (
             Level::Ok,
@@ -305,18 +320,13 @@ fn claude_checks(cwd: &Path, uses_claude: bool) -> Vec<(Level, String)> {
     } else {
         Level::Warn
     };
-    let login = match status {
-        Some(o)
-            if o.status.success()
-                && String::from_utf8_lossy(&o.stdout).contains("\"loggedIn\": false") =>
-        {
-            (
-                unusable,
-                "claude: not logged in; run `claude`, then `/login`".into(),
-            )
-        }
-        Some(o) if o.status.success() => (Level::Ok, "claude: logged in".into()),
-        _ => (
+    let login = match claude_logged_in(&status) {
+        Some(false) => (
+            unusable,
+            "claude: not logged in; run `claude`, then `/login`".into(),
+        ),
+        Some(true) => (Level::Ok, "claude: logged in".into()),
+        None => (
             Level::Warn,
             "claude: could not confirm login; if a run fails at once, run `claude` and `/login`"
                 .into(),
