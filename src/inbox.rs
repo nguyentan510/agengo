@@ -151,7 +151,7 @@ impl Entry {
     }
 }
 
-pub fn view(store: &Store, data: &Path, run: &str, machine: bool) -> Result<()> {
+pub fn view(store: &Store, data: &Path, run: &str, machine: bool, next: bool) -> Result<()> {
     let row = store.run(run)?;
     let plan = store.plan(&row)?;
     let resume = crate::control::undriven(data, &row, run)?;
@@ -174,6 +174,23 @@ pub fn view(store: &Store, data: &Path, run: &str, machine: bool) -> Result<()> 
         } else {
             milestone.push(entry);
         }
+    }
+    if next {
+        let first = immediate.first().or_else(|| milestone.first());
+        if machine {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(
+                    &json!({"run_id":run,"next":first,"resume_command":resume})
+                )?
+            );
+        } else if let Some(entry) = first {
+            println!("[INBOX] {run} · Next request");
+            entry.print(run);
+        } else {
+            println!("[INBOX] {run} · No pending requests.");
+        }
+        return Ok(());
     }
     if machine {
         println!(

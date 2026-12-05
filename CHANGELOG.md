@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **`agengo go [IDEA]`: one entry point for the two phases.** It looks at where the repository is (no spec, an unapproved spec, an approved spec without a plan, a plan without a run, a run) and does or prints only the next step. With an idea and no spec it starts `agengo spec`; every later step is printed as a `Command —` line, so approvals, the spec digest and every invariant stay exactly as they are.
+- **`agengo inbox ID --next`** shows only the request to answer first (`--json` gives `{run_id, next, resume_command}`).
+
+### Changed
+- **The review prompt looks for fake evidence.** A test that mocks the very thing it checks, a skipped or expected-to-fail test, a test with no assertion, or an implementation that returns a constant matching the test is a finding. It is `high` only when the Reviewer names the criterion it fails to cover and a case the implementation gets wrong, otherwise `medium`.
+- **The plan prompt asks for a bad-input or boundary criterion** for any task that takes input from a user, a file or the network, or parses or transforms data, with a verify command that covers it.
+- The module `integrity.rs` is now `guard.rs` (it guards Git hooks and configuration); no behavior changed.
+
 ## 0.7.2 - 2026-12-05
 
 ### Changed

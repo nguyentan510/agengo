@@ -9,8 +9,8 @@ use crate::{
     agent::{Assignment, Blocker, BlockerKind, Choice, Handoff, Role},
     context,
     contract::{overlaps, string_or_empty},
+    guard::Baseline,
     handoff, inbox,
-    integrity::Baseline,
     plan::{Argv, Plan, Task},
     process::{run, Repo, INTERRUPTED},
     store::{code, parse, request_kind, show, Settings, Store, HANDOFFS},
@@ -205,7 +205,7 @@ pub struct Engine<'a> {
     mode: Handoff,
     reference: String,
     /// Hooks, configuration and refs recorded when `execute` starts.
-    integrity: OnceLock<Baseline>,
+    guard: OnceLock<Baseline>,
 }
 
 impl<'a> Engine<'a> {
@@ -237,7 +237,7 @@ impl<'a> Engine<'a> {
                 Handoff::Worktree
             },
             reference: reference(id),
-            integrity: OnceLock::new(),
+            guard: OnceLock::new(),
         })
     }
 
@@ -263,7 +263,7 @@ impl<'a> Engine<'a> {
     }
     /// Stop for a person if agents changed Git hooks or configuration.
     fn guard(&self) -> Result<()> {
-        match self.integrity.get() {
+        match self.guard.get() {
             Some(baseline) => baseline.check(self.repo),
             None => Ok(()),
         }
@@ -934,8 +934,8 @@ impl<'a> Engine<'a> {
         self.recover_interrupted()?;
         self.reissue_blocked_requests()?;
         inbox::publish(self.store, self.id, &self.plan, false)?;
-        if self.integrity.get().is_none() {
-            let _ = self.integrity.set(Baseline::capture(self.repo)?);
+        if self.guard.get().is_none() {
+            let _ = self.guard.set(Baseline::capture(self.repo)?);
         }
         let (send, receive) = mpsc::channel();
         let result = thread::scope(|scope| -> Result<bool> {

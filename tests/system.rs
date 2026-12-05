@@ -202,6 +202,10 @@ fn main() -> Result<()> {
             "spec_interview_reaches_an_approved_spec",
             spec_interview_reaches_an_approved_spec,
         ),
+        (
+            "go_does_the_next_step_and_stops_at_each_approval",
+            go_does_the_next_step_and_stops_at_each_approval,
+        ),
         ("spec_depth_sets_the_limits", spec_depth_sets_the_limits),
         ("plan_from_spec_is_traced", plan_from_spec_is_traced),
         ("principles_reach_the_agents", principles_reach_the_agents),
@@ -705,9 +709,19 @@ fn approval_blocks_dispatch() -> Result<()> {
     let code = inbox["immediate"][0]["code"]
         .as_str()
         .context("approval request missing")?;
+    // `--next` shows only the request to answer first.
+    let next: Value = serde_json::from_str(&repo.cli(0, &["inbox", "demo", "--next", "--json"])?)?;
+    assert_eq!(next["next"]["code"], code);
+    let text = repo.cli(0, &["inbox", "demo", "--next"])?;
+    assert!(
+        text.contains("Next request") && text.contains(code),
+        "{text}"
+    );
     repo.cli(0, &["respond", "demo", code, "--choice", "approve"])?;
     repo.cli(0, &["resume", "demo"])?;
     assert_eq!(repo.status()?["run"]["state"], "done");
+    let none = repo.cli(0, &["inbox", "demo", "--next"])?;
+    assert!(none.contains("No pending requests."), "{none}");
     Ok(())
 }
 
@@ -3236,5 +3250,28 @@ fn write_output_checker(path: &std::path::Path) -> Result<()> {
     fs::write(path, "#!/bin/sh\ntest -s out/a.txt\n")?;
     #[cfg(unix)]
     fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    Ok(())
+}
+
+fn go_does_the_next_step_and_stops_at_each_approval() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let adapter = env::current_exe()?;
+    let agent = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+    let text = repo.cli(0, &["go"])?;
+    assert!(
+        text.contains("[GO] Step 1 of 2") && text.contains("agengo go \""),
+        "{text}"
+    );
+    let text = repo.cli(2, &["go", "Shop sales app", "--agent", agent])?;
+    assert!(text.contains("Q-1"), "{text}");
+    assert!(repo.path("repo/.agengo/spec.yaml").exists());
+    // The spec is not approved yet: go shows it again instead of moving on.
+    let text = repo.cli(2, &["go"])?;
+    assert!(text.contains("not approved yet"), "{text}");
+    // An idea never replaces an existing spec.
+    let error = repo.cli(1, &["go", "Another idea", "--agent", agent])?;
+    assert!(error.contains("already exists"), "{error}");
     Ok(())
 }

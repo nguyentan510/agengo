@@ -40,7 +40,8 @@ Lệnh luôn ở dạng argv (`["cmd", "arg"]`), không đi qua shell. Muốn d�
 | `resume ID --task T` / `pause ID --task T` | Bỏ tạm dừng / tạm dừng một việc |
 | `status ID [--json]` | Kế hoạch, trạng thái việc, yêu cầu, bằng chứng (`--json` có đủ request/result của từng lượt). Khi run đang ở trạng thái `running` mà không còn tiến trình agengo nào điều khiển (coordinator bị tắt hoặc máy khởi động lại), lệnh báo rõ điều đó, liệt kê các lượt còn đánh dấu active là bị treo, và in `agengo resume ID`; `--json` thêm `driven` và `resume_command`. Chỉ đọc: không bao giờ tự resume run |
 | `status ID --watch [--interval GIÂY]` | In lại trạng thái, số lượt và chi phí đến lúc đó mỗi 10 giây (hoặc GIÂY). Dừng khi run đã bàn giao hoặc thất bại, có yêu cầu chờ bạn, không còn tiến trình agengo nào điều khiển run, hoặc khi nhấn Ctrl+C. Chỉ đọc |
-| `inbox ID [--json]` | Các yêu cầu đang chờ, kèm lệnh trả lời, và `agengo resume ID` khi run `running` không còn tiến trình agengo nào điều khiển |
+| `go [Ý TƯỞNG]` | Xem repo đang ở bước nào (chưa có spec, spec chưa duyệt, đã duyệt chưa có plan, plan chưa chạy, đang có run) rồi làm hoặc in đúng bước kế tiếp, dừng ở mỗi cổng duyệt. Không tự duyệt, tự chạy hay merge |
+| `inbox ID [--json] [--next]` | Các yêu cầu đang chờ, kèm lệnh trả lời, và `agengo resume ID` khi run `running` không còn tiến trình agengo nào điều khiển |
 | `respond ID Y-xx --choice A\|B\|C\|approve\|reject --note N [--plan F]` | Trả lời yêu cầu; tuỳ chọn nào dùng cho loại yêu cầu nào nằm ở [Trả lời yêu cầu](huong-dan.md#trả-lời-yêu-cầu) |
 | `resolve ID T --note N` | Ghi hướng xử lý và mở lại việc đang bị chặn |
 | `amend ID PLAN --note N` | Duyệt bản kế hoạch mới (chỉ được đổi các việc chưa bắt đầu hoặc đang bị chặn) |
