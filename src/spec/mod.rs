@@ -493,13 +493,25 @@ fn revise(spec: &mut Value, reply: &Value, finalize: bool) -> Result<()> {
         bail!("unsupported schema_version; expected 1");
     }
     let mut allowed = BODY.to_vec();
-    allowed.extend(["candidate_questions", "schema_version"]);
+    allowed.extend(["candidate_questions", "schema_version", "done_when"]);
     contract::fields(reply, "reply", &allowed)?;
     for key in BODY {
         spec[key] = reply
             .get(key)
             .with_context(|| format!("missing {key}"))?
             .clone();
+    }
+    // `done_when` is optional, so specs and replies without it stay valid.
+    match reply.get("done_when") {
+        Some(done_when) if done_when.as_array().is_some_and(|items| !items.is_empty()) => {
+            spec["done_when"] = done_when.clone();
+        }
+        Some(_) => {
+            if let Some(fields) = spec.as_object_mut() {
+                fields.remove("done_when");
+            }
+        }
+        None => {}
     }
     validate_body(spec)?;
     let candidates = list(reply, "candidate_questions")?;

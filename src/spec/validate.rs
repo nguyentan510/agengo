@@ -39,9 +39,12 @@ pub(super) fn unique(
 }
 
 pub fn validate(spec: &Value) -> Result<()> {
-    let allowed: Vec<&str> = BODY.iter().chain(SESSION.iter()).copied().collect();
+    let required: Vec<&str> = BODY.iter().chain(SESSION.iter()).copied().collect();
+    let mut allowed = required.clone();
+    // `done_when` is optional: specs approved before it existed stay valid.
+    allowed.push("done_when");
     contract::fields(spec, "spec", &allowed)?;
-    if let Some(key) = allowed.iter().find(|key| spec.get(**key).is_none()) {
+    if let Some(key) = required.iter().find(|key| spec.get(**key).is_none()) {
         bail!("spec is missing {key}");
     }
     if spec["schema_version"].as_u64() != Some(1) {
@@ -132,6 +135,24 @@ pub(super) fn validate_body(spec: &Value) -> Result<()> {
         contract::fields(item, "success criterion", &["id", "text"])?;
         unique(&mut criteria, &item["id"], "SC", "success criterion id")?;
         text(&item["text"], "success criterion text")?;
+    }
+    if let Some(done_when) = spec.get("done_when") {
+        let mut intents = BTreeSet::new();
+        for item in done_when.as_array().context("done_when must be a list")? {
+            contract::fields(item, "done_when item", &["id", "text", "success"])?;
+            let id = unique(&mut intents, &item["id"], "IN", "done_when id")?;
+            text(&item["text"], "done_when text")?;
+            let success = list(item, "success")?;
+            if success.is_empty() {
+                bail!("{id} must point to at least one success criterion");
+            }
+            for reference in success {
+                let reference = string_or_empty(reference);
+                if !criteria.contains(reference) {
+                    bail!("{id} refers to unknown success criterion {reference:?}");
+                }
+            }
+        }
     }
     let mut assumptions = BTreeSet::new();
     for item in list(spec, "assumptions")? {

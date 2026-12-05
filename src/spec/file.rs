@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::{fs, io::Write, path::Path};
 
 /// Key order in the written YAML, so the file reads top-down for a person.
-const KEY_ORDER: [&str; 38] = [
+const KEY_ORDER: [&str; 40] = [
     "schema_version",
     "idea",
     "problem",
@@ -15,6 +15,8 @@ const KEY_ORDER: [&str; 38] = [
     "stories",
     "requirements",
     "success_criteria",
+    "done_when",
+    "success",
     "out_of_scope",
     "constraints",
     "assumptions",

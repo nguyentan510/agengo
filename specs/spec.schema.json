@@ -47,6 +47,20 @@
         "additionalProperties": false
       }
     },
+    "done_when": {
+      "description": "What the person sees when the work is done, each pointing at the success criteria that measure it. Optional.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string", "pattern": "^IN-[0-9]{1,4}$"},
+          "text": {"$ref": "#/$defs/nonempty"},
+          "success": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^SC-[0-9]{1,4}$"}}
+        },
+        "required": ["id", "text", "success"],
+        "additionalProperties": false
+      }
+    },
     "out_of_scope": {"type": "array", "items": {"$ref": "#/$defs/nonempty"}},
     "constraints": {"type": "array", "items": {"$ref": "#/$defs/nonempty"}},
     "assumptions": {

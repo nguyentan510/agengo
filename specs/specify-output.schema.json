@@ -43,6 +43,20 @@
         "additionalProperties": false
       }
     },
+    "done_when": {
+      "description": "What the person sees when the work is done; [] when the idea gives no way to say.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {"type": "string"},
+          "text": {"type": "string"},
+          "success": {"type": "array", "items": {"type": "string"}}
+        },
+        "required": ["id", "text", "success"],
+        "additionalProperties": false
+      }
+    },
     "out_of_scope": {"type": "array", "items": {"type": "string"}},
     "constraints": {"type": "array", "items": {"type": "string"}},
     "assumptions": {
@@ -98,6 +112,7 @@
     "stories",
     "requirements",
     "success_criteria",
+    "done_when",
     "out_of_scope",
     "constraints",
     "assumptions",
