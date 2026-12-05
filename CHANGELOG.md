@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Changed
+- **`agengo init` tells you how to commit its files, not only how to stage them.** The hint is now `git add … && git commit -m "Add agengo"`; `doctor` warns when files are uncommitted because agents see only the last commit.
 - **`agengo plan --spec` says which stories it left out.** The plan covers P1 unless `--stories` says otherwise; it now prints one line on stderr naming the spec stories that are not in it and the command that plans them. The `Command —` line after `agengo spec` now saves the plan (`--format yaml > .agengo/plans/<run-id>.yaml`) instead of only printing it.
 
 ### Fixed
