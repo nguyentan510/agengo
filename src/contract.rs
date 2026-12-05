@@ -199,9 +199,20 @@ pub fn owns<S: AsRef<str>>(path: &str, scopes: &[S]) -> bool {
                 .is_some_and(|tail| tail.starts_with('/'))
     })
 }
+/// Whether two scopes may touch the same file. Letter case is ignored: on
+/// macOS, Windows and a WSL2 `/mnt/c` drive `Out/a.txt` and `out/a.txt` are
+/// one file, and tasks that own them must not run together. The worst case
+/// elsewhere is two tasks that run one after the other. (`owns` itself stays
+/// exact, because it enforces what a Builder may change.)
 pub fn overlaps<S: AsRef<str>>(left: &[S], right: &[S]) -> bool {
-    left.iter().any(|path| owns(path.as_ref(), right))
-        || right.iter().any(|path| owns(path.as_ref(), left))
+    let lower = |paths: &[S]| -> Vec<String> {
+        paths
+            .iter()
+            .map(|path| path.as_ref().to_ascii_lowercase())
+            .collect()
+    };
+    let (left, right) = (lower(left), lower(right));
+    left.iter().any(|path| owns(path, &right)) || right.iter().any(|path| owns(path, &left))
 }
 
 fn criteria(task: &Value) -> Result<Vec<Value>> {
@@ -658,6 +669,9 @@ mod tests {
         assert!(!owns("src/application.rs", &scope));
         assert!(overlaps(&["src"], &["src/a.txt"]));
         assert!(!overlaps(&["src/a"], &["src/b"]));
+        assert!(overlaps(&["Src"], &["src/a.txt"]));
+        assert!(overlaps(&["OUT/t0.txt"], &["out/t0.txt"]));
+        assert!(!owns("Src/a.txt", &["src"]));
     }
 
     #[test]
