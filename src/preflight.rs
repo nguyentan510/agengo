@@ -74,6 +74,29 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// What a repository keeps outside its commits, which a fresh worktree
+/// therefore lacks: `(kind, warning)`. Submodule files are not checked out and
+/// Git LFS files stay pointer files, so a `verify` that reads them fails and
+/// the Builder is blamed for it.
+pub fn worktree_gaps(root: &Path) -> Vec<(&'static str, String)> {
+    let mut gaps = Vec::new();
+    if root.join(".gitmodules").is_file() {
+        gaps.push((
+            "submodule",
+            "this repository has submodules, and the agents' worktrees do not contain their files; add [\"git\",\"submodule\",\"update\",\"--init\",\"--recursive\"] to the plan's `setup` if a check or the build needs them".to_owned(),
+        ));
+    }
+    let lfs = std::fs::read_to_string(root.join(".gitattributes"))
+        .is_ok_and(|text| text.lines().any(|line| line.contains("filter=lfs")));
+    if lfs {
+        gaps.push((
+            "lfs",
+            "this repository uses Git LFS, and the agents' worktrees hold pointer files, not the real files; add [\"git\",\"lfs\",\"pull\"] to the plan's `setup` if a check or the build needs them".to_owned(),
+        ));
+    }
+    gaps
+}
+
 /// Checks that need only git itself and the folder: no repository yet.
 pub fn machine(cwd: &Path, environment: &Environment) -> Vec<Finding> {
     let mut out = Vec::new();
@@ -237,6 +260,23 @@ pub fn next_steps(root: &Path, environment: &Environment) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn submodules_and_lfs_are_noticed() {
+        let folder = tempfile::tempdir().unwrap();
+        assert!(worktree_gaps(folder.path()).is_empty());
+        std::fs::write(folder.path().join(".gitmodules"), "[submodule \"x\"]\n").unwrap();
+        std::fs::write(
+            folder.path().join(".gitattributes"),
+            "*.bin filter=lfs diff=lfs merge=lfs -text\n",
+        )
+        .unwrap();
+        let kinds: Vec<_> = worktree_gaps(folder.path())
+            .into_iter()
+            .map(|(kind, _)| kind)
+            .collect();
+        assert_eq!(kinds, ["submodule", "lfs"]);
+    }
 
     #[test]
     fn parses_git_versions() {

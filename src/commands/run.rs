@@ -165,6 +165,19 @@ fn check_plan_runs_here(plan: &plan::Plan, repo: &Repo) -> Result<()> {
     {
         eprintln!("agengo: warning: {warning}");
     }
+    let setup_words: Vec<&str> = plan
+        .setup
+        .iter()
+        .chain(plan.tasks.iter().flat_map(|task| &task.setup))
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    for (kind, warning) in crate::preflight::worktree_gaps(&repo.root) {
+        let word = if kind == "lfs" { "lfs" } else { "submodule" };
+        if !setup_words.contains(&word) {
+            eprintln!("agengo: warning: {warning}");
+        }
+    }
     if !preflight.errors.is_empty() {
         bail!(
             "the plan cannot run here:\n- {}",

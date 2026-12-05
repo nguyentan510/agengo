@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Changed
+- **`agengo run` and `agengo doctor` warn about submodules and Git LFS.** The agents' worktrees do not contain submodule files and hold LFS pointer files, so a `verify` that reads them fails and the Builder is blamed for something it cannot fix. agengo now says so before the run (unless the plan's `setup` already runs `git submodule` or `git lfs`), names the command to add to `setup`, and repeats the hint when a check fails in such a repository.
+
 ### Fixed
 - **A Builder can no longer hand over a link that leaves the repository.** A changed path that is a symbolic link to an absolute path, or to a place outside the repository (`../../etc/passwd`), or a new submodule entry, is rejected like a change outside `owns`. Before, such a link was delivered, and a check that follows it (`test -s`) passed. Relative links that stay inside the repository are still accepted.
 - **Closing the terminal or stopping the service now stops the run cleanly.** `SIGTERM` and `SIGHUP` (an ssh session that drops, `systemctl stop`, a closed terminal) are handled like Ctrl+C: agengo stops the agents it started, exits with code 130 and `agengo resume` continues. Before, only Ctrl+C was handled, and the agents kept running (and spending tokens) after agengo was gone.
