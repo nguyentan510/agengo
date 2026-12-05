@@ -9,6 +9,7 @@
     "cache_read_tokens": {"type": "integer", "minimum": 0},
     "cache_write_tokens": {"type": "integer", "minimum": 0},
     "cost_usd": {"type": "number", "minimum": 0},
-    "model": {"type": "string", "minLength": 1}
+    "model": {"type": "string", "minLength": 1},
+    "turns": {"type": "integer", "minimum": 0, "description": "How many model turns the attempt took, when the agent knows."}
   }
 }

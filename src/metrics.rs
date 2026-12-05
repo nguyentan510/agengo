@@ -29,9 +29,10 @@ fn collect(store: &Store, run: &str) -> Result<Value> {
         .rows(
             &format!(
                 "SELECT a.role, COUNT(*) AS attempt_count, COUNT(t.duration_ms) AS timed_count,
-                SUM(t.duration_ms) AS total_duration_ms, {USAGE_SUMS}
+                SUM(t.duration_ms) AS total_duration_ms, SUM(s.turns) AS turns, {USAGE_SUMS}
                 FROM attempts a LEFT JOIN attempt_timings t ON t.attempt_id=a.id
                 LEFT JOIN attempt_usage u ON u.attempt_id=a.id
+                LEFT JOIN attempt_stats s ON s.attempt_id=a.id
                 WHERE a.run_id=? GROUP BY a.role ORDER BY a.role"
             ),
             &[&run],
@@ -52,6 +53,20 @@ fn collect(store: &Store, run: &str) -> Result<Value> {
         .into_iter()
         .map(compact)
         .collect();
+    let role_models: Vec<Value> = store
+        .rows(
+            "SELECT a.role, d.model, COUNT(*) AS attempt_count,
+            SUM(d.input_tokens) AS input_tokens, SUM(d.output_tokens) AS output_tokens,
+            SUM(d.cache_read_tokens) AS cache_read_tokens,
+            SUM(d.cache_write_tokens) AS cache_write_tokens, SUM(d.cost_usd) AS cost_usd
+            FROM attempts a JOIN attempt_model_usage d ON d.attempt_id=a.id
+            WHERE a.run_id=? GROUP BY a.role, d.model ORDER BY a.role, d.model",
+            &[&run],
+        )?
+        .into_iter()
+        .map(compact)
+        .collect();
+    let overlap = parallelism(store, run)?;
     let total = compact(
         store
             .one(
@@ -72,9 +87,36 @@ fn collect(store: &Store, run: &str) -> Result<Value> {
         |row| row.get(0),
     )?;
     let reliability = reliability(store, run)?;
-    Ok(json!({"run_id":run,"roles":roles,"tasks":tasks,
+    Ok(
+        json!({"run_id":run,"roles":roles,"role_models":role_models,"tasks":tasks,
         "usage_total":total,"additional_task_attempts":repeated,
-        "reliability":reliability}))
+        "parallelism":overlap,"reliability":reliability}),
+    )
+}
+
+/// How much the agents overlapped: the time all agent attempts took added
+/// together, over the wall time from the first attempt starting to the last
+/// ending. 1.0 is one at a time; `--jobs 3` can approach 3.0 when the plan
+/// allows it. `Null` when no attempt recorded when it ended (older runs).
+fn parallelism(store: &Store, run: &str) -> Result<Value> {
+    let row = store.one(
+        "SELECT SUM(t.duration_ms) AS agent_ms,
+        MAX(s.ended_ms) - MIN(s.ended_ms - t.duration_ms) AS wall_ms
+        FROM attempts a JOIN attempt_timings t ON t.attempt_id=a.id
+        JOIN attempt_stats s ON s.attempt_id=a.id
+        WHERE a.run_id=? AND a.role IN ('build','review','verify') AND s.ended_ms IS NOT NULL",
+        &[&run],
+    )?;
+    let Some(row) = row else {
+        return Ok(Value::Null);
+    };
+    let (Some(agent), Some(wall)) = (row["agent_ms"].as_i64(), row["wall_ms"].as_i64()) else {
+        return Ok(Value::Null);
+    };
+    if wall <= 0 {
+        return Ok(Value::Null);
+    }
+    Ok(json!({"agent_ms":agent,"wall_ms":wall,"factor":agent as f64 / wall as f64}))
 }
 
 pub fn show(store: &Store, run: &str, machine: bool) -> Result<()> {
@@ -106,7 +148,20 @@ pub fn show(store: &Store, run: &str, machine: bool) -> Result<()> {
                 row["metered_count"], row["attempt_count"]
             ));
         }
+        if let Some(turns) = row["turns"].as_i64() {
+            line.push_str(&format!(" · {turns} turns"));
+        }
         println!("{line}");
+    }
+    for row in array_or_empty(&report["role_models"]) {
+        if let Some(summary) = usage::describe(row) {
+            println!(
+                "  - {} · {} · {} calls · {summary}",
+                string_or_empty(&row["role"]),
+                string_or_empty(&row["model"]),
+                row["attempt_count"]
+            );
+        }
     }
     for row in tasks {
         if let Some(summary) = usage::describe(row) {
@@ -122,6 +177,12 @@ pub fn show(store: &Store, run: &str, machine: bool) -> Result<()> {
         None => println!("- Usage · no agent reported token usage"),
     }
     println!("- Extra build/review attempts across tasks · {repeated}");
+    if let Some(factor) = report["parallelism"]["factor"].as_f64() {
+        println!(
+            "- Parallelism · {factor:.2} (agents {} ms over {} ms of wall time)",
+            report["parallelism"]["agent_ms"], report["parallelism"]["wall_ms"]
+        );
+    }
     print_reliability(&report["reliability"]);
     Ok(())
 }
@@ -526,6 +587,61 @@ mod tests {
         let db = Connection::open_in_memory()?;
         db.execute_batch(STATE_SQL)?;
         Ok(Store(db))
+    }
+
+    #[test]
+    fn cost_is_split_by_role_and_model_and_turns_are_summed() -> Result<()> {
+        let store = store()?;
+        store.0.execute_batch(
+            "INSERT INTO attempts VALUES ('b1','r','a','build','done','{}',NULL);
+            INSERT INTO attempts VALUES ('v1','r','a','review','done','{}',NULL);
+            INSERT INTO attempt_usage (attempt_id,cost_usd,model) VALUES ('b1',1.0,'big');
+            INSERT INTO attempt_usage (attempt_id,cost_usd,model) VALUES ('v1',0.5,'big');
+            INSERT INTO attempt_model_usage (attempt_id,model,output_tokens,cost_usd)
+                VALUES ('b1','big',10,0.9), ('b1','small',5,0.1), ('v1','big',2,0.5);
+            INSERT INTO attempt_stats (attempt_id,turns) VALUES ('b1',7), ('v1',3);
+            INSERT INTO runs (id,base,tip,jobs,timeout,review_limit,gate_limit)
+                VALUES ('r','x','x',1,60,3,3);",
+        )?;
+        let report = collect(&store, "r")?;
+        let rows = array_or_empty(&report["role_models"]);
+        let pick = |role: &str, model: &str| {
+            rows.iter()
+                .find(|row| row["role"] == role && row["model"] == model)
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert_eq!(rows.len(), 3);
+        assert_eq!(pick("build", "small")["output_tokens"], 5);
+        assert_eq!(pick("build", "big")["cost_usd"], 0.9);
+        assert_eq!(pick("review", "big")["cost_usd"], 0.5);
+        let build = array_or_empty(&report["roles"])
+            .iter()
+            .find(|row| row["role"] == "build")
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(build["turns"], 7);
+        Ok(())
+    }
+
+    #[test]
+    fn parallelism_is_agent_time_over_wall_time() -> Result<()> {
+        let store = store()?;
+        // Two 60 s attempts that overlapped by 30 s: 120 s of agent time in 90 s.
+        store.0.execute_batch(
+            "INSERT INTO attempts VALUES ('b1','r','a','build','done','{}',NULL);
+            INSERT INTO attempts VALUES ('b2','r','b','build','done','{}',NULL);
+            INSERT INTO attempt_timings VALUES ('b1',60000), ('b2',60000);
+            INSERT INTO attempt_stats (attempt_id,ended_ms) VALUES ('b1',60000), ('b2',90000);",
+        )?;
+        let overlap = parallelism(&store, "r")?;
+        assert_eq!(overlap["agent_ms"], 120_000);
+        assert_eq!(overlap["wall_ms"], 90_000);
+        let factor = overlap["factor"].as_f64().unwrap_or_default();
+        assert!((factor - 120.0 / 90.0).abs() < 1e-9);
+        // Without end times (an older run) there is nothing to report.
+        assert_eq!(parallelism(&store, "none")?, Value::Null);
+        Ok(())
     }
 
     #[test]

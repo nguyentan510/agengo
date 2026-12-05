@@ -98,7 +98,9 @@ quality:
 
 `agengo metrics ID` reports one run; `agengo metrics --all` reports every run in the state database. Both only read the state database; they make no agent calls. Add `--json` for the full document. The text output prints the same figures, with a `[RELIABILITY]` block after the usage lines of `metrics ID`; a rate that is omitted from the JSON is printed as `n/a`.
 
-`metrics ID --json` has the keys `run_id`, `roles` (time, attempt count and usage per role), `tasks` (build and review attempts and usage per task), `usage_total`, `additional_task_attempts` (build and review attempts beyond the first per task and role) and `reliability`.
+`metrics ID --json` has the keys `run_id`, `roles` (time, attempt count and usage per role), `tasks` (build and review attempts and usage per task), `role_models` (usage per role and model: where the money went), `usage_total`, `additional_task_attempts` (build and review attempts beyond the first per task and role), `parallelism` and `reliability`.
+
+`parallelism` is `{"agent_ms", "wall_ms", "factor"}`: the time all build, review and verify attempts took added together, the wall time from the first of them starting to the last ending, and their ratio. 1.0 means one at a time; `--jobs 3` only approaches 3.0 when the plan has tasks that can run together. It is **omitted** (`null`) for runs recorded before agengo saved when attempts ended. `roles[].turns` and `role_models` appear when the agent reports `turns` (Claude Code does) or per-model usage (Claude Code does, through `modelUsage`).
 
 ### The `reliability` object
 
@@ -208,7 +210,8 @@ An adapter may add a top-level `usage` object next to `status`, following [specs
 - `input_tokens` counts input that was **not** read from a cache.
 - agengo never prices tokens itself. If the adapter knows the cost, it fills in `cost_usd`.
 - Attempts that report no `usage` are shown as "no usage", not as 0. Attempts killed by a timeout have no usage.
-- For Claude Code, agengo reads `usage`, `total_cost_usd` and `modelUsage` from the `claude -p` JSON automatically.
+- `turns` (optional integer) is how many model turns the attempt took.
+- For Claude Code, agengo reads `usage`, `total_cost_usd`, `num_turns` and `modelUsage` from the `claude -p` JSON automatically. A call can use more than one model (a small helper model next to the main one): the attempt's `model` is the one that cost the most, and every model's tokens and cost are kept for `role_models`.
 
 Mapping from common providers (field names as in each provider's API):
 

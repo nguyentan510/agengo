@@ -32,6 +32,20 @@ CREATE TABLE IF NOT EXISTS attempt_usage (
     cost_usd REAL CHECK (cost_usd >= 0),
     model TEXT
 );
+CREATE TABLE IF NOT EXISTS attempt_model_usage (
+    attempt_id TEXT NOT NULL, model TEXT NOT NULL,
+    input_tokens INTEGER CHECK (input_tokens >= 0),
+    output_tokens INTEGER CHECK (output_tokens >= 0),
+    cache_read_tokens INTEGER CHECK (cache_read_tokens >= 0),
+    cache_write_tokens INTEGER CHECK (cache_write_tokens >= 0),
+    cost_usd REAL CHECK (cost_usd >= 0),
+    PRIMARY KEY (attempt_id, model)
+);
+CREATE TABLE IF NOT EXISTS attempt_stats (
+    attempt_id TEXT PRIMARY KEY,
+    turns INTEGER CHECK (turns >= 0),
+    ended_ms INTEGER CHECK (ended_ms >= 0)
+);
 CREATE TABLE IF NOT EXISTS run_handoff (
     run_id TEXT PRIMARY KEY, mode TEXT NOT NULL
 );

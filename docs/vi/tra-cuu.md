@@ -98,7 +98,9 @@ quality:
 
 `agengo metrics ID` báo cáo một run; `agengo metrics --all` báo cáo mọi run trong cơ sở dữ liệu trạng thái. Cả hai chỉ đọc cơ sở dữ liệu trạng thái, không gọi agent nào. Thêm `--json` để lấy toàn bộ tài liệu JSON. Output dạng chữ in cùng các số liệu đó; với `metrics ID`, khối `[RELIABILITY]` nằm sau các dòng usage. Tỉ lệ nào bị lược khỏi JSON thì được in là `n/a`.
 
-`metrics ID --json` có các khoá `run_id`, `roles` (thời gian, số lượt và usage theo vai trò), `tasks` (số lượt build và review cùng usage theo đầu việc), `usage_total`, `additional_task_attempts` (số lượt build và review vượt quá lượt đầu tiên, theo từng đầu việc và vai trò) và `reliability`.
+`metrics ID --json` có các khoá `run_id`, `roles` (thời gian, số lượt và usage theo vai trò), `tasks` (số lượt build và review cùng usage theo đầu việc), `role_models` (usage theo vai trò và model: tiền đi đâu), `usage_total`, `additional_task_attempts` (số lượt build và review vượt quá lượt đầu tiên, theo từng đầu việc và vai trò), `parallelism` và `reliability`.
+
+`parallelism` là `{"agent_ms", "wall_ms", "factor"}`: tổng thời gian của mọi lượt build, review và verify cộng lại, thời gian thực từ lượt đầu bắt đầu đến lượt cuối kết thúc, và tỷ lệ giữa hai số. 1,0 nghĩa là chạy lần lượt từng việc; `--jobs 3` chỉ tiến gần 3,0 khi plan có các đầu việc chạy được cùng lúc. Khoá này bị **lược** (`null`) với run ghi trước khi agengo lưu thời điểm kết thúc của từng lượt. `roles[].turns` và `role_models` xuất hiện khi agent báo `turns` (Claude Code có) hoặc usage theo model (Claude Code có, qua `modelUsage`).
 
 ### Object `reliability`
 
@@ -206,7 +208,8 @@ Adapter có thể thêm một object `usage` ở cấp ngoài cùng của kết 
 - `input_tokens` là phần input **không** đọc từ cache.
 - agengo không tự tính giá. Nếu biết chi phí, adapter tự điền `cost_usd`.
 - Lượt không báo `usage` được ghi là "chưa có số liệu", không phải 0. Lượt bị huỷ vì quá thời gian không có số liệu.
-- Với Claude Code, agengo tự đọc `usage`, `total_cost_usd` và `modelUsage` từ JSON của `claude -p`.
+- `turns` (số nguyên, tuỳ chọn) là số lượt model mà attempt đã dùng.
+- Với Claude Code, agengo tự đọc `usage`, `total_cost_usd`, `num_turns` và `modelUsage` từ JSON của `claude -p`. Một lần gọi có thể dùng nhiều model (model phụ nhỏ bên cạnh model chính): `model` của attempt là model tốn nhiều nhất, còn token và chi phí của từng model được giữ cho `role_models`.
 
 Ánh xạ từ các nhà cung cấp phổ biến (tên trường theo API của từng bên):
 

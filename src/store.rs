@@ -313,6 +313,32 @@ impl Store {
                 usage["model"].as_str()
             ],
         )?;
+        for item in usage["models"].as_array().into_iter().flatten() {
+            let Some(model) = item["model"].as_str() else {
+                continue;
+            };
+            self.0.execute(
+                "INSERT OR REPLACE INTO attempt_model_usage
+                 (attempt_id,model,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,cost_usd)
+                 VALUES (?,?,?,?,?,?,?)",
+                params![
+                    attempt,
+                    model,
+                    item["input_tokens"].as_i64(),
+                    item["output_tokens"].as_i64(),
+                    item["cache_read_tokens"].as_i64(),
+                    item["cache_write_tokens"].as_i64(),
+                    item["cost_usd"].as_f64()
+                ],
+            )?;
+        }
+        if let Some(turns) = usage["turns"].as_i64() {
+            self.0.execute(
+                "INSERT INTO attempt_stats (attempt_id,turns) VALUES (?,?)
+                 ON CONFLICT(attempt_id) DO UPDATE SET turns=excluded.turns",
+                params![attempt, turns],
+            )?;
+        }
         Ok(())
     }
 
@@ -322,6 +348,19 @@ impl Store {
             "INSERT OR IGNORE INTO attempt_timings (attempt_id,duration_ms) VALUES (?,?)",
             params![attempt, millis],
         )?;
+        // When the attempt ended, so `metrics` can tell how much of the run's
+        // wall time the agents overlapped.
+        let ended = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|since| i64::try_from(since.as_millis()).ok());
+        if let Some(ended) = ended {
+            self.0.execute(
+                "INSERT INTO attempt_stats (attempt_id,ended_ms) VALUES (?,?)
+                 ON CONFLICT(attempt_id) DO UPDATE SET ended_ms=excluded.ended_ms",
+                params![attempt, ended],
+            )?;
+        }
         Ok(())
     }
 }
