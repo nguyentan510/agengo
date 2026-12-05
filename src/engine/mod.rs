@@ -44,6 +44,9 @@ struct AssignmentOutput {
     setup_artifacts: BTreeSet<String>,
     /// Verifier report on the review's blocking findings, when one ran.
     verification: Option<Value>,
+    /// Milliseconds spent creating the attempt's worktree and running `setup`
+    /// in it, kept in the attempt's result so that slow preparation shows.
+    prepare: Value,
 }
 
 impl Drop for CancelAssignments {

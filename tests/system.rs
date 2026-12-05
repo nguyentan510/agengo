@@ -74,6 +74,10 @@ fn main() -> Result<()> {
             "retry_incidents_answers_only_technical_failures",
             retry_incidents_answers_only_technical_failures,
         ),
+        (
+            "agent_attempts_record_how_long_their_worktree_took",
+            agent_attempts_record_how_long_their_worktree_took,
+        ),
         #[cfg(unix)]
         (
             "a_link_that_leaves_the_repository_is_rejected",
@@ -821,6 +825,25 @@ fn retry_incidents_answers_only_technical_failures() -> Result<()> {
         1,
         "a request about the work stays open"
     );
+    Ok(())
+}
+
+/// The time a worktree and its `setup` took is kept in each agent attempt's
+/// result, so a slow repository or a slow install shows in `status --json`.
+fn agent_attempts_record_how_long_their_worktree_took() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let mut with_setup = plan(vec![task("a", "out/a.txt", &[])]);
+    with_setup["setup"] = json!([["true"]]);
+    repo.start(&with_setup, 0, &[])?;
+    let status = repo.status()?;
+    for role in ["build", "review"] {
+        let attempt = attempts(&status, role)?;
+        let prepare = &attempt[0]["result"]["prepare"];
+        assert!(
+            prepare["worktree_ms"].is_u64() && prepare["setup_ms"].is_u64(),
+            "{role}: {status:#}"
+        );
+    }
     Ok(())
 }
 

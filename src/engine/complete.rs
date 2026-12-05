@@ -84,8 +84,10 @@ impl<'a> Engine<'a> {
             response: mut output,
             setup_artifacts,
             verification: report,
+            prepare,
         } = reply;
         let outcome = Outcome::parse(&output, request)?;
+        output["prepare"] = prepare;
         let status = outcome.status;
         let mut message = outcome.summary.clone();
         if status == Status::Blocked {
