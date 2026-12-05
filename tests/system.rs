@@ -66,6 +66,10 @@ fn main() -> Result<()> {
             delivery_records_dependency_and_review_sha,
         ),
         ("builder_scope_is_enforced", builder_scope_is_enforced),
+        (
+            "a_rate_limited_agent_is_retried_without_asking_the_person",
+            a_rate_limited_agent_is_retried_without_asking_the_person,
+        ),
         #[cfg(unix)]
         (
             "a_link_that_leaves_the_repository_is_rejected",
@@ -744,6 +748,31 @@ fn delivery_records_dependency_and_review_sha() -> Result<()> {
             .all(|attempt| attempt["duration_ms"].is_u64()),
         "completed attempts should carry timing"
     );
+    Ok(())
+}
+
+/// A rate limit that passes by itself must not reach the person: the Builder
+/// is tried again, the run is delivered, and the attempt's record shows the
+/// two retries.
+fn a_rate_limited_agent_is_retried_without_asking_the_person() -> Result<()> {
+    let repo = RepoFixture::new("flaky-429")?;
+    repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 0, &[])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done", "{status:#}");
+    let builds = attempts(&status, "build")?;
+    assert_eq!(
+        builds.len(),
+        1,
+        "one attempt, retried inside it: {status:#}"
+    );
+    assert_eq!(
+        builds[0]["result"]["agengo_retries"]
+            .as_array()
+            .map(Vec::len),
+        Some(2),
+        "{status:#}"
+    );
+    assert_eq!(status["requests"], json!([]), "{status:#}");
     Ok(())
 }
 
