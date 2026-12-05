@@ -91,7 +91,64 @@ pub fn scope(repo: &Repo, base: &str, head: &str, owns_paths: &[String]) -> Resu
     if !outside.is_empty() {
         bail!("files outside owns: {}", outside.join(", "));
     }
+    unsafe_links(repo, base, head)?;
     Ok(changed)
+}
+
+/// A symbolic link is safe when its target stays inside the repository, and a
+/// submodule entry is never something a Builder may add: a link that points
+/// outside would let a later task write through it, and passes any check that
+/// follows it.
+fn unsafe_links(repo: &Repo, base: &str, head: &str) -> Result<()> {
+    let raw = repo.git(&["diff", "--no-renames", "--raw", "-z", base, head, "--"])?;
+    let mut fields = raw.split('\0').filter(|field| !field.is_empty());
+    while let (Some(meta), Some(path)) = (fields.next(), fields.next()) {
+        // `:<old mode> <new mode> <old sha> <new sha> <status>`
+        let parts: Vec<_> = meta.trim_start_matches(':').split(' ').collect();
+        let (Some(mode), Some(sha)) = (parts.get(1), parts.get(3)) else {
+            continue;
+        };
+        match *mode {
+            "160000" => bail!("{path} is a submodule entry; a Builder may not add one"),
+            "120000" => {
+                let target = repo.git(&["cat-file", "blob", sha])?;
+                if !link_stays_inside(path, &target) {
+                    bail!(
+                        "{path} is a symbolic link to {:?}, which leaves the repository; use a relative link that stays inside it",
+                        target.trim_end_matches('\n')
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Whether the link at `path` (relative to the repository root) with this
+/// `target` resolves to a place inside the repository, judged by the text of
+/// the path alone.
+fn link_stays_inside(path: &str, target: &str) -> bool {
+    let target = target.trim_end_matches('\n');
+    if target.is_empty()
+        || target.starts_with(['/', '\\'])
+        || target.contains('\0')
+        || target.as_bytes().get(1) == Some(&b':')
+    {
+        return false;
+    }
+    let mut depth = path.split('/').count() as i64 - 1;
+    for part in target.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => depth -= 1,
+            _ => depth += 1,
+        }
+        if depth < 0 {
+            return false;
+        }
+    }
+    true
 }
 
 pub fn capture(
@@ -293,4 +350,24 @@ pub fn pin(repo: &Repo, request: &Assignment, record: &Value) -> Result<String> 
         bail!("handoff candidate does not match the captured tree and parents");
     }
     Ok(candidate)
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::link_stays_inside;
+
+    #[test]
+    fn a_link_may_point_inside_the_repository_only() {
+        assert!(link_stays_inside("out/latest", "a.txt"));
+        assert!(link_stays_inside("out/latest", "../src/a.txt"));
+        assert!(link_stays_inside("a/b/c", "../../d"));
+        assert!(!link_stays_inside("out/latest", "../../etc/passwd"));
+        assert!(!link_stays_inside("latest", "../x"));
+        assert!(!link_stays_inside("out/t0.txt", "/etc/passwd"));
+        assert!(!link_stays_inside("out/t0.txt", "C:/Windows"));
+        assert!(!link_stays_inside("out/t0.txt", "\\\\server\\share"));
+        assert!(!link_stays_inside("out/t0.txt", ""));
+        // Down and back up again stays inside.
+        assert!(link_stays_inside("out/latest", "sub/../a.txt"));
+    }
 }
