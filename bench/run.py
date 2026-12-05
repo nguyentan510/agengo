@@ -3,6 +3,7 @@
 
 Arms
   direct   `claude -p` once on the brief (what a person gets without agengo)
+  lane-s   the same, planned with `plan --lane single` (one task, one jobs)
   agengo   agengo init, spec, plan, run with the same brief and the default
            roles (spec answers: accept every recommendation)
 
@@ -120,7 +121,7 @@ def agengo_wait(ag, d, run_id, env, limit_s):
     return "timeout", {}
 
 
-def run_agengo(task, brief, ag, jobs, sandbox):
+def run_agengo(task, brief, ag, jobs, sandbox, lane=None):
     d = new_repo(task)
     env = agent_env()
     log = {"dir": d}
@@ -147,7 +148,7 @@ def run_agengo(task, brief, ag, jobs, sandbox):
     plan_cost = 0.0
     t0 = time.time()
     for attempt in range(3):
-        p, _ = sh([ag, "plan", "--spec", ".agengo/spec.yaml", "--format", "yaml", "--sandbox", sandbox], d, env=env)
+        p, _ = sh([ag, "plan", "--spec", ".agengo/spec.yaml", "--format", "yaml", "--sandbox", sandbox] + (["--lane", lane] if lane else []), d, env=env)
         c = sum(used_costs(p.stderr))
         cost += c
         plan_cost += c
@@ -199,7 +200,7 @@ def run_agengo(task, brief, ag, jobs, sandbox):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arm", choices=["direct", "agengo"], required=True)
+    ap.add_argument("--arm", choices=["direct", "agengo", "lane-s"], required=True)
     ap.add_argument("--task", default="invoice")
     ap.add_argument("-n", type=int, default=1)
     ap.add_argument("--cap-usd", type=float, required=True, help="stop when recorded cost reaches this")
@@ -217,7 +218,7 @@ def main():
         if all_results() >= a.cap_usd:
             print(f"cap {a.cap_usd} reached ({all_results():.2f}); stopping", file=sys.stderr)
             break
-        row = run_direct(a.task, brief) if a.arm == "direct" else run_agengo(a.task, brief, a.agengo, a.jobs, a.sandbox)
+        row = run_direct(a.task, brief) if a.arm == "direct" else run_agengo(a.task, brief, a.agengo, 1 if a.arm == "lane-s" else a.jobs, a.sandbox, "single" if a.arm == "lane-s" else None)
         tree = row.get("tree")
         if tree and os.path.isdir(tree):
             row.update(hidden(a.task, tree))
