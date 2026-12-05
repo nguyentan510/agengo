@@ -61,6 +61,13 @@ CREATE TABLE IF NOT EXISTS waivers (
     criterion TEXT NOT NULL, reason TEXT NOT NULL, request_id INTEGER,
     revision INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+-- What the agent decided on the person's behalf under .agengo/frame.yaml
+-- (respond --by conductor), so the person can review it afterwards.
+CREATE TABLE IF NOT EXISTS decision_log (
+    id INTEGER PRIMARY KEY, run_id TEXT NOT NULL, task_id TEXT, request_id INTEGER,
+    decided_by TEXT NOT NULL, choice TEXT NOT NULL, note TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS review_findings (
     run_id TEXT NOT NULL, task_id TEXT NOT NULL, id TEXT NOT NULL,
     state TEXT NOT NULL, detail TEXT NOT NULL, source_attempt_id TEXT NOT NULL,

@@ -11,6 +11,7 @@ mod doctor;
 mod driver;
 mod engine;
 mod failure;
+mod frame;
 mod handoff;
 mod inbox;
 mod init;
@@ -121,6 +122,9 @@ enum Command {
         note: Option<String>,
         #[arg(long)]
         plan: Option<PathBuf>,
+        /// Answer as the agent that drives agengo, under `.agengo/frame.yaml`.
+        #[arg(long, value_enum)]
+        by: Option<By>,
     },
     /// Pause a task before its next workflow step.
     Pause {
@@ -298,6 +302,14 @@ enum Depth {
 enum Format {
     Json,
     Yaml,
+}
+
+/// Who answers a request when it is not the person.
+#[derive(ValueEnum, Clone, Copy, PartialEq)]
+enum By {
+    /// The agent that drives agengo for the person, within the frame the
+    /// person signed in `.agengo/frame.yaml`.
+    Conductor,
 }
 
 #[derive(ValueEnum, Clone, Copy, PartialEq)]
@@ -606,6 +618,7 @@ fn run_command(repo: &Repo, command: Command) -> Result<i32> {
             choice,
             note,
             plan,
+            by,
             ..
         } => respond_command(
             repo,
@@ -615,6 +628,7 @@ fn run_command(repo: &Repo, command: Command) -> Result<i32> {
             choice,
             note.as_deref(),
             plan.as_deref(),
+            by,
         )?,
         Command::Clean { .. } => {
             let _lock = store::lock(&repo.data, id)?;
@@ -684,6 +698,7 @@ fn resume_command(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn respond_command(
     repo: &Repo,
     store: &Store,
@@ -692,7 +707,9 @@ fn respond_command(
     choice: Option<Choice>,
     note: Option<&str>,
     plan: Option<&std::path::Path>,
+    by: Option<By>,
 ) -> Result<()> {
+    let delegated = by.map(|_| frame::load(&repo.root)).transpose()?;
     let _lock = if choice == Some(Choice::B) {
         Some(store::lock(&repo.data, id)?)
     } else {
@@ -711,6 +728,7 @@ fn respond_command(
             choice.map(Choice::name),
             note,
             replacement.as_ref(),
+            delegated.as_ref(),
         )?;
         if let Some(plan) = &replacement {
             spec::keep_with_run(store, id, plan, spec_body.as_ref())?;

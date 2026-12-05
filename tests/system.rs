@@ -138,6 +138,10 @@ fn main() -> Result<()> {
             a_waiver_accepts_a_criterion_and_the_task_is_reviewed_again,
         ),
         (
+            "a_conductor_answers_only_within_the_frame",
+            a_conductor_answers_only_within_the_frame,
+        ),
+        (
             "a_cause_other_than_the_product_asks_the_person_first",
             a_cause_other_than_the_product_asks_the_person_first,
         ),
@@ -1616,6 +1620,50 @@ fn a_waiver_accepts_a_criterion_and_the_task_is_reviewed_again() -> Result<()> {
         &["respond", "demo", code, "--choice", "c", "--note", "x"],
     )?;
     assert!(error.contains("does not offer choice C"), "{error}");
+    Ok(())
+}
+
+/// `respond --by conductor` needs `mode: delegate` in the frame, answers
+/// decisions with A or B only, notes the answer as the conductor's and logs it.
+fn a_conductor_answers_only_within_the_frame() -> Result<()> {
+    let repo = RepoFixture::new("review-waiver")?;
+    repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 2, "commit", &[])?;
+    let status = repo.status()?;
+    let open = status["requests"]
+        .as_array()
+        .context("missing requests")?
+        .iter()
+        .find(|request| request["state"] == "open")
+        .context("missing decision")?;
+    let code = open["code"].as_str().context("missing code")?.to_string();
+    let by = [
+        "respond",
+        "demo",
+        &code,
+        "--by",
+        "conductor",
+        "--note",
+        "retry",
+    ];
+    // No frame file: nothing is delegated.
+    let error = repo.cli(1, &[&by[..], &["--choice", "A"]].concat())?;
+    assert!(error.contains("supervise mode"), "{error}");
+    let frame = repo.path("repo/.agengo");
+    std::fs::create_dir_all(&frame)?;
+    std::fs::write(frame.join("frame.yaml"), "mode: delegate\n")?;
+    let error = repo.cli(1, &[&by[..], &["--choice", "C"]].concat())?;
+    assert!(error.contains("A or B only"), "{error}");
+    repo.cli(0, &[&by[..], &["--choice", "A"]].concat())?;
+    let status = repo.status()?;
+    assert_eq!(status["decision_log"][0]["decided_by"], "conductor");
+    assert_eq!(status["decision_log"][0]["choice"], "A");
+    assert!(
+        status["decision_log"][0]["note"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("[conductor] "),
+        "{status:#}"
+    );
     Ok(())
 }
 
