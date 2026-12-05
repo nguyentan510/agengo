@@ -114,6 +114,7 @@ Only task build and review attempts count here: attempts with role `build` or `r
 | `findings.total` | Review findings recorded in the run |
 | `findings.by_state` | Findings per state: `open`, `advisory`, `resolved`, `superseded`. States with no findings are left out |
 | `findings.by_severity` | Findings per severity: `critical`, `high`, `medium`, `low`. A finding stored without a severity counts as `high`, the same default agengo uses to decide whether it blocks. Severities with no findings are left out |
+| `findings.by_cause` | Findings per cause: `product`, `measure_wrong`, `requirement_wrong`, `infeasible`, `env`. A finding stored without a cause counts as `product`. Causes with no findings are left out |
 | `findings.repeated` | Number of (task, acceptance criterion) groups with at least two blocking (`critical`/`high`) findings in state `open` or `resolved`: the same criterion flagged again, wherever the finding points, which more attempts rarely fix |
 | `by_model` | One entry per model that reported [usage](#token-and-cost-usage-optional), sorted by model; see below |
 
