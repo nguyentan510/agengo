@@ -43,6 +43,10 @@ fn main() -> Result<()> {
             a_check_that_passed_on_the_same_files_is_not_run_again,
         ),
         (
+            "setup_is_skipped_when_every_check_was_reused",
+            setup_is_skipped_when_every_check_was_reused,
+        ),
+        (
             "a_check_runs_again_when_integration_changes_the_files",
             a_check_runs_again_when_integration_changes_the_files,
         ),
@@ -423,6 +427,45 @@ fn a_check_that_passed_on_the_same_files_is_not_run_again() -> Result<()> {
         assert_eq!(later[0]["state"], "reused", "{role}: {status:#}");
         assert_eq!(later[0]["result"]["reused_from"], verified[0]["id"]);
     }
+    Ok(())
+}
+
+/// Setup prepares a worktree for checks. When every check of a step was
+/// reused there is nothing to prepare, so the step runs no setup.
+fn setup_is_skipped_when_every_check_was_reused() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let mut document = plan(vec![task("a", "out/a.txt", &[])]);
+    document["setup"] = json!([["true"]]);
+    document["final_verify"] = json!([["test", "-s", "out/a.txt"]]);
+    repo.start(&document, 0, &[])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done", "{status:#}");
+    assert_eq!(attempts(&status, "build_verify_setup")?.len(), 1);
+    assert_eq!(
+        attempts(&status, "integration_setup")?.len(),
+        0,
+        "{status:#}"
+    );
+    assert_eq!(attempts(&status, "final_setup")?.len(), 0, "{status:#}");
+    assert_eq!(attempts(&status, "integration")?[0]["state"], "reused");
+
+    // Two independent tasks: the second integrates onto new files, so its
+    // checks and its setup run, and so do the final checks nobody ran yet.
+    let repo = RepoFixture::new("")?;
+    let mut document = plan(vec![
+        task("a", "out/a.txt", &[]),
+        task("b", "out/b.txt", &[]),
+    ]);
+    document["setup"] = json!([["true"]]);
+    repo.start(&document, 0, &["--jobs", "2"])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done", "{status:#}");
+    assert_eq!(
+        attempts(&status, "integration_setup")?.len(),
+        1,
+        "{status:#}"
+    );
+    assert_eq!(attempts(&status, "final_setup")?.len(), 1, "{status:#}");
     Ok(())
 }
 

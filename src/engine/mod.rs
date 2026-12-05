@@ -565,6 +565,19 @@ impl<'a> Engine<'a> {
             .collect::<Vec<_>>())
     }
 
+    /// Whether any of `commands` still has to run on the files of `path`:
+    /// when every one already passed there after the same `setup`, the
+    /// setup that would prepare them is not needed either.
+    pub fn needs_run(&self, commands: &[&Argv], setup: &Value, path: &Path) -> Result<bool> {
+        let tree = self.repo.tree_at("HEAD", path)?;
+        for command in commands {
+            if context::passed_before(self.store, self.id, command, &tree, setup)?.is_none() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Run a task's or the run's checks after `setup`. With `reuse`, a
     /// command that already passed in this run on exactly these files, after
     /// the same setup, is not run again.
