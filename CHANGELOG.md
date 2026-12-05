@@ -6,6 +6,7 @@
 - **`agengo plan --spec` says which stories it left out.** The plan covers P1 unless `--stories` says otherwise; it now prints one line on stderr naming the spec stories that are not in it and the command that plans them. The `Command —` line after `agengo spec` now saves the plan (`--format yaml > .agengo/plans/<run-id>.yaml`) instead of only printing it.
 
 ### Fixed
+- **The planner is told to give each criterion of a task its own verify command.** Plans drafted by the agent attached several criteria to one test command, so `agengo report` warned that they could not be told apart. The plan prompt now asks for one command per criterion and warns against a test-name filter that matches nothing yet passes.
 - **Builders and reviewers now see the spec's assumptions and constraints.** Until now a task's context carried only its requirements, success criteria and out-of-scope list, so a rule such as "messages stay in English" was invisible to both and a build that broke it passed review. The build and review prompts now tell them to follow it, and a broken assumption is a review finding.
 
 ## 0.7.1 - 2026-12-05
