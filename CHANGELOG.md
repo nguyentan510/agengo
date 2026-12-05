@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-05
+
 ### Added
 - **A stuck review can end with a waiver (choice C).** When a review request names acceptance criteria (a review limit, a criterion that blocked twice, or a finding whose cause is not `product`), it also offers `agengo respond ID Y-xx --choice C --note "why they may stay unmet"`. agengo stores the reason in a new `waivers` table (listed as `waivers` in `status --json`), marks the open findings on those criteria `waived`, and reviews the task again with the criteria in `context.waived`; the Reviewer must still pass everything else. Only a person answers C, and there is no `--plan` with it. Older state databases get the new table when they are opened; nothing else in the schema changes.
 
@@ -13,15 +15,14 @@
 - **A build or review attempt records how long its worktree and `setup` took.** `status --json` shows `result.prepare` (`worktree_ms`, `setup_ms`) on each agent attempt, so a slow repository checkout or a slow dependency install is visible before deciding how to speed a run up.
 - **`agengo run` and `agengo doctor` warn about submodules and Git LFS.** The agents' worktrees do not contain submodule files and hold LFS pointer files, so a `verify` that reads them fails and the Builder is blamed for something it cannot fix. agengo now says so before the run (unless the plan's `setup` already runs `git submodule` or `git lfs`), names the command to add to `setup`, and repeats the hint when a check fails in such a repository.
 
+- **Less noise and less growth in big runs, and a hint when the disk is full.** A progress line names at most 8 tasks per group and counts the rest (a 200-task plan printed every id at every milestone). A finding's `evidence` and `required_outcome` that go back to an agent are cut at 4,000 characters (the whole text stays in `status --json`), so a long finding no longer makes every later request bigger. When an error says the disk is full, agengo says how to free space and continue with `agengo resume`.
+
 ### Fixed
 - **An amended plan can no longer drop the link to its spec.** The coverage rules that make sure every requirement of the chosen stories has a criterion run only on a plan that names its spec, so `amend` or `respond --plan` with a plan that left `spec` out silently dropped them. agengo now refuses such a plan for a run that was planned from a spec.
 - **`resume` stops the agents that a killed coordinator left running.** When agengo is killed outright (`kill -9`, out of memory, power loss) its agents keep running and keep spending tokens until their timeout, beside the new attempts. agengo now lists the processes it starts under `.git/agengo/orphans/<run>/` while they run, and the next `run` or `resume` of that run stops any that are still alive (checked by start time, so an unrelated process that reused the id is never touched) before it starts new work, and says how many. On Windows nothing is stopped yet.
 - **A Builder can no longer hand over a link that leaves the repository.** A changed path that is a symbolic link to an absolute path, or to a place outside the repository (`../../etc/passwd`), or a new submodule entry, is rejected like a change outside `owns`. Before, such a link was delivered, and a check that follows it (`test -s`) passed. Relative links that stay inside the repository are still accepted.
 - **Closing the terminal or stopping the service now stops the run cleanly.** `SIGTERM` and `SIGHUP` (an ssh session that drops, `systemctl stop`, a closed terminal) are handled like Ctrl+C: agengo stops the agents it started, exits with code 130 and `agengo resume` continues. Before, only Ctrl+C was handled, and the agents kept running (and spending tokens) after agengo was gone.
 - **Tasks whose `owns` differ only in letter case no longer run at the same time.** `Out/a.txt` and `out/a.txt` are one file on macOS, Windows and a WSL2 `/mnt/c` drive, so two tasks owning them would conflict at integration. The scheduler and the parallelism estimate behind `--jobs auto` now treat such scopes as overlapping. What a Builder may change is still compared exactly.
-
-### Changed
-- **Less noise and less growth in big runs, and a hint when the disk is full.** A progress line names at most 8 tasks per group and counts the rest (a 200-task plan printed every id at every milestone). A finding's `evidence` and `required_outcome` that go back to an agent are cut at 4,000 characters (the whole text stays in `status --json`), so a long finding no longer makes every later request bigger. When an error says the disk is full, agengo says how to free space and continue with `agengo resume`.
 
 ## 0.5.7 - 2026-12-04
 
