@@ -3050,6 +3050,23 @@ fn host_agent_is_used_but_not_stored_by_init() -> Result<()> {
     // chosen for the person.
     let shown = text_of(&repo.cli_with_agents(&bin, &["agent"])?);
     assert!(shown.contains("Several are installed"), "{shown}");
+    // A choice kept for this clone (in the Git folder, never committed) is
+    // used, AGENGO_AGENT beats it, and `agent use` replaces it.
+    fs::create_dir_all(repo.path("repo/.git/agengo"))?;
+    fs::write(repo.path("repo/.git/agengo/agent"), "codex\n")?;
+    let shown = text_of(&repo.cli_with_agents(&bin, &["agent"])?);
+    assert!(
+        shown.contains("Commands will use: codex (this clone"),
+        "{shown}"
+    );
+    let shown =
+        text_of(&repo.cli_with_agents_in(&bin, &["agent"], &[("AGENGO_AGENT", "claude")])?);
+    assert!(
+        shown.contains("Commands will use: claude (AGENGO_AGENT)"),
+        "{shown}"
+    );
+    repo.cli_with_agents(&bin, &["agent", "use", "claude"])?;
+    assert!(!repo.path("repo/.git/agengo/agent").exists());
     Ok(())
 }
 

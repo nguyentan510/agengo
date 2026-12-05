@@ -17,8 +17,8 @@ mod text;
 pub use text::Text;
 
 pub use choose::{
-    host, installed, known, pinned_runs_note, program, resume_note, selection, show, stored_name,
-    use_agent, Selection, Source, CLAUDE,
+    host, installed, known, pinned_runs_note, program, resume_note, selection, set_local_agent,
+    show, stored_name, use_agent, Selection, Source, CLAUDE,
 };
 #[cfg(all(test, unix))]
 pub use claude::guard_settings;

@@ -317,8 +317,9 @@ fn sandbox_tools_missing(root: &std::path::Path, environment: &platform::Environ
         .any(|program| process::resolve(std::ffi::OsStr::new(program), root).is_none())
 }
 
-/// The agent line. Nothing is stored: `.agengo/config.yaml` is committed and
-/// shared, so with several agents and no host init prints the command.
+/// The agent line. With several agents and no host, a terminal is asked once
+/// and the answer is kept for this clone only (never in the committed config);
+/// without a terminal the command is printed.
 fn agent_line(root: &std::path::Path) -> (Option<String>, (&'static str, String)) {
     use driver::Selection;
     let installed = driver::installed(root);
@@ -333,6 +334,15 @@ fn agent_line(root: &std::path::Path) -> (Option<String>, (&'static str, String)
         Ok(Selection::Chosen { name, .. }) => (Some(name.clone()), ("✓", format!("Agent      {name}"))),
         Ok(Selection::Several(names)) => {
             let default = preferred(&names);
+            if interactive() {
+                if let Ok(index) = offer::choose("Which agent should agengo use?", &names, default)
+                {
+                    let name = names[index].clone();
+                    if driver::set_local_agent(root, Some(&name)).is_ok() {
+                        return (Some(name.clone()), ("✓", format!("Agent      {name}")));
+                    }
+                }
+            }
             (
                 None,
                 (
