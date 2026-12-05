@@ -162,7 +162,10 @@ pub fn report(root: &Path, changes: &[(String, Change)]) {
     .into_iter()
     .filter(|path| root.join(path).exists())
     .collect();
-    println!("- To commit them: git add {}", tracked.join(" "));
+    println!(
+        "- To commit them: git add {} && git commit -m \"Add agengo\"",
+        tracked.join(" ")
+    );
     if changes.iter().any(|(path, _)| path.ends_with(".bak")) {
         println!(
             "- A skill you wrote was replaced; the previous text is saved as the .bak file above."
@@ -220,7 +223,10 @@ pub fn summary(
             "Fill in {} with your stack, commands and conventions",
             crate::spec::PRINCIPLES_PATH
         ),
-        format!("Commit the new files: git add {}", tracked.join(" ")),
+        format!(
+            "Commit the new files: git add {} && git commit -m \"Add agengo\"",
+            tracked.join(" ")
+        ),
     ];
     (status, next)
 }
