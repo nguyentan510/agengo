@@ -597,6 +597,31 @@ fn retire_handoffs(store: &Store, id: &str) -> Result<BTreeSet<String>> {
     Ok(retired)
 }
 
+/// Answer choice A, with `note`, to every open request that asks what to do
+/// about a technical failure (an agent crash, a timeout, a reply that broke
+/// the contract), and return how many were answered. Requests about the work
+/// itself (a decision the Builder raised, a review limit, failing checks) are
+/// left for the person; so are requests recorded before agengo marked
+/// incidents.
+pub fn retry_incidents(store: &Store, id: &str, note: &str) -> Result<usize> {
+    store.atomic(|| {
+        let open = store.rows(
+            &format!("{NOTICES} AND n.kind='decision' AND n.state='open' ORDER BY n.id"),
+            &[&id],
+        )?;
+        let mut answered = 0;
+        for request in open {
+            if parse(&request["detail"])?["incident"] != true {
+                continue;
+            }
+            let code = crate::store::code(&request).context("a request without a code")?;
+            respond(store, id, &code, Some("A"), Some(note), None)?;
+            answered += 1;
+        }
+        Ok(answered)
+    })
+}
+
 pub fn respond(
     store: &Store,
     id: &str,

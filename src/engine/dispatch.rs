@@ -13,7 +13,7 @@ use crate::{
 use anyhow::{bail, Result};
 use rusqlite::params;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, sync::atomic::Ordering};
+use std::{collections::BTreeMap, sync::atomic::Ordering, time::Instant};
 
 use super::{action_blocker, holds, id, AssignmentOutput, Engine};
 
@@ -269,7 +269,10 @@ fn prepare_and_invoke(
             request.run_id, task.id, request.attempt_id
         )
     });
+    let prepared = Instant::now();
     repo.worktree(path, start, branch.as_deref())?;
+    let worktree_ms = prepared.elapsed().as_millis();
+    let setup_started = Instant::now();
     for command in plan.setup.iter().chain(&task.setup) {
         checked(
             run(
@@ -286,6 +289,7 @@ fn prepare_and_invoke(
         )?;
         repo.snapshot(path, start)?;
     }
+    let setup_ms = setup_started.elapsed().as_millis();
     let setup_artifacts = repo.untracked(path, false)?;
     let index = if worktree {
         handoff::prepare(repo, request, path)?;
@@ -330,6 +334,7 @@ fn prepare_and_invoke(
         }
     }
     Ok(AssignmentOutput {
+        prepare: json!({"worktree_ms": worktree_ms, "setup_ms": setup_ms}),
         response: output,
         setup_artifacts,
         verification,

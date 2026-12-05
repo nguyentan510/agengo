@@ -70,6 +70,14 @@ fn main() -> Result<()> {
             "a_rate_limited_agent_is_retried_without_asking_the_person",
             a_rate_limited_agent_is_retried_without_asking_the_person,
         ),
+        (
+            "retry_incidents_answers_only_technical_failures",
+            retry_incidents_answers_only_technical_failures,
+        ),
+        (
+            "agent_attempts_record_how_long_their_worktree_took",
+            agent_attempts_record_how_long_their_worktree_took,
+        ),
         #[cfg(unix)]
         (
             "a_link_that_leaves_the_repository_is_rejected",
@@ -777,6 +785,69 @@ fn a_rate_limited_agent_is_retried_without_asking_the_person() -> Result<()> {
         "{status:#}"
     );
     assert_eq!(status["requests"], json!([]), "{status:#}");
+    Ok(())
+}
+
+/// After the cause of several crashes is gone, one `resume --retry-incidents`
+/// answers all of them; a decision the Builder itself raised stays open.
+fn retry_incidents_answers_only_technical_failures() -> Result<()> {
+    let repo = RepoFixture::new("crash-once")?;
+    repo.start(
+        &plan(vec![
+            task("a", "out/a.txt", &[]),
+            task("b", "out/b.txt", &[]),
+        ]),
+        2,
+        &["--jobs", "2"],
+    )?;
+    let before = repo.status()?;
+    let open = |status: &Value| {
+        status["requests"].as_array().map_or(0, |requests| {
+            requests
+                .iter()
+                .filter(|item| item["state"] == "open")
+                .count()
+        })
+    };
+    assert_eq!(open(&before), 2, "{before:#}");
+    let output = repo.cli_output(&["resume", "demo", "--retry-incidents"])?;
+    let text = text_of(&output);
+    assert!(output.status.success(), "{text}");
+    assert!(
+        text.contains("answered A (try again) to 2 request(s)"),
+        "{text}"
+    );
+    assert_eq!(repo.status()?["run"]["state"], "done", "{text}");
+
+    let repo = RepoFixture::new("decide-first")?;
+    repo.start(&plan(vec![task("a", "out/a.txt", &[])]), 2, &[])?;
+    let output = repo.cli_output(&["resume", "demo", "--retry-incidents"])?;
+    let text = text_of(&output);
+    assert!(text.contains("to 0 request(s)"), "{text}");
+    assert_eq!(
+        open(&repo.status()?),
+        1,
+        "a request about the work stays open"
+    );
+    Ok(())
+}
+
+/// The time a worktree and its `setup` took is kept in each agent attempt's
+/// result, so a slow repository or a slow install shows in `status --json`.
+fn agent_attempts_record_how_long_their_worktree_took() -> Result<()> {
+    let repo = RepoFixture::new("")?;
+    let mut with_setup = plan(vec![task("a", "out/a.txt", &[])]);
+    with_setup["setup"] = json!([["true"]]);
+    repo.start(&with_setup, 0, &[])?;
+    let status = repo.status()?;
+    for role in ["build", "review"] {
+        let attempt = attempts(&status, role)?;
+        let prepare = &attempt[0]["result"]["prepare"];
+        assert!(
+            prepare["worktree_ms"].is_u64() && prepare["setup_ms"].is_u64(),
+            "{role}: {status:#}"
+        );
+    }
     Ok(())
 }
 
