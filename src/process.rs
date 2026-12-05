@@ -148,6 +148,112 @@ impl Collected {
     }
 }
 
+/// Where the commands of the run in progress are listed, one file each, for
+/// as long as they run. A coordinator that is killed outright cannot stop its
+/// agents, so the next one reads this folder and does.
+static TRACKED: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// List the commands this process starts in `directory` from now on.
+pub fn track_children(directory: PathBuf) {
+    *TRACKED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(directory);
+}
+
+/// The listing of one running command; dropped when it ends.
+struct Tracked(Option<PathBuf>);
+
+impl Tracked {
+    fn new(child: &Child) -> Self {
+        let directory = TRACKED
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let entry = directory.and_then(|directory| {
+            let pid = child.id();
+            let started = start_time(pid)?;
+            fs::create_dir_all(&directory).ok()?;
+            let path = directory.join(pid.to_string());
+            fs::write(&path, format!("{pid} {started}")).ok()?;
+            Some(path)
+        });
+        Self(entry)
+    }
+}
+
+impl Drop for Tracked {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+/// When process `pid` started, as text that is the same for as long as it
+/// lives and differs for a later process with the same id.
+#[cfg(unix)]
+fn start_time(pid: u32) -> Option<String> {
+    if let Ok(stat) = fs::read_to_string(format!("/proc/{pid}/stat")) {
+        // The name is in parentheses and may hold spaces; field 22 is the
+        // start time, the 20th field after the closing parenthesis.
+        return stat
+            .rsplit_once(')')?
+            .1
+            .split_whitespace()
+            .nth(19)
+            .map(str::to_owned);
+    }
+    let output = Command::new("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (output.status.success() && !text.is_empty()).then_some(text)
+}
+
+#[cfg(not(unix))]
+fn start_time(_pid: u32) -> Option<String> {
+    None
+}
+
+/// Stop the commands that a coordinator which died left running, as listed in
+/// `directory`, and forget the listing. Returns how many were stopped. A
+/// process is stopped only if it is the one that was listed (same start time),
+/// or if its group is still alive after its leader has gone.
+#[cfg(unix)]
+pub fn stop_orphans(directory: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(directory) else {
+        return 0;
+    };
+    let mut stopped = 0;
+    for entry in entries.flatten() {
+        let text = fs::read_to_string(entry.path()).unwrap_or_default();
+        let _ = fs::remove_file(entry.path());
+        let mut parts = text.trim().splitn(2, ' ');
+        let (Some(pid), Some(started)) = (
+            parts.next().and_then(|pid| pid.parse::<i32>().ok()),
+            parts.next(),
+        ) else {
+            continue;
+        };
+        let ours = match start_time(pid as u32) {
+            Some(now) => now == started,
+            // The leader is gone; its group may still have members.
+            None => (unsafe { libc::kill(-pid, 0) }) == 0,
+        };
+        if ours && (unsafe { libc::kill(-pid, libc::SIGKILL) }) == 0 {
+            stopped += 1;
+        }
+    }
+    stopped
+}
+
+#[cfg(not(unix))]
+pub fn stop_orphans(directory: &Path) -> usize {
+    let _ = fs::remove_dir_all(directory);
+    0
+}
+
 /// A command ran past its time limit. A typed error so callers can tell "ran
 /// out of time" from "failed" without reading the message.
 #[derive(Debug)]
@@ -201,6 +307,7 @@ pub fn run_with_limit(
         }
     };
 
+    let _tracked = Tracked::new(&child);
     let (events, received) = mpsc::channel();
     if let Some(stdin) = child.stdin.take() {
         // An empty input closes stdin at once, as before.
