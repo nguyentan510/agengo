@@ -18,6 +18,7 @@ mod guard;
 mod handoff;
 mod inbox;
 mod init;
+mod lane;
 mod metrics;
 mod offer;
 mod plan;
@@ -306,6 +307,9 @@ struct Plan {
     /// Approve the spec first, but only if it is still the version whose approval code agengo spec printed.
     #[arg(long, value_name = "CODE", requires = "spec")]
     approve_spec: Option<String>,
+    /// `single` drafts a plan of exactly one task, for small and medium work: one agent session builds it all and one independent review checks it. Default: `plan` (several tasks).
+    #[arg(long, value_enum, requires = "spec")]
+    lane: Option<lane::Lane>,
     #[arg(long = "from")]
     source_plan: Option<PathBuf>,
     #[arg(long)]

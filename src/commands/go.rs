@@ -28,12 +28,18 @@ fn plan_files(root: &Path) -> Vec<PathBuf> {
 /// Print where the repository is: a line for people, or one JSON object
 /// (`stage`, the `step` of 2 and the `commands` that follow) for an agent.
 fn say(json: bool, step: u8, stage: &str, text: &str, commands: &[String]) {
+    say_with(json, step, stage, text, commands, Value::Null);
+}
+
+/// `say`, with more keys (an object) in the JSON form.
+fn say_with(json: bool, step: u8, stage: &str, text: &str, commands: &[String], extra: Value) {
     let phase = if step == 1 { "Scope" } else { "Execute" };
     if json {
-        println!(
-            "{}",
-            json!({"step":step,"of":2,"phase":phase.to_lowercase(),"stage":stage,"text":text,"commands":commands})
-        );
+        let mut body = json!({"step":step,"of":2,"phase":phase.to_lowercase(),"stage":stage,"text":text,"commands":commands});
+        if let (Some(object), Some(more)) = (body.as_object_mut(), extra.as_object()) {
+            object.extend(more.clone());
+        }
+        println!("{body}");
         return;
     }
     println!("[GO] Step {step} of 2 · {phase} · {text}");
@@ -108,15 +114,48 @@ pub(crate) fn go(
     }
     let plans = plan_files(&repo.root);
     if plans.is_empty() {
-        say(
+        let advice = spec::select_stories(&loaded, None)
+            .map(|stories| lane::advise(&loaded, &stories))
+            .ok();
+        let plan_command = format!(
+            "agengo plan --spec {} --format yaml > .agengo/plans/<run-id>.yaml   (the plan is printed, so save it)",
+            spec::SPEC_PATH
+        );
+        let single_command = format!(
+            "agengo plan --spec {} --lane single --format yaml > .agengo/plans/<run-id>.yaml   (lane S: one task, one agent session, one independent review)",
+            spec::SPEC_PATH
+        );
+        let (text, commands, lane_name) = match &advice {
+            Some(advice) if advice.lane == lane::Lane::Single => (
+                format!(
+                    "No plan yet. This is small ({}), so lane S is suggested: one agent session builds it all and one independent reviewer checks it. Draft the plan, then read it before it runs.",
+                    advice.reason()
+                ),
+                vec![single_command.clone(), plan_command.clone()],
+                "single",
+            ),
+            Some(advice) => (
+                format!(
+                    "No plan yet ({}). Draft one that covers the spec, then read it before it runs.",
+                    advice.reason()
+                ),
+                vec![plan_command.clone()],
+                "plan",
+            ),
+            None => (
+                "No plan yet. Draft one that covers the spec, then read it before it runs."
+                    .to_owned(),
+                vec![plan_command.clone()],
+                "plan",
+            ),
+        };
+        say_with(
             json,
             2,
             "no_plan",
-            "No plan yet. Draft one that covers the spec, then read it before it runs.",
-            &[format!(
-                "agengo plan --spec {} --format yaml > .agengo/plans/<run-id>.yaml   (the plan is printed, so save it)",
-                spec::SPEC_PATH
-            )],
+            &text,
+            &commands,
+            json!({"lane":lane_name,"lane_reason":advice.as_ref().map(lane::Advice::reason)}),
         );
         return Ok(0);
     }
@@ -144,6 +183,7 @@ pub(crate) fn go(
                 format!("Plan {shown} has not run yet. Read it, then start it."),
                 vec![
                     format!("agengo plan --file {shown} --brief"),
+                    format!("agengo run {shown} --estimate   (a cost range from your earlier runs)"),
                     format!("agengo run {shown} --id {id}"),
                 ],
                 shown,

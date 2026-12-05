@@ -54,6 +54,9 @@ fn draft_with_agent(args: &Plan, cwd: &std::path::Path) -> Result<Value> {
     adapter::check_sandbox(agent.as_deref(), &repo.root)?;
     let mut request = json!({"schema_version":1,"role":"plan","context":args.context,
         "principles":spec::principles_or_note(&repo.root)?});
+    if args.lane == Some(lane::Lane::Single) {
+        request["lane"] = json!("single");
+    }
     let from_spec = match &args.spec {
         Some(path) => Some(request_from_spec(&mut request, path, args, &repo)?),
         None => {
@@ -79,7 +82,21 @@ fn draft_with_agent(args: &Plan, cwd: &std::path::Path) -> Result<Value> {
         eprintln!("agengo: plan drafting used {summary}");
     }
     let first = invocation.reply?;
-    match finish_draft(first.clone(), from_spec.as_ref()) {
+    let finish = |draft: Value| -> Result<Value> {
+        let plan = finish_draft(draft, from_spec.as_ref())?;
+        let complete = array_or_empty(&plan["questions"]).is_empty();
+        if args.lane == Some(lane::Lane::Single)
+            && complete
+            && array_or_empty(&plan["tasks"]).len() != 1
+        {
+            bail!(
+                "lane single needs a plan of exactly one task, not {}",
+                array_or_empty(&plan["tasks"]).len()
+            );
+        }
+        Ok(plan)
+    };
+    match finish(first.clone()) {
         Ok(plan) => Ok(plan),
         Err(error) => {
             // One more try with the validator's message, as a person would
@@ -100,7 +117,7 @@ fn draft_with_agent(args: &Plan, cwd: &std::path::Path) -> Result<Value> {
             if let Some(summary) = again.usage.as_ref().and_then(usage::describe_call) {
                 eprintln!("agengo: the second plan draft used {summary}");
             }
-            finish_draft(again.reply?, from_spec.as_ref())
+            finish(again.reply?)
         }
     }
 }

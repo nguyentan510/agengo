@@ -526,7 +526,22 @@ fn plan_draft(request: &Value, scenario: &str) -> Result<Value> {
         }
         _ => "out/a.txt",
     };
-    Ok(json!({
+    // `lane` checks that the planner is told the lane; `two-tasks` answers
+    // a one-task request with two tasks.
+    if scenario == "lane" {
+        ensure!(
+            request["lane"] == "single",
+            "the planner must be told the lane: {}",
+            request["lane"]
+        );
+    }
+    let mut extra = Vec::new();
+    if scenario == "two-tasks" {
+        extra.push(json!({"id":"b", "title":"More", "goal":"Create out/b.txt", "depends":["a"],
+            "owns":["out/b.txt"], "acceptance":[{"id":"AC-1","text":"B exists","refs":["FR-1"]}],
+            "setup":[], "verify":[["test","-s","out/b.txt"]], "dependency_context":[], "related_to":[]}));
+    }
+    let mut draft = json!({
         "goal":"Shop sales", "setup":[], "integration_verify":[], "final_verify":[["true"]],
         "questions":questions,
         "assumptions":[
@@ -535,7 +550,11 @@ fn plan_draft(request: &Value, scenario: &str) -> Result<Value> {
         "tasks":[{"id":"a", "title":"Sales", "goal":"Create out/a.txt", "depends":[],
             "owns":[owns], "acceptance":acceptance, "setup":[],
             "verify":[["test","-s","out/a.txt"]], "dependency_context":[], "related_to":[]}],
-    }))
+    });
+    if let Some(tasks) = draft["tasks"].as_array_mut() {
+        tasks.extend(extra);
+    }
+    Ok(draft)
 }
 
 pub fn adapter() -> Result<()> {

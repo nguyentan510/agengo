@@ -219,6 +219,10 @@ fn main() -> Result<()> {
             "estimate_uses_this_repositorys_history_and_never_guesses",
             estimate_uses_this_repositorys_history_and_never_guesses,
         ),
+        (
+            "lane_single_drafts_one_task_and_go_suggests_it",
+            lane_single_drafts_one_task_and_go_suggests_it,
+        ),
         ("plan_from_spec_is_traced", plan_from_spec_is_traced),
         ("principles_reach_the_agents", principles_reach_the_agents),
         (
@@ -3358,6 +3362,70 @@ fn write_output_checker(path: &std::path::Path) -> Result<()> {
     fs::write(path, "#!/bin/sh\ntest -s out/a.txt\n")?;
     #[cfg(unix)]
     fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    Ok(())
+}
+
+/// Lane S: the planner is told the lane, a plan of several tasks is refused,
+/// and `go` suggests the lane for a small spec.
+fn lane_single_drafts_one_task_and_go_suggests_it() -> Result<()> {
+    let adapter = env::current_exe()?;
+    let agent = adapter
+        .to_str()
+        .context("test executable path is not UTF-8")?;
+    let repo = RepoFixture::new("lane")?;
+    approved_spec(&repo)?;
+    let draft: Value = serde_json::from_str(&repo.cli(
+        0,
+        &[
+            "plan",
+            "--spec",
+            "spec.yaml",
+            "--lane",
+            "single",
+            "--agent",
+            agent,
+        ],
+    )?)?;
+    assert_eq!(draft["tasks"].as_array().map(Vec::len), Some(1));
+    let many = RepoFixture::new("two-tasks")?;
+    approved_spec(&many)?;
+    // Even a second try returns two tasks, so lane single refuses the plan.
+    let error = many.cli(
+        1,
+        &[
+            "plan",
+            "--spec",
+            "spec.yaml",
+            "--lane",
+            "single",
+            "--agent",
+            agent,
+        ],
+    )?;
+    assert!(
+        error.contains("lane single needs a plan of exactly one task"),
+        "{error}"
+    );
+    // Without --lane the same answer is a normal plan.
+    many.cli(0, &["plan", "--spec", "spec.yaml", "--agent", agent])?;
+    // `go` on an approved small spec with no plan suggests lane S.
+    let go = RepoFixture::new("")?;
+    approved_spec(&go)?;
+    fs::create_dir_all(go.path("repo/.agengo"))?;
+    fs::copy(go.path("repo/spec.yaml"), go.path("repo/.agengo/spec.yaml"))?;
+    let report: Value = serde_json::from_str(&go.cli(0, &["go", "--json"])?)?;
+    assert_eq!(report["stage"], "no_plan", "{report:#}");
+    assert_eq!(report["lane"], "single", "{report:#}");
+    assert_eq!(
+        report["lane_reason"], "1 story and 2 requirements",
+        "{report:#}"
+    );
+    assert!(
+        report["commands"][0]
+            .as_str()
+            .is_some_and(|command| command.contains("--lane single")),
+        "{report:#}"
+    );
     Ok(())
 }
 
