@@ -156,16 +156,42 @@ pub fn assignment_view(store: &Store, run: &str, task: &Task) -> Result<Option<V
         .into_iter()
         .flat_map(|criterion| criterion.refs)
         .collect();
+    Ok(Some(task_view(&spec, &stories, &refs)))
+}
+
+/// What a builder and reviewer see of the spec: the requirements the task
+/// refers to, plus the parts that bound all work.
+fn task_view(spec: &Value, stories: &[String], refs: &BTreeSet<String>) -> Value {
     let requirements: Vec<&Value> = if refs.is_empty() {
-        chosen(&spec, "requirements", "story", &stories)
+        chosen(spec, "requirements", "story", stories)
     } else {
         array_or_empty(&spec["requirements"])
             .iter()
             .filter(|item| refs.contains(string_or_empty(&item["id"])))
             .collect()
     };
-    Ok(Some(json!({
+    json!({
         "requirements": requirements, "success_criteria": spec["success_criteria"],
         "out_of_scope": spec["out_of_scope"],
-    })))
+        "assumptions": spec["assumptions"], "constraints": spec["constraints"],
+    })
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    #[test]
+    fn task_view_carries_assumptions_and_constraints() {
+        let spec = json!({
+            "requirements":[{"id":"FR-1","story":"US-1"},{"id":"FR-2","story":"US-2"}],
+            "success_criteria":[], "out_of_scope":["x"],
+            "assumptions":[{"id":"A-1","text":"Messages stay in English"}],
+            "constraints":["Print to the screen"]});
+        let refs = BTreeSet::from(["FR-2".to_owned()]);
+        let view = task_view(&spec, &["US-1".to_owned()], &refs);
+        assert_eq!(view["requirements"].as_array().map(Vec::len), Some(1));
+        assert_eq!(view["assumptions"][0]["id"], "A-1");
+        assert_eq!(view["constraints"][0], "Print to the screen");
+    }
 }

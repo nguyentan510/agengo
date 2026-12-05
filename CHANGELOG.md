@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Builders and reviewers now see the spec's assumptions and constraints.** Until now a task's context carried only its requirements, success criteria and out-of-scope list, so a rule such as "messages stay in English" was invisible to both and a build that broke it passed review. The build and review prompts now tell them to follow it, and a broken assumption is a review finding.
+
 ## 0.7.1 - 2026-12-05
 
 ### Changed
