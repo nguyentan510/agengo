@@ -47,12 +47,20 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "check": {
+                  "description": "How the criterion is proven: one of this task's verify commands (argv), [\"manual\"] for what only a person can check, or [] when no command shows it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
                 "id",
                 "text",
-                "refs"
+                "refs",
+                "check"
               ],
               "additionalProperties": false
             }
