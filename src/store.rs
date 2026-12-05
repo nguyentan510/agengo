@@ -344,14 +344,33 @@ pub fn code(row: &Value) -> Option<String> {
 }
 
 /// The exact command that answers an open request.
+/// Whether a decision request offers a waiver (choice C): its detail lists the
+/// criteria that may be accepted as not met. Works on a row whose detail is
+/// still text or already parsed.
+pub fn waivable(row: &Value) -> bool {
+    let detail = match &row["detail"] {
+        Value::String(text) => serde_json::from_str(text).unwrap_or(Value::Null),
+        other => other.clone(),
+    };
+    detail["criteria"]
+        .as_array()
+        .is_some_and(|criteria| !criteria.is_empty())
+}
+
 pub fn respond_hint(row: &Value) -> Option<String> {
     let code = code(row)?;
     let run = string_or_empty(&row["run_id"]);
     Some(match string_or_empty(&row["kind"]) {
         "approval" => format!("agengo respond {run} {code} --choice approve (or reject)"),
-        "decision" => format!(
-            "agengo respond {run} {code} --choice A --note \"<guidance>\" | --choice B --note \"<reason>\" --plan <new-plan>"
-        ),
+        "decision" => {
+            let mut hint = format!(
+                "agengo respond {run} {code} --choice A --note \"<guidance>\" | --choice B --note \"<reason>\" --plan <new-plan>"
+            );
+            if waivable(row) {
+                hint.push_str(" | --choice C --note \"<why the criteria may stay unmet>\"");
+            }
+            hint
+        }
         "action" => format!("agengo respond {run} {code} --note \"<what you did>\""),
         _ => format!("agengo respond {run} {code} --note \"<answer>\""),
     })

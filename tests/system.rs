@@ -134,6 +134,10 @@ fn main() -> Result<()> {
             one_more_attempt_grants_exactly_one_review,
         ),
         (
+            "a_waiver_accepts_a_criterion_and_the_task_is_reviewed_again",
+            a_waiver_accepts_a_criterion_and_the_task_is_reviewed_again,
+        ),
+        (
             "a_cause_other_than_the_product_asks_the_person_first",
             a_cause_other_than_the_product_asks_the_person_first,
         ),
@@ -1533,6 +1537,85 @@ fn a_cause_other_than_the_product_asks_the_person_first() -> Result<()> {
         status["findings"][0]["cause"], "measure_wrong",
         "the cause is kept with the finding: {status:#}"
     );
+    Ok(())
+}
+
+/// Choice C accepts the criteria a stuck review names as not met: the reason
+/// is stored, the findings become `waived`, and the task is reviewed again,
+/// this time with the criteria listed as waived. Only a card that names
+/// criteria offers it.
+fn a_waiver_accepts_a_criterion_and_the_task_is_reviewed_again() -> Result<()> {
+    let repo = RepoFixture::new("review-waiver")?;
+    repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 2, "commit", &[])?;
+    let status = repo.status()?;
+    assert_eq!(attempts(&status, "review")?.len(), 2, "{status:#}");
+    let open = status["requests"]
+        .as_array()
+        .context("missing requests")?
+        .iter()
+        .find(|request| request["state"] == "open")
+        .context("missing decision")?;
+    assert_eq!(open["detail"]["criteria"], json!(["AC-1"]), "{open:#}");
+    assert!(
+        open["respond_command"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("--choice C"),
+        "the command offers C: {open:#}"
+    );
+    let code = open["code"].as_str().context("missing code")?;
+    let revised = repo.write_plan("same.json", &plan(vec![task("a", "out/a.txt", &[])]))?;
+    let error = repo.cli(
+        1,
+        &[
+            "respond", "demo", code, "--choice", "c", "--note", "x", "--plan", &revised,
+        ],
+    )?;
+    assert!(error.contains("do not take one"), "{error}");
+    repo.cli(
+        0,
+        &[
+            "respond",
+            "demo",
+            code,
+            "--choice",
+            "c",
+            "--note",
+            "The demo may ship without it",
+        ],
+    )?;
+    repo.cli(0, &["resume", "demo"])?;
+    let status = repo.status()?;
+    assert_eq!(status["run"]["state"], "done", "{status:#}");
+    assert_eq!(status["waivers"][0]["criterion"], "AC-1");
+    assert_eq!(
+        status["waivers"][0]["reason"],
+        "The demo may ship without it"
+    );
+    assert!(
+        status["findings"]
+            .as_array()
+            .context("missing findings")?
+            .iter()
+            .all(|finding| finding["state"] == "waived"),
+        "{status:#}"
+    );
+    // A request that names no criteria does not offer C.
+    let repo = RepoFixture::new("decide-first")?;
+    repo.launch(&plan(vec![task("a", "out/a.txt", &[])]), 2, "commit", &[])?;
+    let status = repo.status()?;
+    let open = status["requests"]
+        .as_array()
+        .context("missing requests")?
+        .iter()
+        .find(|request| request["state"] == "open")
+        .context("missing decision")?;
+    let code = open["code"].as_str().context("missing code")?;
+    let error = repo.cli(
+        1,
+        &["respond", "demo", code, "--choice", "c", "--note", "x"],
+    )?;
+    assert!(error.contains("does not offer choice C"), "{error}");
     Ok(())
 }
 

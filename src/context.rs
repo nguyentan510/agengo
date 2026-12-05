@@ -218,6 +218,16 @@ pub fn packet(store: &Store, run: &str, task: &Task) -> Result<Value> {
     }
     let mut packet =
         json!({"acceptance":task.criteria(),"decisions":decisions,"open_findings":open_findings});
+    let waived = store.rows(
+        "SELECT criterion, reason FROM waivers WHERE run_id=? AND task_id=? ORDER BY id",
+        &[&run, &id],
+    )?;
+    if !waived.is_empty() {
+        packet["waived"] = json!(waived
+            .iter()
+            .map(|row| json!({"acceptance_id":row["criterion"],"reason":row["reason"]}))
+            .collect::<Vec<_>>());
+    }
     if let Some(spec) = crate::spec::assignment_view(store, run, task)? {
         packet["spec"] = spec;
     }

@@ -22,6 +22,7 @@ it that way (the full list is in the Principles section of the agengo README):
 
 - Never answer a spec question, approve a spec or plan, or answer a `Y-xx`
   request on the user's behalf. Put each one to the user.
+- Never choose C (a waiver, accepting acceptance criteria as not met) on the user's behalf: put it to them with the reason it would need.
 - Never build the plan's tasks yourself, skip the review, or merge
   `agengo/<run-id>` into `main` without the user's say-so.
 - Product decisions go into the spec (`--decision`), technical ones into

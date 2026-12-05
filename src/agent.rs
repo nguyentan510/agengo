@@ -184,6 +184,10 @@ pub struct Blocker {
     /// what to do about a technical failure, not about the work itself.
     #[serde(skip)]
     pub incident: bool,
+    /// Set by agengo: the acceptance criteria the person may waive (accept as
+    /// not met) when answering this request. Empty when none may be.
+    #[serde(skip)]
+    pub criteria: Vec<String>,
 }
 
 impl Blocker {
@@ -195,6 +199,7 @@ impl Blocker {
             recommended_choice: None,
             alternative: None,
             incident: false,
+            criteria: Vec::new(),
         }
     }
     pub fn action(recommendation: impl Into<String>, reason: impl Into<String>) -> Self {
@@ -205,7 +210,13 @@ impl Blocker {
             recommended_choice: None,
             alternative: None,
             incident: false,
+            criteria: Vec::new(),
         }
+    }
+    /// Offer the person a waiver of these criteria (choice C).
+    pub fn waivable(mut self, criteria: Vec<String>) -> Self {
+        self.criteria = criteria;
+        self
     }
     pub fn alternative(mut self, alternative: impl Into<String>) -> Self {
         self.alternative = Some(alternative.into());

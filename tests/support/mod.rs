@@ -653,6 +653,25 @@ pub fn adapter() -> Result<()> {
                 json!({"status":"ready", "head":head, "summary":"Worktree updated", "usage":usage})
             }
         }
+        Some("review") if scenario == "review-waiver" => {
+            if request["context"]["waived"]
+                .as_array()
+                .is_some_and(|waived| !waived.is_empty())
+            {
+                json!({"status":"pass", "head":head, "summary":"Fine apart from the waived criterion",
+                    "findings":[], "finding_resolutions":[]})
+            } else {
+                let seen = request["context"]["open_findings"]
+                    .as_array()
+                    .map_or(0, Vec::len);
+                json!({"status":"changes_requested", "head":head, "summary":"Not right",
+                    "findings":[{"acceptance_id":"AC-1","severity":"high",
+                        "location":request["task"]["owns"][0],
+                        "evidence":format!("Problem number {seen}"),
+                        "required_outcome":"Fix it"}],
+                    "finding_resolutions":[]})
+            }
+        }
         Some("review") if scenario == "review-measure-wrong" => {
             json!({"status":"changes_requested", "head":head, "summary":"The check misses it",
                 "findings":[{"acceptance_id":"AC-1","severity":"high","cause":"measure_wrong",

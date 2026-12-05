@@ -315,6 +315,24 @@ impl<'a> Engine<'a> {
             .collect())
     }
 
+    /// The acceptance criteria with an open blocking finding on a task: the
+    /// ones a person may waive when the review is stuck.
+    fn open_blocking_criteria(&self, task_id: &str) -> Result<Vec<String>> {
+        Ok(self
+            .store
+            .rows(
+                "SELECT DISTINCT json_extract(detail,'$.acceptance_id') AS criterion \
+                 FROM review_findings WHERE run_id=? AND task_id=? AND state='open' \
+                   AND COALESCE(json_extract(detail,'$.severity'),'high') IN ('critical','high') \
+                 ORDER BY criterion",
+                &[&self.id, &task_id],
+            )?
+            .iter()
+            .map(|row| string_or_empty(&row["criterion"]).to_owned())
+            .filter(|criterion| !criterion.is_empty())
+            .collect())
+    }
+
     /// A criterion that blocking findings have flagged at least twice,
     /// counting the findings of the review being recorded. The place does not
     /// matter: a finding that moves to another file is still the same
@@ -432,7 +450,8 @@ impl<'a> Engine<'a> {
                         blocker.recommend_b().reason(reason)
                     }
                     None => blocker,
-                }),
+                }
+                .waivable(self.open_blocking_criteria(task_id)?)),
                 (_, blocker) => blocker,
             };
             self.store.0.execute("UPDATE tasks SET state=?,head=?,review_base=?,message=?,attempt=NULL,review_failures=?,retry_state=? WHERE run_id=? AND id=?",
