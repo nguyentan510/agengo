@@ -31,8 +31,19 @@ fn run_exists(repo: &Repo, id: &str) -> bool {
 }
 
 pub(crate) fn go(cwd: &Path, idea: Option<String>, agent: Option<String>) -> Result<i32> {
-    let spec_path = PathBuf::from(spec::SPEC_PATH);
-    let spec_file = cwd.join(&spec_path);
+    let repo = Repo::open(cwd)?;
+    // The spec lives at the repository root. `agengo spec` resolves its
+    // default path from the directory it runs in, so from anywhere else (a
+    // subfolder, or `-C`) pass the root's path instead.
+    let at_root = std::env::current_dir()
+        .and_then(|here| Ok((here.canonicalize()?, repo.root.canonicalize()?)))
+        .is_ok_and(|(here, root)| here == root);
+    let spec_path = if at_root {
+        PathBuf::from(spec::SPEC_PATH)
+    } else {
+        repo.root.join(spec::SPEC_PATH)
+    };
+    let spec_file = repo.root.join(spec::SPEC_PATH);
     if !spec_file.exists() {
         let Some(idea) = idea else {
             println!("[GO] Step 1 of 2 · Scope · There is no spec yet.");
@@ -40,7 +51,10 @@ pub(crate) fn go(cwd: &Path, idea: Option<String>, agent: Option<String>) -> Res
             return Ok(0);
         };
         println!("[GO] Step 1 of 2 · Scope · Turning your idea into a spec.");
-        return spec_start(cwd, idea, agent);
+        return spec::execute(
+            &repo.root,
+            spec_args(Some(idea), None, Some(spec_path), agent),
+        );
     }
     if idea.is_some() {
         bail!(
@@ -53,10 +67,9 @@ pub(crate) fn go(cwd: &Path, idea: Option<String>, agent: Option<String>) -> Res
         println!(
             "[GO] Step 1 of 2 · Scope · The spec is not approved yet. Answer, then approve it."
         );
-        return spec_show(cwd, spec_path, agent);
+        return spec::execute(&repo.root, spec_args(None, Some(spec_path), None, agent));
     }
     println!("[GO] Step 1 of 2 · Scope · The spec is approved.");
-    let repo = Repo::open(cwd)?;
     let plans = plan_files(&repo.root);
     if plans.is_empty() {
         println!("[GO] Step 2 of 2 · Execute · No plan yet. Draft one that covers the spec, then read it before it runs.");
@@ -87,19 +100,16 @@ pub(crate) fn go(cwd: &Path, idea: Option<String>, agent: Option<String>) -> Res
     Ok(0)
 }
 
-fn spec_start(cwd: &Path, idea: String, agent: Option<String>) -> Result<i32> {
-    spec::execute(cwd, spec_args(Some(idea), None, agent))
-}
-
-fn spec_show(cwd: &Path, path: PathBuf, agent: Option<String>) -> Result<i32> {
-    spec::execute(cwd, spec_args(None, Some(path), agent))
-}
-
-fn spec_args(idea: Option<String>, path: Option<PathBuf>, agent: Option<String>) -> spec::Command {
+fn spec_args(
+    idea: Option<String>,
+    path: Option<PathBuf>,
+    output: Option<PathBuf>,
+    agent: Option<String>,
+) -> spec::Command {
     spec::Command {
         idea,
         path,
-        output: None,
+        output,
         force: false,
         answers: Vec::new(),
         decisions: Vec::new(),
