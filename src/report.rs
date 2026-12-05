@@ -8,12 +8,13 @@ use crate::{
     contract::string_or_empty,
     engine::rows,
     plan::Check,
+    process::Repo,
     store::{parse, Store},
 };
 use anyhow::Result;
 use serde_json::{json, Value};
 
-pub fn build(store: &Store, id: &str) -> Result<Value> {
+pub fn build(store: &Store, id: &str, spec: Option<&Value>) -> Result<Value> {
     let run = store.run(id)?;
     let plan = store.plan(&run)?;
     let tasks = rows(store, id)?;
@@ -60,6 +61,7 @@ pub fn build(store: &Store, id: &str) -> Result<Value> {
             report.push(entry);
         }
     }
+    let intent = spec.map(|spec| intent(spec, &report));
     let count = |status: &str| report.iter().filter(|row| row["status"] == status).count();
     Ok(json!({
         "run": id,
@@ -71,11 +73,40 @@ pub fn build(store: &Store, id: &str) -> Result<Value> {
             "unproven": count("unproven"),
         },
         "criteria": report,
+        "intent": intent,
         "decision_log": store.rows(
             "SELECT task_id,request_id,decided_by,choice,note FROM decision_log WHERE run_id=? ORDER BY id",
             &[&id],
         )?,
     }))
+}
+
+/// Each `done_when` statement of the spec with the status of the criteria
+/// that check its success criteria: the weakest of them, or `unproven` when
+/// no criterion refers to any.
+fn intent(spec: &Value, criteria: &[Value]) -> Value {
+    const ORDER: [&str; 4] = ["unproven", "manual_pending", "waived", "machine_proven"];
+    let items = spec["done_when"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|item| {
+            let success = item["success"].as_array().cloned().unwrap_or_default();
+            let weakest = criteria
+                .iter()
+                .filter(|row| {
+                    row["refs"].as_array().is_some_and(|refs| {
+                        refs.iter().any(|reference| success.contains(reference))
+                    })
+                })
+                .filter_map(|row| ORDER.iter().position(|name| row["status"] == *name))
+                .min();
+            json!({
+                "id": item["id"], "text": item["text"], "success": success,
+                "status": weakest.map_or("unproven", |index| ORDER[index]),
+            })
+        });
+    json!(items.collect::<Vec<_>>())
 }
 
 /// The latest run of `command` as agengo ran it for `task`: exit code and
@@ -97,8 +128,17 @@ fn latest_run(store: &Store, run: &str, task: &str, command: &[String]) -> Resul
     Ok(None)
 }
 
-pub fn show(store: &Store, id: &str, json_output: bool) -> Result<()> {
-    let report = build(store, id)?;
+pub fn show(repo: &Repo, store: &Store, id: &str, json_output: bool) -> Result<()> {
+    let spec = store
+        .one("SELECT path FROM run_specs WHERE run_id=?", &[&id])?
+        .and_then(|row| row["path"].as_str().map(str::to_owned))
+        .map(|path| crate::spec::load(&repo.root.join(path)))
+        .transpose()
+        .unwrap_or_else(|error| {
+            eprintln!("agengo: the spec could not be read, so the intent is not shown: {error:#}");
+            None
+        });
+    let report = build(store, id, spec.as_ref())?;
     if json_output {
         println!("{report:#}");
         return Ok(());
@@ -124,6 +164,14 @@ pub fn show(store: &Store, id: &str, json_output: bool) -> Result<()> {
             println!("    waived: {reason}");
         }
     }
+    for row in report["intent"].as_array().into_iter().flatten() {
+        println!(
+            "- intent {} [{}] {}",
+            string_or_empty(&row["id"]),
+            string_or_empty(&row["status"]),
+            string_or_empty(&row["text"])
+        );
+    }
     for row in report["decision_log"].as_array().into_iter().flatten() {
         println!(
             "- decided by {}: {} {} ({})",
@@ -134,4 +182,28 @@ pub fn show(store: &Store, id: &str, json_output: bool) -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_intent_is_as_proven_as_its_weakest_criterion() {
+        let spec = json!({"done_when":[
+            {"id":"IN-1","text":"Sell fast","success":["SC-1"]},
+            {"id":"IN-2","text":"Print","success":["SC-2"]},
+            {"id":"IN-3","text":"Nothing checks it","success":["SC-3"]}
+        ]});
+        let criteria = [
+            json!({"refs":["SC-1"],"status":"machine_proven"}),
+            json!({"refs":["SC-1"],"status":"manual_pending"}),
+            json!({"refs":["SC-2"],"status":"machine_proven"}),
+        ];
+        let result = intent(&spec, &criteria);
+        let status = |index: usize| result[index]["status"].clone();
+        assert_eq!(status(0), "manual_pending");
+        assert_eq!(status(1), "machine_proven");
+        assert_eq!(status(2), "unproven");
+    }
 }

@@ -596,7 +596,7 @@ fn run_command(repo: &Repo, command: Command) -> Result<i32> {
         }
         Command::Report { json, .. } => {
             let transaction = store.0.unchecked_transaction()?;
-            report::show(&store, id, json)?;
+            report::show(repo, &store, id, json)?;
             transaction.commit()?;
         }
         Command::Inbox { json, .. } => {

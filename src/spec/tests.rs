@@ -451,3 +451,26 @@ fn a_kept_draft_is_only_a_cache() -> Result<()> {
     drafts.forget()?;
     Ok(())
 }
+
+#[test]
+fn done_when_must_point_at_known_success_criteria() -> Result<()> {
+    let mut spec = empty("idea");
+    let mut reply = ready_body();
+    revise(&mut spec, &reply, true)?;
+    assert!(spec.get("done_when").is_none(), "optional when absent");
+    reply["done_when"] = json!([{"id": "IN-1", "text": "I sell in seconds", "success": ["SC-1"]}]);
+    revise(&mut spec, &reply, true)?;
+    assert_eq!(spec["done_when"][0]["id"], "IN-1");
+    validate(&spec)?;
+    reply["done_when"] = json!([{"id": "IN-1", "text": "x", "success": ["SC-9"]}]);
+    assert!(revise(&mut spec.clone(), &reply, true)
+        .unwrap_err()
+        .to_string()
+        .contains("unknown success criterion"));
+    reply["done_when"] = json!([{"id": "IN-1", "text": "x", "success": []}]);
+    assert!(revise(&mut spec.clone(), &reply, true).is_err());
+    reply["done_when"] = json!([]);
+    revise(&mut spec, &reply, true)?;
+    assert!(spec.get("done_when").is_none(), "an empty list is dropped");
+    Ok(())
+}
