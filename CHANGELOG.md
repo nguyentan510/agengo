@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 - 2026-12-05
 
 ### Changed
 - **`agengo doctor` shows only what matters for the agent in use.** The short form hides warnings about other installed agents (for example agy while you use Claude Code), Python, an unconfirmed Claude login and a repeated no-sandbox note; `--verbose` and `--json` still list every check. `doctor` now also checks Python, which `init` no longer warns about.
