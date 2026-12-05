@@ -26,6 +26,11 @@ fn main() -> Result<()> {
             resume_after_a_kill_during_review_reviews_the_same_commit,
         ),
         ("plan_rejects_unknown_fields", plan_rejects_unknown_fields),
+        #[cfg(unix)]
+        (
+            "terminate_and_hangup_stop_the_agent_and_the_run_resumes",
+            terminate_and_hangup_stop_the_agent_and_the_run_resumes,
+        ),
         (
             "whole_branch_review_is_recorded_when_asked_for",
             whole_branch_review_is_recorded_when_asked_for,
@@ -375,6 +380,58 @@ fn resume_after_a_kill_during_review_reviews_the_same_commit() -> Result<()> {
     );
     assert_eq!(reviews[0]["request"]["head"], reviews[1]["request"]["head"]);
     assert_eq!(reviews[1]["state"], "pass");
+    Ok(())
+}
+
+/// Closing the terminal (SIGHUP) or stopping the service (SIGTERM) must end a
+/// run the way Ctrl+C does: the agent is stopped, the exit code says the run
+/// was interrupted, and `resume` finishes the run.
+#[cfg(unix)]
+fn terminate_and_hangup_stop_the_agent_and_the_run_resumes() -> Result<()> {
+    for signal in ["TERM", "HUP"] {
+        let repo = RepoFixture::new("hang-build")?;
+        let marker = repo.path("build-started");
+        let mut coordinator = repo.spawn(&plan(vec![task("a", "out/a.txt", &[])]), &marker)?;
+        let stopped = (|| -> Result<()> {
+            support::wait_for(&marker)?;
+            let agent = fs::read_to_string(&marker)?.trim().to_owned();
+            ensure!(
+                std::process::Command::new("kill")
+                    .args([&format!("-{signal}"), &coordinator.id().to_string()])
+                    .status()?
+                    .success(),
+                "could not send SIG{signal}"
+            );
+            let status = coordinator.wait()?;
+            ensure!(
+                status.code() == Some(130),
+                "SIG{signal}: expected exit code 130, got {status:?}"
+            );
+            // The agent is gone as soon as agengo has exited.
+            ensure!(
+                !std::process::Command::new("kill")
+                    .args(["-0", &agent])
+                    .stderr(std::process::Stdio::null())
+                    .status()?
+                    .success(),
+                "SIG{signal}: the agent (pid {agent}) is still running"
+            );
+            Ok(())
+        })();
+        let _ = coordinator.kill();
+        let _ = coordinator.wait();
+        // Only an agent that survived reads this, so a failure above cannot hang.
+        let _ = fs::write(repo.path("build-started.release"), "");
+        stopped?;
+        let before = repo.status()?;
+        ensure!(
+            before["run"]["state"] == "running" && before["driven"] == false,
+            "SIG{signal}: {before:#}"
+        );
+        repo.cli(0, &["resume", "demo"])?;
+        let after = repo.status()?;
+        ensure!(after["run"]["state"] == "done", "SIG{signal}: {after:#}");
+    }
     Ok(())
 }
 

@@ -37,7 +37,7 @@ Trong cửa sổ Remote-WSL của Antigravity, agent là `agy` bản Linux do ID
 
 **PATH.** WSL nối các thư mục Windows vào cuối `PATH`, nên `agengo`, `claude`, `codex` hay `agy` bản Windows có thể đứng trước bản Linux. `agengo doctor` cảnh báo khi gặp. Hãy cài bản Linux trong Ubuntu và đặt thư mục của nó lên đầu trong `~/.profile`, ví dụ `export PATH="$HOME/.npm-global/bin:$HOME/.gemini/bin:$PATH"` (`~/.npm-global/bin` cho gói npm cài toàn cục, `~/.gemini/bin` cho `agy` do Antigravity tải về). Mở terminal mới và kiểm tra bằng `command -v agengo` rằng đường dẫn nằm dưới `/home/`, không phải `/mnt/c/`.
 
-**Chạy lâu.** Một run mất vài phút; đóng terminal sẽ gửi SIGHUP cho mọi tiến trình nó đã chạy, kể cả `nohup` trong một số cấu hình, và run dừng. Hãy chạy trong `tmux` (`tmux new -s run`, rồi `agengo run ...`, thoát ra bằng Ctrl-b d) hoặc dùng `setsid agengo run ... > run.log 2>&1 < /dev/null &`. Nếu run vẫn bị ngắt, `agengo status` báo là bị ngắt và `agengo resume` tiếp tục từ bước đã xong gần nhất.
+**Chạy lâu.** Một run mất vài phút; đóng terminal sẽ gửi SIGHUP cho mọi tiến trình nó đã chạy, kể cả `nohup` trong một số cấu hình,. agengo dừng các agent và thoát khi nhận SIGHUP hoặc SIGTERM nên run bị ngắt chứ không mất; `agengo resume` tiếp tục. Muốn run chạy tiếp khi không có terminal, hãy chạy trong `tmux` (`tmux new -s run`, rồi `agengo run ...`, thoát ra bằng Ctrl-b d) hoặc dùng `setsid agengo run ... > run.log 2>&1 < /dev/null &`. Nếu run vẫn bị ngắt, `agengo status` báo là bị ngắt và `agengo resume` tiếp tục từ bước đã xong gần nhất.
 
 ## Dev container
 
