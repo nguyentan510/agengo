@@ -148,7 +148,9 @@ def run_agengo(task, brief, ag, jobs, sandbox, lane=None):
     plan_cost = 0.0
     t0 = time.time()
     for attempt in range(3):
-        p, _ = sh([ag, "plan", "--spec", ".agengo/spec.yaml", "--format", "yaml", "--sandbox", sandbox] + (["--lane", lane] if lane else []), d, env=env)
+        # a plain `plan --spec` drafts only the P1 stories; the brief wants all of them
+        ids = re.findall(r"^- id: (US-\d+)", open(os.path.join(d, ".agengo", "spec.yaml")).read(), re.M)
+        p, _ = sh([ag, "plan", "--spec", ".agengo/spec.yaml", "--stories", ",".join(ids), "--format", "yaml", "--sandbox", sandbox] + (["--lane", lane] if lane else []), d, env=env)
         c = sum(used_costs(p.stderr))
         cost += c
         plan_cost += c
